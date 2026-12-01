@@ -743,23 +743,24 @@ jobs:
       - name: 启用Re-Kernel支持
         if: inputs.rekernel_enable
         run: |
-          echo "正在启用Re-Kernel支持(用于与Freezer,NoActive等软件配合使用,提升冻结后台能力)…"
-          # 从上游拉取最新 Re-Kernel 源码
-          git clone --depth=1 https://github.com/Sakion-Team/Re-Kernel.git kernel_workspace/Re-Kernel
-          RE_DIR="kernel_workspace/Re-Kernel/LKM-Source"
+          echo "正在启用Re-Kernel支持…"
           cd kernel_workspace/common
-          # 注入 Kconfig 挂载点（在 drivers/Kconfig 末尾的 endmenu 前插入）
+          git clone --depth=1 https://github.com/Sakion-Team/Re-Kernel.git
+          #注入 Kconfig 挂载点
           grep -qF 'drivers/rekernel/Kconfig' drivers/Kconfig || \
-            sed -i '/endmenu/i source "drivers/rekernel/Kconfig"' drivers/Kconfig
-          # 注入 Makefile 挂载点（幂等）
-          grep -qF 'CONFIG_REKERNEL' drivers/Makefile || \
-            printf '\n# Re-Kernel Support\nobj-$(CONFIG_REKERNEL) += rekernel/\n' >> drivers/Makefile
-          #删掉源码目录内已内建的rekernel
+              sed -i '/endmenu/i source "drivers/rekernel/Kconfig"' drivers/Kconfig
+          #注入 Makefile 挂载点
+          grep -qF 'rekernel/' drivers/Makefile || \
+              printf '\n# Re-Kernel Support\nobj-$(CONFIG_REKERNEL) += rekernel/\n' >> drivers/Makefile
+          #删除源码树内已有的rekernel并复制源文件
           rm -rf drivers/rekernel
-          # 复制源文件
           mkdir -p drivers/rekernel
-          cp -r "${GITHUB_WORKSPACE}/${RE_DIR}"/* drivers/rekernel/
-          # 写入 defconfig
+          cp -r "./Re-Kernel/LKM-Source"/* drivers/rekernel/
+          #修复 Makefile：obj-m -> obj-$(CONFIG_REKERNEL)
+          sed -i 's/^obj-m :=/obj-$(CONFIG_REKERNEL) :=/' drivers/rekernel/Makefile
+          #修复 Kconfig：去掉 depends on MODULES，否则 =y 时会被强制置 n
+          sed -i '/depends on MODULES/d' drivers/rekernel/Kconfig
+          #写入 defconfig
           echo "CONFIG_REKERNEL=y" >> arch/arm64/configs/gki_defconfig
           echo "CONFIG_REKERNEL_NETWORK=y" >> arch/arm64/configs/gki_defconfig
           echo "Re-Kernel支持已集成完成"

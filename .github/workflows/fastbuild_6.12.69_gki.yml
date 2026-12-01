@@ -380,7 +380,8 @@ jobs:
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/zram_patch/zstd.patch
           patch -p1 --no-backup-if-mismatch -F 0 < lz4.patch
           patch -p1 --no-backup-if-mismatch -F 0 < zstd.patch
-          wget -O lz4_neon.sh https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/zram_patch/lz4_neon.sh
+          echo "LZ4 与 ZSTD 补丁应用完成"
+          wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/zram_patch/lz4_neon.sh
           bash lz4_neon.sh
           echo "LZ4 NEON 加速挂钩完成"
           

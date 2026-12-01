@@ -104,6 +104,16 @@ apply_patch fs/f2fs/compress.c \
 apply_patch fs/incfs/data_mgmt.c \
 's{(\t+)result = LZ4_decompress_safe\(src\.data, dst\.data, src\.len,\s*\n\s*dst\.len\);}{${1}#if defined(CONFIG_ARM64) && defined(CONFIG_KERNEL_MODE_NEON)\n${1}result = LZ4_arm64_decompress_safe(src.data, dst.data, src.len,\n${1}\tdst.len, false);\n${1}#else\n${1}result = LZ4_decompress_safe(src.data, dst.data, src.len,\n${1}\tdst.len);\n${1}#endif};'
 
+# ---- 5. fs/incfs/data_mgmt.c — incfs 电源优化 --------------------------------
+INCFS="fs/incfs/data_mgmt.c"
+if grep -q 'schedule_delayed_work.*ml_wakeup_work' "$INCFS" 2>/dev/null; then
+    sed -i 's/schedule_delayed_work(\&log->ml_wakeup_work,/queue_delayed_work(system_power_efficient_wq, \&log->ml_wakeup_work,/' "$INCFS" && \
+    echo "  [成功] $INCFS 电源优化" && ((PATCHED++)) || ((FAILED++))
+else
+    echo "  [跳过] $INCFS"
+    ((SKIPPED++))
+fi
+
 # ---- 汇总 -------------------------------------------------------------------
 echo ""
 echo "==> LZ4 NEON 补丁完成: ${PATCHED} 成功, ${SKIPPED} 跳过, ${FAILED} 失败"

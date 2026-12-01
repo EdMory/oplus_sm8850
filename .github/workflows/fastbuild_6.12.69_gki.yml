@@ -743,11 +743,26 @@ jobs:
         if: inputs.rekernel_enable
         run: |
           echo "正在启用Re-Kernel支持(用于与Freezer,NoActive等软件配合使用,提升冻结后台能力)…"
-          cd kernel_workspace
-          echo "CONFIG_REKERNEL=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_REKERNEL_NETWORK=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # 从上游拉取最新 Re-Kernel 源码
+          git clone --depth=1 https://github.com/Sakion-Team/Re-Kernel.git kernel_workspace/Re-Kernel
+          RE_DIR="kernel_workspace/Re-Kernel/LKM-Source"
+          cd kernel_workspace/common
+          # 注入 Kconfig 挂载点（在 drivers/Kconfig 末尾的 endmenu 前插入）
+          grep -qF 'drivers/rekernel/Kconfig' drivers/Kconfig || \
+            sed -i '/endmenu/i source "drivers/rekernel/Kconfig"' drivers/Kconfig
+          # 注入 Makefile 挂载点（幂等）
+          grep -qF 'CONFIG_REKERNEL' drivers/Makefile || \
+            printf '\n# Re-Kernel Support\nobj-$(CONFIG_REKERNEL) += rekernel/\n' >> drivers/Makefile
+          #删掉源码目录内已内建的rekernel
+          rm -rf drivers/rekernel
+          # 复制源文件
+          mkdir -p drivers/rekernel
+          cp -r "${GITHUB_WORKSPACE}/${RE_DIR}"/* drivers/rekernel/
+          # 写入 defconfig
+          echo "CONFIG_REKERNEL=y" >> arch/arm64/configs/gki_defconfig
+          echo "CONFIG_REKERNEL_NETWORK=y" >> arch/arm64/configs/gki_defconfig
           echo "Re-Kernel支持已集成完成"
-
+          
       - name: 启用内核级基带保护
         if: inputs.baseband_guard
         run: |

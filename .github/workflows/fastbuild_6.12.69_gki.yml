@@ -644,8 +644,6 @@ jobs:
         if: inputs.intfp_enable
         run: |
           echo "正在集成 intfp 1.5…"
-          # 任何命令失败时打印出错行号: 避免 set -e 静默退出后失败点无法定位
-          trap 'echo "intfp 集成步骤在脚本第 $LINENO 行失败(退出码 $?)" >&2' ERR
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/intfp-1.5-6.12.patch
           patch -p1 -F 0 --no-backup-if-mismatch < intfp-1.5-6.12.patch
@@ -676,8 +674,6 @@ jobs:
         if: inputs.intsqrt_enable
         run: |
           echo "正在集成 Oryon 优化 int_sqrt…"
-          # 任何命令失败时打印出错行号: 避免 set -e 静默退出后失败点无法定位
-          trap 'echo "Oryon int_sqrt 集成步骤在脚本第 $LINENO 行失败(退出码 $?)" >&2' ERR
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/int-sqrt-oryon-6.12.patch
           patch -p1 -F 0 --no-backup-if-mismatch < int-sqrt-oryon-6.12.patch
@@ -706,14 +702,11 @@ jobs:
         if: inputs.bore_enable
         run: |
           echo "正在集成 BORE(Burst-Oriented Response Enhancer)…"
-          # 任何命令失败时打印出错行号: 避免 set -e 静默退出后失败点无法定位
-          trap 'echo "BORE 集成步骤在脚本第 $LINENO 行失败(退出码 $?)" >&2' ERR
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/bore-6.12.69-kabi-safe.patch
           patch -p1 -F 0 --no-backup-if-mismatch < bore-6.12.69-kabi-safe.patch
           echo "CONFIG_SCHED_BORE=y" >> ./arch/arm64/configs/gki_defconfig
-          echo "CONFIG_MIN_BASE_SLICE_NS=2000000" >> ./arch/arm64/configs/gki_defconfig
-          echo "提示: BORE 默认 base_slice 由 HZ 与 MIN_BASE_SLICE_NS 自动计算; 运行时可用 /proc/sys/kernel/sched_base_slice 查看, dmesg 可查 BORE 自检"
+          #BORE 默认 base_slice 由 HZ 与 MIN_BASE_SLICE_NS 自动计算，运行时可用 /proc/sys/kernel/sched_base_slice 查看，dmesg 可查 BORE 自检
           echo "BORE 集成完成"
 
       - name: 集成 HMBIRD 调度器
@@ -770,7 +763,7 @@ jobs:
         run: |
           echo "正在启用启用内核级基带保护支持…"
           cd kernel_workspace/common
-          wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
+          wget https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
           echo "CONFIG_BBG=y" >> ./arch/arm64/configs/gki_defconfig
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
           echo "BBG集成完成"
@@ -779,24 +772,19 @@ jobs:
         run: |
           VFS="${{ github.event.inputs.vfs_provider }}"
           cd kernel_workspace/common
-
           if [ "$VFS" = "nomount" ]; then
             echo "正在集成 NoMount..."
             curl -LSs "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/dev/kernel/setup.sh" | bash -s dev
-            rm -rf ./NoMount/.git
-            echo "CONFIG_KEYS=y" >> arch/arm64/configs/gki_defconfig
             echo "CONFIG_NOMOUNT=y" >> arch/arm64/configs/gki_defconfig
             echo "NoMount 集成完成。"
-
           elif [ "$VFS" = "hybridmount" ]; then
             echo "正在集成 HybridMount VFS..."
-            # HybridMount 脚本会自动检测并拒绝已集成 NoMount 的树
+            #HybridMount 脚本会自动检测并拒绝已集成 NoMount 的树
             curl -LSs "https://raw.githubusercontent.com/Hybrid-Mount/meta-hybrid_mount/dev/module/vfs/setup.sh" | bash
             echo "CONFIG_HYBRIDMOUNT=y" >> arch/arm64/configs/gki_defconfig
             echo "HybridMount 集成完成。"
-
           else
-            echo "vfs_provider = none，跳过 VFS 模块集成。"
+            echo "已选择无内置挂载模式，跳过 VFS 模块集成。"
           fi
 
       - name: 安装性能优化补丁集

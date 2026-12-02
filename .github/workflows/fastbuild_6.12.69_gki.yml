@@ -763,7 +763,7 @@ jobs:
         run: |
           echo "正在启用启用内核级基带保护支持…"
           cd kernel_workspace/common
-          wget https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
+          curl -LSs "https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh" | bash
           echo "CONFIG_BBG=y" >> ./arch/arm64/configs/gki_defconfig
           sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
           echo "BBG集成完成"

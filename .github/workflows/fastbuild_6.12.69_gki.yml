@@ -94,13 +94,8 @@ on:
         required: true
         type: boolean
         default: 'true'
-      isqrt_enable:
-        description: '是否安装 ISQRT 整数平方根快速库'
-        required: true
-        type: boolean
-        default: 'true'
       intsqrt_enable:
-        description: '是否安装 Oryon 优化 int_sqrt 补丁'
+        description: '是否安装 int_sqrt 优化补丁'
         required: true
         type: boolean
         default: 'true'
@@ -641,7 +636,7 @@ jobs:
             fi
           fi
 
-      - name: 集成 INTFP 整数定点/伪对数数学库
+      - name: 集成 INTFP 与 ISQRT 伪对数数学与平方根快速库
         if: inputs.intfp_enable
         run: |
           echo "正在集成 intfp 1.5…"
@@ -655,12 +650,7 @@ jobs:
           echo "CONFIG_INTFP=y" >> ./arch/arm64/configs/gki_defconfig
           echo "提示: 内核代码 include <linux/intfp.h> 即可按需使用; 启动后可用 dmesg | grep intfp 查看内置自检结果"
           echo "intfp 集成完成"
-
-      - name: 集成 ISQRT 整数平方根快速库
-        if: inputs.isqrt_enable
-        run: |
           echo "正在集成 isqrt 1.0(firelzrd/isqrt: isqrt8/16/32/64 四种位宽精确 floor(sqrt), __builtin_clz 定位 + LUT + Newton-Raphson, 比内核 int_sqrt 快 2~8 倍; 内核侧为 header-only 移植)…"
-          cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/isqrt-1.0-6.12.patch
           patch -p1 -F 0 --no-backup-if-mismatch < isqrt-1.0-6.12.patch
           grep -q 'source "lib/isqrt/Kconfig"' lib/Kconfig || \
@@ -668,17 +658,16 @@ jobs:
           grep -q 'obj-$(CONFIG_ISQRT) += isqrt/' lib/Makefile || \
             sed -i '/obj-$(CONFIG_INTFP) += intfp/a\\nobj-$(CONFIG_ISQRT) += isqrt/\n' lib/Makefile
           echo "CONFIG_ISQRT=y" >> ./arch/arm64/configs/gki_defconfig
-          echo "启动后可用 dmesg | grep isqrt 查看内置自检结果"
           echo "ISQRT 集成完成"
 
-      - name: 集成 Oryon 优化 int_sqrt
+      - name: 集成  int_sqrt 优化补丁
         if: inputs.intsqrt_enable
         run: |
-          echo "正在集成 Oryon 优化 int_sqrt…"
+          echo "正在集成为 Oryon 架构优化的 int_sqrt 补丁…"
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/int-sqrt-oryon-6.12.patch
           patch -p1 -F 0 --no-backup-if-mismatch < int-sqrt-oryon-6.12.patch
-          echo "Oryon int_sqrt 集成完成"
+          echo "int_sqrt 优化补丁集成完成"
 
       - name: 集成 ADIOS IO 调度器
         if: inputs.adios_enable
@@ -1032,7 +1021,6 @@ jobs:
           echo "BBR3: ${{ github.event.inputs.bbr_enable }}" >> ./ak3.log
           echo "Droidspaces: ${{ github.event.inputs.droidspaces_enable }}" >> ./ak3.log
           echo "INTFP: ${{ github.event.inputs.intfp_enable }}" >> ./ak3.log
-          echo "ISQRT: ${{ github.event.inputs.isqrt_enable }}" >> ./ak3.log
           echo "ADIOS: ${{ github.event.inputs.adios_enable }}" >> ./ak3.log
           echo "BORE: ${{ github.event.inputs.bore_enable }}" >> ./ak3.log
           echo "Cambyses ${{ github.event.inputs.cambyses_enable }}" >> ./ak3.log
@@ -1122,8 +1110,7 @@ jobs:
           - BBR3 等拥塞控制算法支持：${{ github.event.inputs.bbr_enable }}
           - Re-Kernel支持：${{ github.event.inputs.rekernel_enable }}
           - BBG支持：${{ github.event.inputs.baseband_guard }}
-          - INTFP支持：${{ github.event.inputs.intfp_enable }}
-          - ISQRT支持：${{ github.event.inputs.isqrt_enable }}
+          - INTFP与ISQRT支持：${{ github.event.inputs.intfp_enable }}
           - ADIOS IO调度器支持：${{ github.event.inputs.adios_enable }}
           - BORE 调度器支持：${{ github.event.inputs.bore_enable }}
           - Cambyses 调度器支持：${{ github.event.inputs.cambyses_enable }}

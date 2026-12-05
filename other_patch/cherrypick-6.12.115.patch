@@ -4430,6 +4430,17 @@ index 3caa543..e915d5d 100644
  
  		rq->core_cookie = 0UL;
  #endif
+diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -1392,6 +1392,7 @@ struct rq {
+ 	unsigned int		core_forceidle_count;
+ 	unsigned int		core_forceidle_seq;
+ 	unsigned int		core_forceidle_occupation;
++	ANDROID_KABI_IGNORE(0, unsigned int core_pick_in_flight);
+ 	u64			core_forceidle_start;
+ #endif
+ 
 diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
 index 66f23b0..4564509 100644
 --- a/kernel/sched/cpufreq_schedutil.c

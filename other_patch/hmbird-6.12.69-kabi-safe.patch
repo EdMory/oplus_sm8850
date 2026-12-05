@@ -727,7 +727,7 @@ index fae1f5c..5ea9e48 100644
 +
  #include "syscalls.c"
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index 3caa543..ac967db 100644
+index 3caa543..dbd7dd4 100644
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
 @@ -86,6 +86,12 @@
@@ -748,26 +748,30 @@ index 3caa543..ac967db 100644
  		return MAX_RT_PRIO + MAX_NICE + 1; /* 120, squash ext */
  
 +#ifdef CONFIG_HMBIRD_SCHED
-+	if (task_on_hmbird(p))
++	if (p->sched_class == &hmbird_sched_class)
 +		return MAX_RT_PRIO + MAX_NICE + 1; /* 120, squash hmbird */
 +#endif
 +
  	return MAX_RT_PRIO + MAX_NICE; /* 119, squash fair */
  }
  
-@@ -314,6 +325,11 @@ static inline bool prio_less(const struct task_struct *a,
+@@ -314,6 +325,15 @@ static inline bool prio_less(const struct task_struct *a,
  	if (pa == MAX_RT_PRIO + MAX_NICE)	/* fair */
  		return cfs_prio_less(a, b, in_fi);
  
 +#ifdef CONFIG_HMBIRD_SCHED
-+	if (task_on_hmbird(a) && task_on_hmbird(b))
++	if (a->sched_class == &hmbird_sched_class ||
++	    b->sched_class == &hmbird_sched_class) {
++		if (a->sched_class != b->sched_class)
++			return sched_class_above(b->sched_class, a->sched_class);
 +		return hmbird_prio_less(a, b);
++	}
 +#endif
 +
  #ifdef CONFIG_SCHED_CLASS_EXT
  	if (pa == MAX_RT_PRIO + MAX_NICE + 1)	/* ext */
  		return scx_prio_less(a, b, in_fi);
-@@ -1413,8 +1429,14 @@ bool sched_can_stop_tick(struct rq *rq)
+@@ -1413,8 +1433,14 @@ bool sched_can_stop_tick(struct rq *rq)
  	 * left. For CFS, if there's more than one we need the tick for
  	 * involuntary preemption. For SCX, ask.
  	 */
@@ -782,7 +786,7 @@ index 3caa543..ac967db 100644
  
  	if (rq->cfs.h_nr_queued > 1)
  		return false;
-@@ -2275,6 +2297,42 @@ void deactivate_task(struct rq *rq, struct task_struct *p, int flags)
+@@ -2275,6 +2301,42 @@ void deactivate_task(struct rq *rq, struct task_struct *p, int flags)
  }
  EXPORT_SYMBOL_GPL(deactivate_task);
  
@@ -825,7 +829,7 @@ index 3caa543..ac967db 100644
  static void block_task(struct rq *rq, struct task_struct *p, int flags)
  {
  	if (dequeue_task(rq, p, DEQUEUE_SLEEP | flags))
-@@ -5306,6 +5364,9 @@ late_initcall(sched_core_sysctl_init);
+@@ -5306,6 +5368,9 @@ late_initcall(sched_core_sysctl_init);
  int sched_fork(unsigned long clone_flags, struct task_struct *p)
  {
  	int should_scx = 0;
@@ -835,7 +839,7 @@ index 3caa543..ac967db 100644
  
  	trace_android_rvh_sched_fork(p);
  
-@@ -5353,6 +5414,11 @@ int sched_fork(unsigned long clone_flags, struct task_struct *p)
+@@ -5353,6 +5418,11 @@ int sched_fork(unsigned long clone_flags, struct task_struct *p)
  		return -EAGAIN;
  
  	scx_pre_fork(p);
@@ -847,18 +851,18 @@ index 3caa543..ac967db 100644
  
  	trace_android_vh_setscheduler_class(NULL, &should_scx, p, p->policy, p->prio);
  	trace_android_vh_task_should_scx(&should_scx, p->policy, p->prio);
-@@ -5361,6 +5427,10 @@ int sched_fork(unsigned long clone_flags, struct task_struct *p)
+@@ -5361,6 +5431,10 @@ int sched_fork(unsigned long clone_flags, struct task_struct *p)
  #ifdef CONFIG_SCHED_CLASS_EXT
  	} else if (task_should_scx(p->policy) || should_scx) {
  		p->sched_class = &ext_sched_class;
 +#endif
 +#ifdef CONFIG_HMBIRD_SCHED
-+	} else if (task_on_hmbird(p)) {
++	} else if (hmbird_enabled() && !rt_prio(p->prio)) {
 +		p->sched_class = &hmbird_sched_class;
  #endif
  	} else {
  		p->sched_class = &fair_sched_class;
-@@ -5383,6 +5453,12 @@ int sched_fork(unsigned long clone_flags, struct task_struct *p)
+@@ -5383,6 +5457,12 @@ int sched_fork(unsigned long clone_flags, struct task_struct *p)
  	RB_CLEAR_NODE(&p->pushable_dl_tasks);
  #endif
  	return 0;
@@ -871,7 +875,7 @@ index 3caa543..ac967db 100644
  }
  
  int sched_cgroup_fork(struct task_struct *p, struct kernel_clone_args *kargs)
-@@ -5412,6 +5488,9 @@ int sched_cgroup_fork(struct task_struct *p, struct kernel_clone_args *kargs)
+@@ -5412,6 +5492,9 @@ int sched_cgroup_fork(struct task_struct *p, struct kernel_clone_args *kargs)
  	if (p->sched_class->task_fork)
  		p->sched_class->task_fork(p);
  	raw_spin_unlock_irqrestore(&p->pi_lock, flags);
@@ -881,7 +885,7 @@ index 3caa543..ac967db 100644
  
  	return scx_fork(p);
  }
-@@ -5419,12 +5498,18 @@ int sched_cgroup_fork(struct task_struct *p, struct kernel_clone_args *kargs)
+@@ -5419,12 +5502,18 @@ int sched_cgroup_fork(struct task_struct *p, struct kernel_clone_args *kargs)
  void sched_cancel_fork(struct task_struct *p)
  {
  	scx_cancel_fork(p);
@@ -900,7 +904,7 @@ index 3caa543..ac967db 100644
  }
  
  unsigned long to_ratio(u64 period, u64 runtime)
-@@ -6313,19 +6398,30 @@ void sched_tick(void)
+@@ -6313,19 +6402,30 @@ void sched_tick(void)
  	if (sched_feat(LATENCY_WARN) && resched_latency)
  		resched_latency_warn(cpu, resched_latency);
  
@@ -931,7 +935,7 @@ index 3caa543..ac967db 100644
  }
  
  #ifdef CONFIG_NO_HZ_FULL
-@@ -6637,6 +6733,16 @@ static void prev_balance(struct rq *rq, struct task_struct *prev,
+@@ -6637,6 +6737,16 @@ static void prev_balance(struct rq *rq, struct task_struct *prev,
  			start_class = &ext_sched_class;
  	}
  #endif
@@ -948,7 +952,7 @@ index 3caa543..ac967db 100644
  
  	/*
  	 * We must do the balancing pass before put_prev_task(), such
-@@ -6665,6 +6771,10 @@ __pick_next_task(struct rq *rq, struct task_struct *prev, struct rq_flags *rf)
+@@ -6665,6 +6775,10 @@ __pick_next_task(struct rq *rq, struct task_struct *prev, struct rq_flags *rf)
  
  	if (scx_enabled())
  		goto restart;
@@ -959,7 +963,7 @@ index 3caa543..ac967db 100644
  
  	/*
  	 * Optimization: we know that if all tasks are in the fair class we can
-@@ -6694,11 +6804,20 @@ restart:
+@@ -6694,11 +6808,20 @@ restart:
  	for_each_active_class(class) {
  		if (class->pick_next_task) {
  			p = class->pick_next_task(rq, prev);
@@ -981,7 +985,7 @@ index 3caa543..ac967db 100644
  				put_prev_set_next_task(rq, prev, p);
  				return p;
  			}
-@@ -7870,6 +7989,9 @@ keep_resched:
+@@ -7870,6 +7993,9 @@ keep_resched:
  					     prev->se.sched_delayed);
  
  		trace_sched_switch(preempt, prev, next, prev_state);
@@ -991,18 +995,18 @@ index 3caa543..ac967db 100644
  
  		if (block && (prev_state & TASK_UNINTERRUPTIBLE)
  			&& trace_sched_blocked_reason_enabled()) {
-@@ -8234,6 +8356,10 @@ const struct sched_class *__setscheduler_class(int policy, int prio)
- 	if (dl_prio(prio))
- 		return &dl_sched_class;
- 
+@@ -8247,6 +8373,10 @@ const struct sched_class *__setscheduler_class(int policy, int prio)
+ 	if (task_should_scx(policy))
+ 		return &ext_sched_class;
+ #endif
 +#ifdef CONFIG_HMBIRD_SCHED
 +	if (hmbird_enabled())
 +		return &hmbird_sched_class;
 +#endif
- #ifdef CONFIG_SCHED_CLASS_EXT
- 	trace_android_vh_task_should_scx(&should_scx, policy, prio);
- 	if (should_scx)
-@@ -9780,6 +9906,9 @@ void __init sched_init(void)
+ 
+ 	return &fair_sched_class;
+ }
+@@ -9780,6 +9910,9 @@ void __init sched_init(void)
  #endif
  	init_sched_fair_class();
  	init_sched_ext_class();
@@ -1012,7 +1016,7 @@ index 3caa543..ac967db 100644
  
  	psi_init();
  
-@@ -10225,6 +10354,7 @@ static int cpu_cgroup_css_online(struct cgroup_subsys_state *css)
+@@ -10225,6 +10358,7 @@ static int cpu_cgroup_css_online(struct cgroup_subsys_state *css)
  	struct task_group *parent = css_tg(css->parent);
  	int ret;
  
@@ -1020,7 +1024,7 @@ index 3caa543..ac967db 100644
  	ret = scx_tg_online(tg);
  	if (ret)
  		return ret;
-@@ -10269,6 +10399,81 @@ static void cpu_cgroup_css_free(struct cgroup_subsys_state *css)
+@@ -10269,6 +10403,81 @@ static void cpu_cgroup_css_free(struct cgroup_subsys_state *css)
  	trace_android_vh_cpu_cgroup_css_free(css);
  }
  
@@ -1102,7 +1106,7 @@ index 3caa543..ac967db 100644
  static int cpu_cgroup_can_attach(struct cgroup_taskset *tset)
  {
  #ifdef CONFIG_RT_GROUP_SCHED
-@@ -10288,8 +10493,12 @@ static void cpu_cgroup_attach(struct cgroup_taskset *tset)
+@@ -10288,8 +10497,12 @@ static void cpu_cgroup_attach(struct cgroup_taskset *tset)
  	struct task_struct *task;
  	struct cgroup_subsys_state *css;
  
@@ -1116,7 +1120,7 @@ index 3caa543..ac967db 100644
  
  	trace_android_rvh_cpu_cgroup_attach(tset);
  
-@@ -10986,6 +11195,13 @@ static struct cftype cpu_legacy_files[] = {
+@@ -10986,6 +11199,13 @@ static struct cftype cpu_legacy_files[] = {
  		.read_u64 = cpu_uclamp_ls_read_u64,
  		.write_u64 = cpu_uclamp_ls_write_u64,
  	},
@@ -1207,7 +1211,7 @@ index 66f23b0..84990d5 100644
  	sg_cpu->last_update = time;
  
 diff --git a/kernel/sched/debug.c b/kernel/sched/debug.c
-index 131188c..37d9974 100644
+index 131188c..417dac0 100644
 --- a/kernel/sched/debug.c
 +++ b/kernel/sched/debug.c
 @@ -7,6 +7,10 @@
@@ -1237,7 +1241,7 @@ index 131188c..37d9974 100644
  	__P(nr_switches);
 +#ifdef CONFIG_HMBIRD_SCHED
 +	SEQ_printf(m, "%-15s: %d\n", "hmbird", hmbird_enabled());
-+	if (task_on_hmbird(p))
++	if (p->sched_class == &hmbird_sched_class)
 +		SEQ_printf(m, "%-15s: %u/%lu\n", "hmbird-tick",
 +			   get_hmbird_ts(p)->tick_hit_count,
 +			   get_hmbird_ts(p)->start_jiffies);
@@ -1247,7 +1251,7 @@ index 131188c..37d9974 100644
  
 diff --git a/kernel/sched/hmbird.h b/kernel/sched/hmbird.h
 new file mode 100644
-index 0000000..73c3f6f
+index 0000000..e0e46d3
 --- /dev/null
 +++ b/kernel/sched/hmbird.h
 @@ -0,0 +1,330 @@
@@ -1491,14 +1495,14 @@ index 0000000..73c3f6f
 +
 +DECLARE_STATIC_KEY_FALSE(hmbird_ops_cpu_preempt);
 +
-+bool task_on_hmbird(struct task_struct *p);
 +int hmbird_pre_fork(struct task_struct *p);
 +int hmbird_fork(struct task_struct *p);
 +void hmbird_post_fork(struct task_struct *p);
 +void hmbird_cancel_fork(struct task_struct *p);
 +int hmbird_check_setscheduler(struct task_struct *p, int policy);
 +
-+static inline bool hmbird_prio_less(struct task_struct *a, struct task_struct *b)
++static inline bool hmbird_prio_less(const struct task_struct *a,
++				    const struct task_struct *b)
 +{
 +	struct hmbird_entity *ea = get_hmbird_ts(a);
 +	struct hmbird_entity *eb = get_hmbird_ts(b);
@@ -1583,10 +1587,10 @@ index 0000000..73c3f6f
 +#endif /*_EXT_H_*/
 diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 new file mode 100644
-index 0000000..573953b
+index 0000000..9eea474
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird.c
-@@ -0,0 +1,4459 @@
+@@ -0,0 +1,4415 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -1734,16 +1738,10 @@ index 0000000..573953b
 +
 +/* idle tracking */
 +#ifdef CONFIG_SMP
-+#ifdef CONFIG_CPUMASK_OFFSTACK
-+#define CL_ALIGNED_IF_ONSTACK
-+#else
-+#define CL_ALIGNED_IF_ONSTACK __cacheline_aligned_in_smp
-+#endif
-+
 +static struct {
-+	cpumask_var_t cpu;
-+	cpumask_var_t smt;
-+} hmbird_idle_masks CL_ALIGNED_IF_ONSTACK;
++	cpumask_t cpu;
++	cpumask_t smt;
++} hmbird_idle_masks __cacheline_aligned_in_smp;
 +
 +static bool __cacheline_aligned_in_smp hmbird_has_idle_cpus;
 +#endif	/* CONFIG_SMP */
@@ -1858,11 +1856,11 @@ index 0000000..573953b
 +} stats_data;
 +
 +static struct {
-+	cpumask_var_t ex_free;
-+	cpumask_var_t exclusive;
-+	cpumask_var_t partial;
-+	cpumask_var_t big;
-+	cpumask_var_t little;
++	cpumask_t ex_free;
++	cpumask_t exclusive;
++	cpumask_t partial;
++	cpumask_t big;
++	cpumask_t little;
 +} iso_masks __read_mostly;
 +
 +/*
@@ -1899,15 +1897,15 @@ index 0000000..573953b
 +	cpumask_set_cpu(c1, &mask);
 +	cpumask_set_cpu(c2, &mask);
 +
-+	if (cpumask_and(&tmp, iso_masks.little, &mask))
++	if (cpumask_and(&tmp, &iso_masks.little, &mask))
 +		if (cpumask_equal(&tmp, &mask))
 +			return true;
 +
-+	if (cpumask_and(&tmp, iso_masks.big, &mask))
++	if (cpumask_and(&tmp, &iso_masks.big, &mask))
 +		if (cpumask_equal(&tmp, &mask))
 +			return true;
 +
-+	if (cpumask_and(&tmp, iso_masks.partial, &mask))
++	if (cpumask_and(&tmp, &iso_masks.partial, &mask))
 +		if (cpumask_equal(&tmp, &mask))
 +			return true;
 +
@@ -2101,15 +2099,15 @@ index 0000000..573953b
 +	if (get_hmbird_rq(rq)->exclusive) {
 +		return EXCLUSIVE;
 +	} else {
-+		if (cpumask_test_cpu(cpu, iso_masks.little))
++		if (cpumask_test_cpu(cpu, &iso_masks.little))
 +			return LITTLE;
-+		else if (cpumask_test_cpu(cpu, iso_masks.big))
++		else if (cpumask_test_cpu(cpu, &iso_masks.big))
 +			return BIG;
-+		else if (cpumask_test_cpu(cpu, iso_masks.partial))
++		else if (cpumask_test_cpu(cpu, &iso_masks.partial))
 +			return PARTIAL;
-+		else if (cpumask_test_cpu(cpu, iso_masks.exclusive))
++		else if (cpumask_test_cpu(cpu, &iso_masks.exclusive))
 +			return EXCLUSIVE;
-+		else if (cpumask_test_cpu(cpu, iso_masks.ex_free))
++		else if (cpumask_test_cpu(cpu, &iso_masks.ex_free))
 +			return EX_FREE;
 +	}
 +	return INVALID;
@@ -2157,10 +2155,10 @@ index 0000000..573953b
 +		for_each_cpu(cpu, mask) {
 +			rq = cpu_rq(cpu);
 +			if (is_idle_task(rq->curr))
-+				cpumask_set_cpu(cpu, hmbird_idle_masks.cpu);
++				cpumask_set_cpu(cpu, &hmbird_idle_masks.cpu);
 +		}
 +	} else
-+		cpumask_andnot(hmbird_idle_masks.cpu, hmbird_idle_masks.cpu, mask);
++		cpumask_andnot(&hmbird_idle_masks.cpu, &hmbird_idle_masks.cpu, mask);
 +}
 +
 +static void set_partial_status(bool enable, bool little, bool big)
@@ -2187,7 +2185,7 @@ index 0000000..573953b
 +
 +static bool is_partial_cpu(int cpu)
 +{
-+	return cpumask_test_cpu(cpu, iso_masks.partial);
++	return cpumask_test_cpu(cpu, &iso_masks.partial);
 +}
 +
 +static void set_iso_par_free(bool enable)
@@ -2215,21 +2213,16 @@ index 0000000..573953b
 +
 +static void init_isolate_cpus(void)
 +{
-+	WARN_ON(!alloc_cpumask_var(&iso_masks.ex_free, GFP_KERNEL));
-+	WARN_ON(!alloc_cpumask_var(&iso_masks.partial, GFP_KERNEL));
-+	WARN_ON(!alloc_cpumask_var(&iso_masks.exclusive, GFP_KERNEL));
-+	WARN_ON(!alloc_cpumask_var(&iso_masks.big, GFP_KERNEL));
-+	WARN_ON(!alloc_cpumask_var(&iso_masks.little, GFP_KERNEL));
 +	/* SM8850: 6+2 topology -- 6 performance = little (0-5), 2 prime = big (6-7).
 +	 * Keep partial/ex_free/exclusive empty by default. */
-+	cpumask_set_cpu(0, iso_masks.little);
-+	cpumask_set_cpu(1, iso_masks.little);
-+	cpumask_set_cpu(2, iso_masks.little);
-+	cpumask_set_cpu(3, iso_masks.little);
-+	cpumask_set_cpu(4, iso_masks.little);
-+	cpumask_set_cpu(5, iso_masks.little);
-+	cpumask_set_cpu(6, iso_masks.big);
-+	cpumask_set_cpu(7, iso_masks.big);
++	cpumask_set_cpu(0, &iso_masks.little);
++	cpumask_set_cpu(1, &iso_masks.little);
++	cpumask_set_cpu(2, &iso_masks.little);
++	cpumask_set_cpu(3, &iso_masks.little);
++	cpumask_set_cpu(4, &iso_masks.little);
++	cpumask_set_cpu(5, &iso_masks.little);
++	cpumask_set_cpu(6, &iso_masks.big);
++	cpumask_set_cpu(7, &iso_masks.big);
 +}
 +
 +extern spinlock_t css_set_lock;
@@ -2382,7 +2375,7 @@ index 0000000..573953b
 +static void set_partial_rescue(bool p_state, bool l_over, bool b_over)
 +{
 +	set_partial_status(p_state, l_over, b_over);
-+	update_cpus_idle(p_state, iso_masks.partial);
++	update_cpus_idle(p_state, &iso_masks.partial);
 +	hmbird_internal_systrace("C|9999|partial_enable|%d\n", is_partial_enabled());
 +	hmbird_internal_systrace("C|9999|l_need_rescue|%d\n", is_little_need_rescue());
 +	hmbird_internal_systrace("C|9999|b_need_rescue|%d\n", is_big_need_rescue());
@@ -2391,7 +2384,7 @@ index 0000000..573953b
 +static void free_isocpu(bool enable)
 +{
 +	set_iso_par_free(enable);
-+	update_cpus_idle(enable, iso_masks.ex_free);
++	update_cpus_idle(enable, &iso_masks.ex_free);
 +	hmbird_internal_systrace("C|9999|free_iso|%d\n", is_iso_par_free());
 +}
 +
@@ -2476,11 +2469,11 @@ index 0000000..573953b
 +
 +	WRITE_ONCE(last_check, jiffies);
 +
-+	lmax = get_cpus_max_util(iso_masks.little);
++	lmax = get_cpus_max_util(&iso_masks.little);
 +	l_over = lmax > parctrl_high_ratio_l;
 +	l_under = lmax < parctrl_low_ratio_l;
 +
-+	bmax = get_cpus_max_util(iso_masks.big);
++	bmax = get_cpus_max_util(&iso_masks.big);
 +	b_over = bmax > parctrl_high_ratio;
 +	b_under = bmax < parctrl_low_ratio;
 +
@@ -2496,7 +2489,7 @@ index 0000000..573953b
 +	last_b_over = b_over;
 +
 +	if (is_partial_enabled()) {
-+		bmax = get_cpus_max_util(iso_masks.partial);
++		bmax = get_cpus_max_util(&iso_masks.partial);
 +		if (!is_iso_par_free() && bmax > isoctrl_high_ratio) {
 +			hmbird_info_trace("<par>partial max = %llu\n", bmax);
 +			free_isocpu(true);
@@ -2686,9 +2679,9 @@ index 0000000..573953b
 +	case BIG:
 +		ctx->lower = NON_PERIOD_START;
 +		ctx->upper = CLUSTER_SEPARATE_IDX;
-+		if (!cpumask_available(iso_masks.little) || cpumask_empty(iso_masks.little)) {
++		if (cpumask_empty(&iso_masks.little)) {
 +			pr_debug("<hmbird sched> %s iso_masks.little first is %d\n",
-+					__func__, cpumask_first(iso_masks.little));
++					__func__, cpumask_first(&iso_masks.little));
 +			ctx->upper = NON_PERIOD_END;
 +		}
 +		ctx->tidx = 0;
@@ -2696,9 +2689,9 @@ index 0000000..573953b
 +	case LITTLE:
 +		ctx->lower = CLUSTER_SEPARATE_IDX;
 +		ctx->upper = NON_PERIOD_END;
-+		if (!cpumask_available(iso_masks.big) || cpumask_empty(iso_masks.big)) {
++		if (cpumask_empty(&iso_masks.big)) {
 +			pr_debug("<hmbird sched> %s iso_masks.big first is %d",
-+					__func__, cpumask_first(iso_masks.big));
++					__func__, cpumask_first(&iso_masks.big));
 +			ctx->lower = NON_PERIOD_START;
 +		}
 +		ctx->tidx = 1;
@@ -2914,7 +2907,7 @@ index 0000000..573953b
 +		if (non_period_allowed && consume_non_period_dsq(rq, rf, type))
 +			return 1;
 +		if (is_iso_par_free() || (is_little_need_rescue() &&
-+				!cluster_need_rescue(iso_masks.big, parctrl_high_ratio))) {
++				!cluster_need_rescue(&iso_masks.big, parctrl_high_ratio))) {
 +			if (consume_timeout_dsq(rq, rf, LITTLE))
 +				return 1;
 +			if (consume_non_period_dsq(rq, rf, LITTLE)) {
@@ -2939,7 +2932,7 @@ index 0000000..573953b
 +			return 1;
 +
 +		if (is_iso_par_free() || (is_big_need_rescue() &&
-+			!cluster_need_rescue(iso_masks.little, parctrl_high_ratio_l))) {
++			!cluster_need_rescue(&iso_masks.little, parctrl_high_ratio_l))) {
 +			if (consume_timeout_dsq(rq, rf, BIG))
 +				return 1;
 +			if (consume_non_period_dsq(rq, rf, BIG)) {
@@ -3889,7 +3882,7 @@ index 0000000..573953b
 +	struct cluster_ctx ctx;
 +	int dsq_int = dsq_id_to_internal(dsq);
 +
-+	if (!cpumask_test_cpu(cpu, iso_masks.little))
++	if (!cpumask_test_cpu(cpu, &iso_masks.little))
 +		return false;
 +
 +	gen_cluster_ctx(&ctx, BIG);
@@ -4333,8 +4326,8 @@ index 0000000..573953b
 +
 +static bool hmbird_test_and_clear_cpu_idle(int cpu)
 +{
-+	if (cpumask_test_and_clear_cpu(cpu, hmbird_idle_masks.cpu)) {
-+		if (cpumask_empty(hmbird_idle_masks.cpu))
++	if (cpumask_test_and_clear_cpu(cpu, &hmbird_idle_masks.cpu)) {
++		if (cpumask_empty(&hmbird_idle_masks.cpu))
 +			hmbird_has_idle_cpus = false;
 +		return true;
 +	} else {
@@ -4347,7 +4340,7 @@ index 0000000..573953b
 +	int cpu;
 +
 +	do {
-+		cpu = cpumask_any_and_distribute(hmbird_idle_masks.cpu, cpus_allowed);
++		cpu = cpumask_any_and_distribute(&hmbird_idle_masks.cpu, cpus_allowed);
 +		if (cpu >= nr_cpu_ids)
 +			return -EBUSY;
 +	} while (!hmbird_test_and_clear_cpu_idle(cpu));
@@ -4382,9 +4375,9 @@ index 0000000..573953b
 +		return -EFAULT;
 +
 +	if (is_partial_enabled())
-+		cpumask_or(&tmp, iso_masks.big, iso_masks.partial);
++		cpumask_or(&tmp, &iso_masks.big, &iso_masks.partial);
 +	else
-+		cpumask_copy(&tmp, iso_masks.big);
++		cpumask_copy(&tmp, &iso_masks.big);
 +
 +	/* SM8850: keep within task affinity. */
 +	cpumask_and(&tmp, &tmp, p->cpus_ptr);
@@ -4395,7 +4388,7 @@ index 0000000..573953b
 +	if (cpu >= 0)
 +		return cpu;
 +
-+	if (cpumask_test_cpu(prev, iso_masks.big) ||
++	if (cpumask_test_cpu(prev, &iso_masks.big) ||
 +		(is_partial_enabled() && is_partial_cpu(prev)))
 +		return prev;
 +
@@ -4428,7 +4421,7 @@ index 0000000..573953b
 +	 * partial cpu follow big cluster's Scheduling policy,
 +	 * simply return first bit cpu.
 +	 */
-+	return cpumask_distribute_next(iso_masks.big, &big_distribute_mask_prev);
++	return cpumask_distribute_next(&iso_masks.big, &big_distribute_mask_prev);
 +}
 +
 +/*
@@ -4485,9 +4478,9 @@ index 0000000..573953b
 +
 +	partial_dynamic_ctrl();
 +
-+	if (is_critical_app_task_without_isolate(p) && !cpumask_empty(iso_masks.big)) {
++	if (is_critical_app_task_without_isolate(p) && !cpumask_empty(&iso_masks.big)) {
 +		cpu = select_cpu_from_cluster(p, prev_cpu,
-+				iso_masks.big, &big_distribute_mask_prev);
++				&iso_masks.big, &big_distribute_mask_prev);
 +		slim_stats_record(SELECT_CPU, 0, 0, 0);
 +		if (is_valid_cpu(cpu))
 +			return cpu;
@@ -4501,9 +4494,9 @@ index 0000000..573953b
 +
 +	/* For non-period global dsq, not contain pcp task. */
 +	if (task_only_blongs_to_cluster(p, LITTLE)) {
-+		cpumask_copy(&mask, iso_masks.little);
++		cpumask_copy(&mask, &iso_masks.little);
 +		if (unlikely(l_need_rescue))
-+			cpumask_or(&mask, iso_masks.partial, &mask);
++			cpumask_or(&mask, &iso_masks.partial, &mask);
 +		if (!cpumask_empty(&mask)) {
 +			cpu = select_cpu_from_cluster(p, prev_cpu,
 +					&mask, &little_distribute_mask_prev);
@@ -4514,9 +4507,9 @@ index 0000000..573953b
 +	}
 +
 +	if (task_only_blongs_to_cluster(p, BIG)) {
-+		cpumask_copy(&mask, iso_masks.big);
++		cpumask_copy(&mask, &iso_masks.big);
 +		if (unlikely(b_need_rescue))
-+			cpumask_or(&mask, iso_masks.partial, &mask);
++			cpumask_or(&mask, &iso_masks.partial, &mask);
 +		if (!cpumask_empty(&mask)) {
 +			cpu = select_cpu_from_cluster(p, prev_cpu,
 +					&mask, &big_distribute_mask_prev);
@@ -4572,10 +4565,10 @@ index 0000000..573953b
 +
 +static void hmbird_reset_idle_masks(void)
 +{
-+	cpumask_or(hmbird_idle_masks.cpu, hmbird_idle_masks.cpu, iso_masks.little);
-+	cpumask_or(hmbird_idle_masks.cpu, hmbird_idle_masks.cpu, iso_masks.big);
++	cpumask_or(&hmbird_idle_masks.cpu, &hmbird_idle_masks.cpu, &iso_masks.little);
++	cpumask_or(&hmbird_idle_masks.cpu, &hmbird_idle_masks.cpu, &iso_masks.big);
 +	if (is_partial_enabled())
-+		cpumask_or(hmbird_idle_masks.cpu, hmbird_idle_masks.cpu, iso_masks.partial);
++		cpumask_or(&hmbird_idle_masks.cpu, &hmbird_idle_masks.cpu, &iso_masks.partial);
 +	hmbird_has_idle_cpus = true;
 +}
 +
@@ -4588,25 +4581,25 @@ index 0000000..573953b
 +		return;
 +
 +	if (idle) {
-+		cpumask_set_cpu(cpu, hmbird_idle_masks.cpu);
++		cpumask_set_cpu(cpu, &hmbird_idle_masks.cpu);
 +		if (!hmbird_has_idle_cpus)
 +			hmbird_has_idle_cpus = true;
 +
 +		/*
-+		 * hmbird_idle_masks.smt handling is racy but that's fine as it's only
++		 * &hmbird_idle_masks.smt handling is racy but that's fine as it's only
 +		 * for optimization and self-correcting.
 +		 */
 +		for_each_cpu(cpu, sib_mask) {
-+			if (!cpumask_test_cpu(cpu, hmbird_idle_masks.cpu))
++			if (!cpumask_test_cpu(cpu, &hmbird_idle_masks.cpu))
 +				return;
 +		}
-+		cpumask_or(hmbird_idle_masks.smt, hmbird_idle_masks.smt, sib_mask);
++		cpumask_or(&hmbird_idle_masks.smt, &hmbird_idle_masks.smt, sib_mask);
 +	} else {
-+		cpumask_clear_cpu(cpu, hmbird_idle_masks.cpu);
-+		if (hmbird_has_idle_cpus && cpumask_empty(hmbird_idle_masks.cpu))
++		cpumask_clear_cpu(cpu, &hmbird_idle_masks.cpu);
++		if (hmbird_has_idle_cpus && cpumask_empty(&hmbird_idle_masks.cpu))
 +			hmbird_has_idle_cpus = false;
 +
-+		cpumask_andnot(hmbird_idle_masks.smt, hmbird_idle_masks.smt, sib_mask);
++		cpumask_andnot(&hmbird_idle_masks.smt, &hmbird_idle_masks.smt, sib_mask);
 +	}
 +}
 +
@@ -5136,32 +5129,10 @@ index 0000000..573953b
 +	return 0;
 +}
 +
-+/*
-+ * Used by sched_fork() and __setscheduler_prio() to pick the matching
-+ * sched_class. dl/rt are already handled.
-+ */
-+bool task_on_hmbird(struct task_struct *p)
-+{
-+	return hmbird_enabled();
-+}
-+
 +static void __setscheduler_prio(struct task_struct *p, int prio)
 +{
-+	bool on_hmbird = task_on_hmbird(p);
-+
-+	if (p->sched_class == &stop_sched_class) {
-+		p->prio = prio;
-+		return;
-+	} else if (dl_prio(prio))
-+		p->sched_class = &dl_sched_class;
-+	/* SM8850 RT policy: keep native RT class, never fold RT into hmbird. */
-+	else if (rt_prio(prio))
-+		p->sched_class = &rt_sched_class;
-+	else if (on_hmbird)
-+		p->sched_class = &hmbird_sched_class;
-+	else
-+		p->sched_class = &fair_sched_class;
-+
++	if (p->sched_class != &stop_sched_class)
++		p->sched_class = __setscheduler_class(p->policy, prio);
 +	p->prio = prio;
 +}
 +
@@ -5469,8 +5440,8 @@ index 0000000..573953b
 +{
 +	struct kthread_worker *helper;
 +
-+	helper = kthread_create_worker(0, name);
-+	if (helper)
++	helper = kthread_create_worker(0, "%s", name);
++	if (!IS_ERR(helper))
 +		sched_set_fifo(helper->task);
 +	return helper;
 +}
@@ -5510,12 +5481,13 @@ index 0000000..573953b
 +	mutex_lock(&hmbird_ops_enable_mutex);
 +
 +	if (!hmbird_ops_helper) {
-+		WRITE_ONCE(hmbird_ops_helper,
-+				hmbird_create_rt_helper("hmbird_ops_helper"));
-+		if (!hmbird_ops_helper) {
-+			ret = -ENOMEM;
++		struct kthread_worker *helper = hmbird_create_rt_helper("hmbird_ops_helper");
++
++		if (IS_ERR(helper)) {
++			ret = PTR_ERR(helper);
 +			goto err_unlock;
 +		}
++		WRITE_ONCE(hmbird_ops_helper, helper);
 +	}
 +
 +	if (hmbird_ops_enable_state() != HMBIRD_OPS_DISABLED) {
@@ -5646,6 +5618,7 @@ index 0000000..573953b
 +
 +err_unlock:
 +	mutex_unlock(&hmbird_ops_enable_mutex);
++	reenable_cpuhp();
 +	hmbird_switch_log(HMBIRD_DISABLED, 0, 1, "err_unlock");
 +	scheduler_switch_done(false);
 +	return ret;
@@ -5750,14 +5723,14 @@ index 0000000..573953b
 +		return bpf_hmbird_unreg(NULL);
 +}
 +
-+void set_cpu_isomask(int cpu, cpumask_var_t *mask)
++static void set_cpu_isomask(int cpu, struct cpumask *mask)
 +{
-+	cpumask_clear_cpu(cpu, iso_masks.ex_free);
-+	cpumask_clear_cpu(cpu, iso_masks.exclusive);
-+	cpumask_clear_cpu(cpu, iso_masks.partial);
-+	cpumask_clear_cpu(cpu, iso_masks.big);
-+	cpumask_clear_cpu(cpu, iso_masks.little);
-+	cpumask_set_cpu(cpu, *mask);
++	cpumask_clear_cpu(cpu, &iso_masks.ex_free);
++	cpumask_clear_cpu(cpu, &iso_masks.exclusive);
++	cpumask_clear_cpu(cpu, &iso_masks.partial);
++	cpumask_clear_cpu(cpu, &iso_masks.big);
++	cpumask_clear_cpu(cpu, &iso_masks.little);
++	cpumask_set_cpu(cpu, mask);
 +}
 +
 +void set_cpu_cluster(u64 cpu_cluster)
@@ -5768,27 +5741,27 @@ index 0000000..573953b
 +		u64 pos = 1 << cpu;
 +
 +		if ((pos & cpu_cluster) != 0) {
-+			set_cpu_isomask(cpu, &(iso_masks.ex_free));
++			set_cpu_isomask(cpu, &iso_masks.ex_free);
 +			continue;
 +		} else
 +			pos = pos << 8;
 +		if ((pos & cpu_cluster) != 0) {
-+			set_cpu_isomask(cpu, &(iso_masks.exclusive));
++			set_cpu_isomask(cpu, &iso_masks.exclusive);
 +			continue;
 +		} else
 +			pos = pos << 8;
 +		if ((pos & cpu_cluster) != 0) {
-+			set_cpu_isomask(cpu, &(iso_masks.partial));
++			set_cpu_isomask(cpu, &iso_masks.partial);
 +			continue;
 +		} else
 +			pos = pos << 8;
 +		if ((pos & cpu_cluster) != 0) {
-+			set_cpu_isomask(cpu, &(iso_masks.big));
++			set_cpu_isomask(cpu, &iso_masks.big);
 +			continue;
 +		} else
 +			pos = pos << 8;
 +		if ((pos & cpu_cluster) != 0)
-+			set_cpu_isomask(cpu, &(iso_masks.little));
++			set_cpu_isomask(cpu, &iso_masks.little);
 +	}
 +}
 +
@@ -5965,11 +5938,22 @@ index 0000000..573953b
 +	}
 +}
 +
++struct hmbird_boot_cpu {
++	struct hmbird_rq hrq;
++	struct hmbird_ops ops;
++#ifdef CONFIG_CPUMASK_OFFSTACK
++	cpumask_t kick, preempt, wait;
++#endif
++};
++
++static struct hmbird_entity hmbird_init_entity;
++static DEFINE_PER_CPU(struct hmbird_boot_cpu, hmbird_boot_cpus);
++
 +void __init init_sched_hmbird_class(void)
 +{
++	struct hmbird_entity *init_hmbird = &hmbird_init_entity;
 +	int cpu;
 +	u32 v;
-+	struct hmbird_entity *init_hmbird;
 +
 +	/*
 +	 * The following is to prevent the compiler from optimizing out the enum
@@ -5984,60 +5968,36 @@ index 0000000..573953b
 +	init_isolate_cpus();
 +	hb_timer_init();
 +	init_sched_prop_to_preempt_prio();
-+#ifdef CONFIG_SMP
-+	WARN_ON(!alloc_cpumask_var(&hmbird_idle_masks.cpu, GFP_KERNEL));
-+	WARN_ON(!alloc_cpumask_var(&hmbird_idle_masks.smt, GFP_KERNEL));
-+#endif
 +
-+	/*
-+	 * we can't static init init_task's hmbird struct, init here.
-+	 * init_task->hmbird would not use during boot.
-+	 */
-+	init_hmbird = kzalloc(sizeof(struct hmbird_entity), GFP_KERNEL);
++	INIT_LIST_HEAD(&init_hmbird->dsq_node.fifo);
++	INIT_LIST_HEAD(&init_hmbird->watchdog_node);
++	init_hmbird->sticky_cpu = -1;
++	init_hmbird->holding_cpu = -1;
++	atomic64_set(&init_hmbird->ops_state, 0);
++	init_hmbird->runnable_at = jiffies;
++	init_hmbird->slice = HMBIRD_SLICE_DFL;
++	init_hmbird->task = &init_task;
 +	init_task.android_oem_data1[HMBIRD_TS_IDX] = (u64)init_hmbird;
-+	if (init_hmbird) {
-+		INIT_LIST_HEAD(&init_hmbird->dsq_node.fifo);
-+		INIT_LIST_HEAD(&init_hmbird->watchdog_node);
-+		init_hmbird->sticky_cpu = -1;
-+		init_hmbird->holding_cpu = -1;
-+		atomic64_set(&init_hmbird->ops_state, 0);
-+		init_hmbird->runnable_at = jiffies;
-+		init_hmbird->slice = HMBIRD_SLICE_DFL;
-+		init_hmbird->task = &init_task;
-+		hmbird_set_sched_prop(&init_task, 0);
-+	} else {
-+		hmbird_err(INIT_TASK_FAIL, "<fatal>:alloc init_task.scx failed!!!\n");
-+	}
 +
 +	for_each_possible_cpu(cpu) {
 +		struct rq *rq = cpu_rq(cpu);
++		struct hmbird_boot_cpu *state = per_cpu_ptr(&hmbird_boot_cpus, cpu);
++		struct hmbird_rq *hrq = &state->hrq;
++		struct hmbird_ops *ops = &state->ops;
 +
-+		/*
-+		 * exec during boot phase, no need to care about alloc failed.
-+		 * lifecycle same to rq, no need to free.
-+		 */
-+		rq->android_oem_data1[HMBIRD_RQ_IDX] =
-+			(u64)kmalloc(sizeof(struct hmbird_rq), GFP_KERNEL);
-+		if (get_hmbird_rq(rq)) {
-+			get_hmbird_rq(rq)->rq = rq;
-+			get_hmbird_rq(rq)->srq = &per_cpu(hmbird_sched_rq_stats, cpu);
-+			get_hmbird_rq(rq)->srq->sched_ravg_window_ptr = &hmbird_sched_ravg_window;
-+		} else {
-+			hmbird_err(ALLOC_RQSCX_FAIL, "<fatal>:alloc rq->scx failed!!!\n");
-+		}
-+
-+		rq->android_oem_data1[HMBIRD_OPS_IDX] =
-+				(u64)kzalloc(sizeof(struct hmbird_ops), GFP_KERNEL);
-+		if (!get_hmbird_ops(rq))
-+			pr_err("fatal error : alloc get_hmbird_ops(rq) failed!!!\n");
-+		hmbird_init_dsq(&get_hmbird_rq(rq)->local_dsq, HMBIRD_DSQ_LOCAL);
-+		INIT_LIST_HEAD(&get_hmbird_rq(rq)->watchdog_list);
-+
-+		WARN_ON(!zalloc_cpumask_var(&get_hmbird_rq(rq)->cpus_to_kick, GFP_KERNEL));
-+		WARN_ON(!zalloc_cpumask_var(&get_hmbird_rq(rq)->cpus_to_preempt, GFP_KERNEL));
-+		WARN_ON(!zalloc_cpumask_var(&get_hmbird_rq(rq)->cpus_to_wait, GFP_KERNEL));
-+
-+		hmbird_ops_init(get_hmbird_ops(rq));
++#ifdef CONFIG_CPUMASK_OFFSTACK
++		hrq->cpus_to_kick = &state->kick;
++		hrq->cpus_to_preempt = &state->preempt;
++		hrq->cpus_to_wait = &state->wait;
++#endif
++		hrq->rq = rq;
++		hrq->srq = per_cpu_ptr(&hmbird_sched_rq_stats, cpu);
++		hrq->srq->sched_ravg_window_ptr = &hmbird_sched_ravg_window;
++		hmbird_init_dsq(&hrq->local_dsq, HMBIRD_DSQ_LOCAL);
++		INIT_LIST_HEAD(&hrq->watchdog_list);
++		hmbird_ops_init(ops);
++		rq->android_oem_data1[HMBIRD_RQ_IDX] = (u64)hrq;
++		rq->android_oem_data1[HMBIRD_OPS_IDX] = (u64)ops;
 +	}
 +
 +	INIT_DELAYED_WORK(&hmbird_watchdog_work, hmbird_watchdog_workfn);

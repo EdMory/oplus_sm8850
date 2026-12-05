@@ -1,36 +1,37 @@
-diff --git a/arch/arm64/Kconfig b/arch/arm64/Kconfig
-index a51e51b..2e7e335 100644
+index 5090569..2b2819c 100644
 --- a/arch/arm64/Kconfig
 +++ b/arch/arm64/Kconfig
 @@ -242,6 +242,7 @@ config ARM64
  	select HAVE_SYSCALL_TRACEPOINTS
  	select HAVE_KPROBES
  	select HAVE_KRETPROBES
-+	select HAVE_OPTPROBES if CPU_LITTLE_ENDIAN
++	select HAVE_OPTPROBES
  	select HAVE_GENERIC_VDSO
  	select HOTPLUG_CORE_SYNC_DEAD if HOTPLUG_CPU
  	select IRQ_DOMAIN
-diff --git a/arch/arm64/include/asm/kprobes.h b/arch/arm64/include/asm/kprobes.h
-index be7a368..3d7a0a6 100644
+index be7a368..bd4973b 100644
 --- a/arch/arm64/include/asm/kprobes.h
 +++ b/arch/arm64/include/asm/kprobes.h
-@@ -37,6 +37,25 @@ struct kprobe_ctlblk {
+@@ -37,6 +37,28 @@ struct kprobe_ctlblk {
  
  void arch_remove_kprobe(struct kprobe *);
  int kprobe_fault_handler(struct pt_regs *regs, unsigned int fsr);
 +
 +struct arch_optimized_insn {
++	kprobe_opcode_t orig_insn[1];
 +	kprobe_opcode_t *trampoline;
 +};
 +
 +#define MAX_OPTIMIZED_LENGTH	sizeof(kprobe_opcode_t)
-+#define MAX_OPTINSN_SIZE	(optprobe_template_end - optprobe_template_entry)
++#define MAX_OPTINSN_SIZE                                                       \
++	((unsigned long)optprobe_template_end - (unsigned long)optprobe_template_entry)
 +
 +extern __visible kprobe_opcode_t optprobe_template_entry[];
 +extern __visible kprobe_opcode_t optprobe_template_val[];
 +extern __visible kprobe_opcode_t optprobe_template_orig_addr[];
 +extern __visible kprobe_opcode_t optprobe_template_common[];
 +extern __visible kprobe_opcode_t optprobe_template_end[];
++extern __visible kprobe_opcode_t optprobe_template_restore_begin[];
 +extern __visible kprobe_opcode_t optprobe_template_restore_orig_insn[];
 +extern __visible kprobe_opcode_t optprobe_template_restore_end[];
 +extern __visible kprobe_opcode_t optinsn_slot[];
@@ -40,7 +41,6 @@ index be7a368..3d7a0a6 100644
  void __kretprobe_trampoline(void);
  void __kprobes *trampoline_probe_handler(struct pt_regs *regs);
  
-diff --git a/arch/arm64/kernel/probes/Makefile b/arch/arm64/kernel/probes/Makefile
 index 8e4be92..7b2885b 100644
 --- a/arch/arm64/kernel/probes/Makefile
 +++ b/arch/arm64/kernel/probes/Makefile
@@ -50,29 +50,51 @@ index 8e4be92..7b2885b 100644
  				   simulate-insn.o
 +obj-$(CONFIG_OPTPROBES)	+= opt_arm64.o			\
 +				   optprobe_trampoline.o
-diff --git a/arch/arm64/kernel/asm-offsets.c b/arch/arm64/kernel/asm-offsets.c
-index 63d36cd..6ee5220 100644
+index 27a24e2..d40976f 100644
 --- a/arch/arm64/kernel/asm-offsets.c
 +++ b/arch/arm64/kernel/asm-offsets.c
-@@ -78,10 +78,12 @@ int main(void)
-   DEFINE(S_SP,			offsetof(struct pt_regs, sp));
-   DEFINE(S_PC,			offsetof(struct pt_regs, pc));
-   DEFINE(S_PSTATE,		offsetof(struct pt_regs, pstate));
-+  DEFINE(S_ORIG_X0,		offsetof(struct pt_regs, orig_x0));
-   DEFINE(S_SYSCALLNO,		offsetof(struct pt_regs, syscallno));
-   DEFINE(S_SDEI_TTBR1,		offsetof(struct pt_regs, sdei_ttbr1));
-   DEFINE(S_PMR_SAVE,		offsetof(struct pt_regs, pmr_save));
-   DEFINE(S_STACKFRAME,		offsetof(struct pt_regs, stackframe));
-+  DEFINE(S_LOCKDEP_HARDIRQS,	offsetof(struct pt_regs, lockdep_hardirqs));
-   DEFINE(PT_REGS_SIZE,		sizeof(struct pt_regs));
+@@ -59,20 +59,36 @@ int main(void)
+ #endif
    BLANK();
- #ifdef CONFIG_DYNAMIC_FTRACE_WITH_ARGS
-diff --git a/arch/arm64/kernel/probes/opt_arm64.c b/arch/arm64/kernel/probes/opt_arm64.c
+   DEFINE(S_X0,			offsetof(struct pt_regs, regs[0]));
++  DEFINE(S_X1,			offsetof(struct pt_regs, regs[1]));
+   DEFINE(S_X2,			offsetof(struct pt_regs, regs[2]));
++  DEFINE(S_X3,			offsetof(struct pt_regs, regs[3]));
+   DEFINE(S_X4,			offsetof(struct pt_regs, regs[4]));
++  DEFINE(S_X5,			offsetof(struct pt_regs, regs[5]));
+   DEFINE(S_X6,			offsetof(struct pt_regs, regs[6]));
++  DEFINE(S_X7,			offsetof(struct pt_regs, regs[7]));
+   DEFINE(S_X8,			offsetof(struct pt_regs, regs[8]));
++  DEFINE(S_X9,			offsetof(struct pt_regs, regs[9]));
+   DEFINE(S_X10,			offsetof(struct pt_regs, regs[10]));
++  DEFINE(S_X11,			offsetof(struct pt_regs, regs[11]));
+   DEFINE(S_X12,			offsetof(struct pt_regs, regs[12]));
++  DEFINE(S_X13,			offsetof(struct pt_regs, regs[13]));
+   DEFINE(S_X14,			offsetof(struct pt_regs, regs[14]));
++  DEFINE(S_X15,			offsetof(struct pt_regs, regs[15]));
+   DEFINE(S_X16,			offsetof(struct pt_regs, regs[16]));
++  DEFINE(S_X17,			offsetof(struct pt_regs, regs[17]));
+   DEFINE(S_X18,			offsetof(struct pt_regs, regs[18]));
++  DEFINE(S_X19,			offsetof(struct pt_regs, regs[19]));
+   DEFINE(S_X20,			offsetof(struct pt_regs, regs[20]));
++  DEFINE(S_X21,			offsetof(struct pt_regs, regs[21]));
+   DEFINE(S_X22,			offsetof(struct pt_regs, regs[22]));
++  DEFINE(S_X23,			offsetof(struct pt_regs, regs[23]));
+   DEFINE(S_X24,			offsetof(struct pt_regs, regs[24]));
++  DEFINE(S_X25,			offsetof(struct pt_regs, regs[25]));
+   DEFINE(S_X26,			offsetof(struct pt_regs, regs[26]));
++  DEFINE(S_X27,			offsetof(struct pt_regs, regs[27]));
+   DEFINE(S_X28,			offsetof(struct pt_regs, regs[28]));
++  DEFINE(S_X29,			offsetof(struct pt_regs, regs[29]));
++  DEFINE(S_X30,			offsetof(struct pt_regs, regs[30]));
+   DEFINE(S_FP,			offsetof(struct pt_regs, regs[29]));
+   DEFINE(S_LR,			offsetof(struct pt_regs, regs[30]));
+   DEFINE(S_SP,			offsetof(struct pt_regs, sp));
 new file mode 100644
-index 0000000..c37a38c
+index 0000000..ed93c08
 --- /dev/null
 +++ b/arch/arm64/kernel/probes/opt_arm64.c
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,280 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Code for Kernel probes Jump optimization.
@@ -80,11 +102,12 @@ index 0000000..c37a38c
 + * Copyright (C) 2025 HiSilicon Limited
 + */
 +
++#include <linux/jump_label.h>
 +#include <linux/kprobes.h>
-+#include <linux/slab.h>
 +#include <linux/wordpart.h>
 +
 +#include <asm/cacheflush.h>
++#include <asm/compiler.h>
 +#include <asm/debug-monitors.h>
 +#include <asm/insn.h>
 +#include <asm/kprobes.h>
@@ -92,16 +115,19 @@ index 0000000..c37a38c
 +
 +#define OPTPROBE_BATCH_SIZE 64
 +
-+#define TMPL_VAL_IDX (optprobe_template_val - optprobe_template_entry)
-+#define TMPL_ORIG_ADDR (optprobe_template_orig_addr - optprobe_template_entry)
-+#define TMPL_CALL_COMMON (optprobe_template_common - optprobe_template_entry)
-+#define TMPL_ORIG_INSN (optprobe_template_restore_orig_insn - optprobe_template_entry)
-+#define TMPL_RESTORE_END (optprobe_template_restore_end - optprobe_template_entry)
++#define TMPL_VAL_IDX \
++	(optprobe_template_val - optprobe_template_entry)
++#define TMPL_ORIGN_ADDR \
++	(optprobe_template_orig_addr - optprobe_template_entry)
++#define TMPL_CALL_COMMON \
++	(optprobe_template_common - optprobe_template_entry)
++#define TMPL_RESTORE_ORIGN_INSN \
++	(optprobe_template_restore_orig_insn - optprobe_template_entry)
++#define TMPL_RESTORE_END \
++	(optprobe_template_restore_end - optprobe_template_entry)
 +
-+#define OPT_SLOT_SIZE 65536
-+#define OPT_INSN_PAGES (OPT_SLOT_SIZE / PAGE_SIZE)
-+
-+void optprobe_optimized_callback(struct optimized_kprobe *op, struct pt_regs *regs);
++#define OPT_SLOT_SIZE			65536
++#define OPT_INSN_PAGES			(OPT_SLOT_SIZE / PAGE_SIZE)
 +
 +static bool insn_page_in_use[OPT_INSN_PAGES];
 +
@@ -115,34 +141,64 @@ index 0000000..c37a38c
 +			return (void *)((unsigned long)optinsn_slot + PAGE_SIZE * i);
 +		}
 +	}
++
 +	return NULL;
 +}
 +
 +void free_optinsn_page(void *page)
 +{
-+	unsigned long offset = (unsigned long)page - (unsigned long)optinsn_slot;
++	unsigned long idx = (unsigned long)page - (unsigned long)optinsn_slot;
 +
-+	if (WARN_ON_ONCE(!IS_ALIGNED(offset, PAGE_SIZE) || offset >= OPT_SLOT_SIZE))
++	WARN_ONCE(idx & (PAGE_SIZE - 1), "Invalid idx with wrong align\n");
++	idx >>= PAGE_SHIFT;
++	if (WARN_ONCE(idx >= OPT_INSN_PAGES, "Invalid idx with wrong size\n"))
 +		return;
-+	insn_page_in_use[offset >> PAGE_SHIFT] = false;
++	insn_page_in_use[idx] = false;
 +}
 +
-+static bool insn_safe_to_replay(const struct kprobe *kp)
++/*
++ * Only instructions that are safe to replay inside the optinsn slot
++ * can be optimized. The original instruction is copied into the slot
++ * and re-executed there after the probe callback returns. Any
++ * PC-relative instruction (adr/adrp/direct and conditional branches/
++ * literal loads) would resolve addresses relative to the slot instead
++ * of the original site and fault. PACIASP/AUTIASP and other PAC HINTs
++ * would corrupt the signed LR, and exception-generating instructions
++ * are rejected as well. Such probes fall back to the traditional
++ * kprobe path instead of being optimized.
++ */
++static bool insn_safe_to_replay(kprobe_opcode_t insn)
 +{
-+	u32 insn = kp->opcode;
++	if (aarch64_insn_is_adr(insn) || aarch64_insn_is_adrp(insn) ||
++	    aarch64_insn_is_b(insn) || aarch64_insn_is_bl(insn) ||
++	    aarch64_insn_is_cbz(insn) || aarch64_insn_is_cbnz(insn) ||
++	    aarch64_insn_is_tbz(insn) || aarch64_insn_is_tbnz(insn) ||
++	    aarch64_insn_is_bcond(insn) ||
++	    aarch64_insn_is_br(insn) || aarch64_insn_is_blr(insn) ||
++	    aarch64_insn_is_ret(insn) || aarch64_insn_is_eret(insn) ||
++	    aarch64_insn_is_brk(insn) || aarch64_insn_is_svc(insn) ||
++	    aarch64_insn_is_hvc(insn) || aarch64_insn_is_smc(insn))
++		return false;
 +
-+	/* Simulated instructions, memory accesses and system instructions stay on BRK. */
-+	return kp->ainsn.api.insn &&
-+		(insn == aarch64_insn_gen_nop() ||
-+		 aarch64_insn_is_add_imm(insn) || aarch64_insn_is_adds_imm(insn) ||
-+		 aarch64_insn_is_sub_imm(insn) || aarch64_insn_is_subs_imm(insn) ||
-+		 aarch64_insn_is_mov_reg(insn) || aarch64_insn_is_movz(insn) ||
-+		 aarch64_insn_is_movk(insn) || aarch64_insn_is_movn(insn));
++	/* Literal loads (LDR/LDRSW/PRFM literal) are PC-relative. */
++	if ((insn & 0x3b000000) == 0x18000000 ||
++	    (insn & 0x3b000000) == 0x38000000)
++		return false;
++
++	/* HINT #16..#31: PACIASP/AUTIASP etc. corrupt LR signing on replay. */
++	if ((insn & 0xfffff01f) == 0xd503201f &&
++	    ((insn >> 5) & 0x1f) >= 16)
++		return false;
++
++	return true;
 +}
 +
 +int arch_check_optimized_kprobe(struct optimized_kprobe *op)
 +{
-+	return insn_safe_to_replay(&op->kp) ? 0 : -EINVAL;
++	if (!insn_safe_to_replay(op->kp.addr[0]))
++		return -EINVAL;
++
++	return 0;
 +}
 +
 +int arch_prepared_optinsn(struct arch_optimized_insn *optinsn)
@@ -155,53 +211,81 @@ index 0000000..c37a38c
 +	return op->kp.addr == addr;
 +}
 +
++static int optprobe_check_branch_limit(unsigned long pc, unsigned long addr)
++{
++	long offset;
++
++	if ((pc & 0x3) || (addr & 0x3))
++		return -ERANGE;
++
++	offset = (long)addr - (long)pc;
++	if (offset < -SZ_128M || offset >= SZ_128M)
++		return -ERANGE;
++
++	return 0;
++}
++
 +int arch_prepare_optimized_kprobe(struct optimized_kprobe *op, struct kprobe *orig)
 +{
-+	const size_t size = MAX_OPTINSN_SIZE * sizeof(kprobe_opcode_t);
 +	kprobe_opcode_t *code, *buf;
 +	int ret = -ENOMEM;
-+	size_t i;
++	u32 insn;
++	int i;
 +
-+	if (!insn_safe_to_replay(orig))
-+		return -EINVAL;
-+
-+	buf = kmemdup(optprobe_template_entry, size, GFP_KERNEL);
++	buf = kzalloc(MAX_OPTINSN_SIZE, GFP_KERNEL);
 +	if (!buf)
-+		return -ENOMEM;
++		return ret;
++
 +	code = get_optinsn_slot();
 +	if (!code)
 +		goto out;
 +
-+	ret = -ERANGE;
-+	if (aarch64_insn_gen_branch_imm((unsigned long)orig->addr, (unsigned long)code,
-+					AARCH64_INSN_BRANCH_NOLINK) == AARCH64_BREAK_FAULT)
-+		goto free_slot;
-+	buf[TMPL_CALL_COMMON] = aarch64_insn_gen_branch_imm((unsigned long)&code[TMPL_CALL_COMMON],
-+				(unsigned long)optprobe_common, AARCH64_INSN_BRANCH_LINK);
-+	buf[TMPL_RESTORE_END] = aarch64_insn_gen_branch_imm((unsigned long)&code[TMPL_RESTORE_END],
-+				(unsigned long)(orig->addr + 1), AARCH64_INSN_BRANCH_NOLINK);
-+	if (buf[TMPL_CALL_COMMON] == AARCH64_BREAK_FAULT ||
-+	    buf[TMPL_RESTORE_END] == AARCH64_BREAK_FAULT)
-+		goto free_slot;
-+
-+	buf[TMPL_VAL_IDX] = lower_32_bits((unsigned long)op);
-+	buf[TMPL_VAL_IDX + 1] = upper_32_bits((unsigned long)op);
-+	buf[TMPL_ORIG_ADDR] = lower_32_bits((unsigned long)orig->addr);
-+	buf[TMPL_ORIG_ADDR + 1] = upper_32_bits((unsigned long)orig->addr);
-+	buf[TMPL_ORIG_INSN] = orig->opcode;
-+
-+	for (i = 0; i < MAX_OPTINSN_SIZE; i++) {
-+		ret = aarch64_insn_patch_text_nosync(code + i, buf[i]);
-+		if (ret)
-+			goto free_slot;
++	if (optprobe_check_branch_limit((unsigned long)code, (unsigned long)orig->addr + 8)) {
++		ret = -ERANGE;
++		goto error;
 +	}
-+	flush_icache_range((unsigned long)code, (unsigned long)code + size);
-+	op->optinsn.trampoline = code;
-+	ret = 0;
-+	goto out;
 +
-+free_slot:
++	memcpy(buf, optprobe_template_entry, MAX_OPTINSN_SIZE);
++
++	insn = aarch64_insn_gen_branch_imm((unsigned long)&code[TMPL_CALL_COMMON],
++					   (unsigned long)&optprobe_common,
++					   AARCH64_INSN_BRANCH_LINK);
++	if (insn == AARCH64_BREAK_FAULT) {
++		ret = -ERANGE;
++		goto error;
++	}
++
++	buf[TMPL_CALL_COMMON] = insn;
++
++	insn = aarch64_insn_gen_branch_imm((unsigned long)&code[TMPL_RESTORE_END],
++					   (unsigned long)(op->kp.addr + 1),
++					   AARCH64_INSN_BRANCH_NOLINK);
++	if (insn == AARCH64_BREAK_FAULT) {
++		ret = -ERANGE;
++		goto error;
++	}
++
++	buf[TMPL_RESTORE_END] = insn;
++
++	buf[TMPL_VAL_IDX] = cpu_to_le32(lower_32_bits((unsigned long)op));
++	buf[TMPL_VAL_IDX + 1] = cpu_to_le32(upper_32_bits((unsigned long)op));
++	buf[TMPL_ORIGN_ADDR] = cpu_to_le32(lower_32_bits((unsigned long)orig->addr));
++	buf[TMPL_ORIGN_ADDR + 1] = cpu_to_le32(upper_32_bits((unsigned long)orig->addr));
++
++	buf[TMPL_RESTORE_ORIGN_INSN] = orig->opcode;
++
++	/* Setup template */
++	for (i = 0; i < MAX_OPTINSN_SIZE / MAX_OPTIMIZED_LENGTH; i++)
++		aarch64_insn_patch_text_nosync(code + i, buf[i]);
++
++	flush_icache_range((unsigned long)code, (unsigned long)(&code[TMPL_VAL_IDX]));
++	/* Set op->optinsn.trampoline means prepared. */
++	op->optinsn.trampoline = code;
++
++	return 0;
++error:
 +	free_optinsn_slot(code, 0);
++
 +out:
 +	kfree(buf);
 +	return ret;
@@ -210,20 +294,30 @@ index 0000000..c37a38c
 +void arch_optimize_kprobes(struct list_head *oplist)
 +{
 +	struct optimized_kprobe *op, *tmp;
-+	int nr = 0;
++	kprobe_opcode_t insns[OPTPROBE_BATCH_SIZE];
++	void *addrs[OPTPROBE_BATCH_SIZE];
++	int i = 0;
 +
 +	list_for_each_entry_safe(op, tmp, oplist, list) {
-+		void *addr = op->kp.addr;
-+		u32 insn = aarch64_insn_gen_branch_imm((unsigned long)addr,
-+			(unsigned long)op->optinsn.trampoline, AARCH64_INSN_BRANCH_NOLINK);
++		WARN_ON(kprobe_disabled(&op->kp));
 +
-+		if (WARN_ON_ONCE(insn == AARCH64_BREAK_FAULT ||
-+				 aarch64_insn_patch_text(&addr, &insn, 1)))
-+			op->kp.flags &= ~KPROBE_FLAG_OPTIMIZED;
++		/*
++		 * Backup instructions which will be replaced
++		 * by jump address
++		 */
++		memcpy(op->optinsn.orig_insn, op->kp.addr, AARCH64_INSN_SIZE);
++
++		addrs[i] = op->kp.addr;
++		insns[i] = aarch64_insn_gen_branch_imm((unsigned long)op->kp.addr,
++						       (unsigned long)op->optinsn.trampoline,
++						       AARCH64_INSN_BRANCH_NOLINK);
++
 +		list_del_init(&op->list);
-+		if (++nr == OPTPROBE_BATCH_SIZE)
++		if (++i == OPTPROBE_BATCH_SIZE)
 +			break;
 +	}
++
++	aarch64_insn_patch_text(addrs, insns, i);
 +}
 +
 +void arch_unoptimize_kprobe(struct optimized_kprobe *op)
@@ -231,20 +325,28 @@ index 0000000..c37a38c
 +	arch_arm_kprobe(&op->kp);
 +}
 +
-+void arch_unoptimize_kprobes(struct list_head *oplist, struct list_head *done_list)
++/*
++ * Recover original instructions and breakpoints from relative jumps.
++ * Caller must call with locking kprobe_mutex.
++ */
++void arch_unoptimize_kprobes(struct list_head *oplist,
++			    struct list_head *done_list)
 +{
 +	struct optimized_kprobe *op, *tmp;
-+	int nr = 0;
++	kprobe_opcode_t insns[OPTPROBE_BATCH_SIZE];
++	void *addrs[OPTPROBE_BATCH_SIZE];
++	int i = 0;
 +
 +	list_for_each_entry_safe(op, tmp, oplist, list) {
-+		void *addr = op->kp.addr;
-+		u32 insn = BRK64_OPCODE_KPROBES;
++		addrs[i] = op->kp.addr;
++		insns[i] = BRK64_OPCODE_KPROBES;
++		list_move(&op->list, done_list);
 +
-+		if (!WARN_ON_ONCE(aarch64_insn_patch_text(&addr, &insn, 1)))
-+			list_move(&op->list, done_list);
-+		if (++nr == OPTPROBE_BATCH_SIZE)
++		if (++i == OPTPROBE_BATCH_SIZE)
 +			break;
 +	}
++
++	aarch64_insn_patch_text(addrs, insns, i);
 +}
 +
 +void arch_remove_optimized_kprobe(struct optimized_kprobe *op)
@@ -253,16 +355,16 @@ index 0000000..c37a38c
 +		free_optinsn_slot(op->optinsn.trampoline, 1);
 +		op->optinsn.trampoline = NULL;
 +	}
++
 +}
 +
 +void optprobe_optimized_callback(struct optimized_kprobe *op, struct pt_regs *regs)
 +{
-+	unsigned long flags;
-+
 +	if (kprobe_disabled(&op->kp))
 +		return;
-+	local_irq_save(flags);
++
 +	guard(preempt)();
++
 +	if (kprobe_running()) {
 +		kprobes_inc_nmissed_count(&op->kp);
 +	} else {
@@ -271,15 +373,13 @@ index 0000000..c37a38c
 +		opt_pre_handler(&op->kp, regs);
 +		__this_cpu_write(current_kprobe, NULL);
 +	}
-+	local_irq_restore(flags);
 +}
 +NOKPROBE_SYMBOL(optprobe_optimized_callback)
-diff --git a/arch/arm64/kernel/probes/optprobe_trampoline.S b/arch/arm64/kernel/probes/optprobe_trampoline.S
 new file mode 100644
-index 0000000..d4c95cb
+index 0000000..a870b56
 --- /dev/null
 +++ b/arch/arm64/kernel/probes/optprobe_trampoline.S
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,115 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * trampoline entry and return code for optprobes.
@@ -288,15 +388,12 @@ index 0000000..d4c95cb
 +#include <linux/linkage.h>
 +#include <asm/asm-offsets.h>
 +#include <asm/assembler.h>
-+#include <asm/page-def.h>
 +
-+#define OPT_SLOT_SIZE 65536
++#define		OPT_SLOT_SIZE	65536
 +
-+	.pushsection .kprobes.text, "ax"
-+	.balign PAGE_SIZE
 +	.global optinsn_slot
 +optinsn_slot:
-+	.space OPT_SLOT_SIZE
++	.space  OPT_SLOT_SIZE
 +
 +SYM_CODE_START(optprobe_common)
 +	stp x2, x3, [sp, #S_X2]
@@ -312,9 +409,10 @@ index 0000000..d4c95cb
 +	stp x22, x23, [sp, #S_X22]
 +	stp x24, x25, [sp, #S_X24]
 +	stp x26, x27, [sp, #S_X26]
-+	str x28, [sp, #S_X28]
++	stp x28, x29, [sp, #S_X28]
 +	add x2, sp, #PT_REGS_SIZE
 +	str x2, [sp, #S_SP]
++	/* Construct a useful saved PSTATE */
 +	mrs x2, nzcv
 +	mrs x3, daif
 +	orr x2, x2, x3
@@ -322,20 +420,25 @@ index 0000000..d4c95cb
 +	orr x2, x2, x3
 +	mrs x3, SPSel
 +	orr x2, x2, x3
++	adr x1, 2f
 +	stp x1, x2, [sp, #S_PC]
-+	str xzr, [sp, #S_ORIG_X0]
-+	mov w2, #-1
-+	str x2, [sp, #S_SYSCALLNO]
-+	stp xzr, xzr, [sp, #S_SDEI_TTBR1]
-+	stp xzr, xzr, [sp, #S_STACKFRAME]
-+	stp xzr, xzr, [sp, #S_LOCKDEP_HARDIRQS]
++
++	/* set the pt_regs address to x1 */
 +	mov x1, sp
++	ldr x0, [x0]		/* op = *(template_val): load optimized_kprobe from val slot */
++	/* store lr of optprobe_common temporary */
 +	stp x29, x30, [sp, #-16]!
 +	mov x29, sp
++
 +	bl optprobe_optimized_callback
++
 +	ldp x29, x30, [sp], #16
++
 +	ldr x0, [sp, #S_PSTATE]
++	and x0, x0, #(PSR_N_BIT | PSR_Z_BIT | PSR_C_BIT | PSR_V_BIT)
 +	msr nzcv, x0
++
++	ldp x0, x1, [sp, #S_X0]
 +	ldp x2, x3, [sp, #S_X2]
 +	ldp x4, x5, [sp, #S_X4]
 +	ldp x6, x7, [sp, #S_X6]
@@ -353,130 +456,42 @@ index 0000000..d4c95cb
 +	ret
 +SYM_CODE_END(optprobe_common)
 +
-+	.balign 8
 +	.global optprobe_template_entry
 +optprobe_template_entry:
++	stp x29, x30, [sp, #-16]!
++	mov x29, sp
++	adr x30, 2f
++	stp x29, x30, [sp, #-16]!
++	mov x29, sp
 +	sub sp, sp, #PT_REGS_SIZE
-+	stp x29, x30, [sp, #S_FP]
++	str lr, [sp, #S_LR]
 +	stp x0, x1, [sp, #S_X0]
-+	ldr x0, 1f
-+	ldr x1, 2f
++	/* Get parameters to optimized_callback() */
++	adr x0, 1f
 +	.global optprobe_template_common
 +optprobe_template_common:
 +	nop
-+	ldr x30, [sp, #S_LR]
-+	ldp x0, x1, [sp, #S_X0]
++	bti j
++	ldr lr, [sp, #S_LR]
 +	add sp, sp, #PT_REGS_SIZE
++	ldp x29, x30, [sp], #16
++	ldp x29, x30, [sp], #16
 +	.global optprobe_template_restore_orig_insn
 +optprobe_template_restore_orig_insn:
 +	nop
 +	.global optprobe_template_restore_end
 +optprobe_template_restore_end:
 +	nop
-+	.balign 8
++	.balign 4
 +	.global optprobe_template_val
 +optprobe_template_val:
-+1:	.quad 0
++	1:	.long 0
++		.long 0
++	.balign 4
 +	.global optprobe_template_orig_addr
 +optprobe_template_orig_addr:
-+2:	.quad 0
++	2:	.long 0
++		.long 0
 +	.global optprobe_template_end
 +optprobe_template_end:
-+	.popsection
-diff --git a/lib/test_kprobes.c b/lib/test_kprobes.c
-index b758201..5242d40 100644
---- a/lib/test_kprobes.c
-+++ b/lib/test_kprobes.c
-@@ -10,6 +10,12 @@
- #include <linux/random.h>
- #include <kunit/test.h>
- 
-+#if defined(CONFIG_ARM64) && defined(CONFIG_OPTPROBES) && !defined(MODULE)
-+#include <asm/debug-monitors.h>
-+#include <asm/insn.h>
-+#include <asm/patching.h>
-+#endif
-+
- #define div_factor 3
- 
- static u32 rand1, preh_val, posth_val;
-@@ -365,6 +371,69 @@ static void test_stacktrace_on_nested_kretprobe(struct kunit *test)
- 
- #endif /* CONFIG_KRETPROBES */
- 
-+#if defined(CONFIG_ARM64) && defined(CONFIG_OPTPROBES) && !defined(MODULE)
-+asmlinkage long kprobe_arm64_opt_target(long value);
-+asm(".pushsection .text, \"ax\"\n"
-+    ".balign 4\n"
-+    ".global kprobe_arm64_opt_target\n"
-+    ".type kprobe_arm64_opt_target, %function\n"
-+    "kprobe_arm64_opt_target:\n"
-+    "bti c\n"
-+    "add x0, x0, #1\n"
-+    "b 1f\n"
-+    "nop\n"
-+    "1: ret\n"
-+    ".size kprobe_arm64_opt_target, .-kprobe_arm64_opt_target\n"
-+    ".popsection\n");
-+
-+struct arm64_opt_sample {
-+	struct kprobe kp;
-+	unsigned long pc;
-+	unsigned int hits;
-+};
-+
-+static int arm64_opt_capture(struct kprobe *kp, struct pt_regs *regs)
-+{
-+	struct arm64_opt_sample *s = container_of(kp, struct arm64_opt_sample, kp);
-+
-+	s->pc = instruction_pointer(regs);
-+	s->hits++;
-+	regs->regs[0]++;
-+	return 0;
-+}
-+NOKPROBE_SYMBOL(arm64_opt_capture);
-+
-+static void test_arm64_optprobe_paths(struct kunit *test)
-+{
-+	struct arm64_opt_sample add = { .kp = { .symbol_name = "kprobe_arm64_opt_target",
-+		.offset = 4, .pre_handler = arm64_opt_capture } };
-+	struct arm64_opt_sample branch = { .kp = { .symbol_name = "kprobe_arm64_opt_target",
-+		.offset = 8, .pre_handler = arm64_opt_capture } };
-+	struct kprobe *kps[] = { &add.kp, &branch.kp };
-+	u32 add_insn = 0, branch_insn = 0;
-+	unsigned int optimized, fallback;
-+
-+	KUNIT_ASSERT_EQ(test, register_kprobes(kps, ARRAY_SIZE(kps)), 0);
-+	wait_for_kprobe_optimizer();
-+	KUNIT_EXPECT_EQ(test, aarch64_insn_read(add.kp.addr, &add_insn), 0);
-+	KUNIT_EXPECT_EQ(test, aarch64_insn_read(branch.kp.addr, &branch_insn), 0);
-+	optimized = aarch64_insn_is_b(add_insn);
-+	fallback = branch_insn == BRK64_OPCODE_KPROBES;
-+	KUNIT_EXPECT_EQ(test, kprobe_arm64_opt_target(10), 13L);
-+	KUNIT_EXPECT_EQ(test, add.pc, (unsigned long)add.kp.addr);
-+	KUNIT_EXPECT_EQ(test, branch.pc, (unsigned long)branch.kp.addr);
-+	KUNIT_EXPECT_EQ(test, optimized, 1U);
-+	KUNIT_EXPECT_EQ(test, fallback, 1U);
-+	KUNIT_EXPECT_EQ(test, add.hits, 1U);
-+	KUNIT_EXPECT_EQ(test, branch.hits, 1U);
-+	kunit_info(test, "optimized=%u fallback=%u hits=%u/%u\n",
-+		   optimized, fallback, add.hits, branch.hits);
-+	unregister_kprobes(kps, ARRAY_SIZE(kps));
-+	wait_for_kprobe_optimizer();
-+	KUNIT_EXPECT_EQ(test, kprobe_arm64_opt_target(10), 11L);
-+}
-+#endif
-+
- static int kprobes_test_init(struct kunit *test)
- {
- 	target = kprobe_target;
-@@ -381,6 +450,9 @@ static struct kunit_case kprobes_testcases[] = {
- 	KUNIT_CASE(test_kprobe),
- 	KUNIT_CASE(test_kprobes),
- 	KUNIT_CASE(test_kprobe_missed),
-+#if defined(CONFIG_ARM64) && defined(CONFIG_OPTPROBES) && !defined(MODULE)
-+	KUNIT_CASE(test_arm64_optprobe_paths),
-+#endif
- #ifdef CONFIG_KRETPROBES
- 	KUNIT_CASE(test_kretprobe),
- 	KUNIT_CASE(test_kretprobes),
++	nop

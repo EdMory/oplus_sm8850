@@ -391,7 +391,8 @@ jobs:
           echo "正在添加lz4kd补丁…"
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/zram_patch/lz4kd.patch
-          patch -p1 -F 3 < lz4kd.patch || true
+          patch -p1 --no-backup-if-mismatch -F 0 < lz4kd.patch
+          echo "LZ4KD补丁应用完成"
 
       - name: 应用 LZ4KDS 补丁
         if: inputs.lz4kds_enable

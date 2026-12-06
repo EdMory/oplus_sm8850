@@ -151,7 +151,7 @@ index bdd31ab..39fe333 100644
  
 diff --git a/include/linux/sched/hmbird.h b/include/linux/sched/hmbird.h
 new file mode 100644
-index 0000000..f914050
+index 0000000..98785ad
 --- /dev/null
 +++ b/include/linux/sched/hmbird.h
 @@ -0,0 +1,394 @@
@@ -284,22 +284,22 @@ index 0000000..f914050
 +
 +/* hmbird_entity.flags */
 +enum hmbird_ent_flags {
-+	HMBIRD_TASK_QUEUED		= 1 << 0, /* on hmbird runqueue */
-+	HMBIRD_TASK_BAL_KEEP	= 1 << 1, /* balance decided to keep current */
-+	HMBIRD_TASK_ENQ_LOCAL	= 1 << 2, /* used by hmbird_select_cpu_dfl, set HMBIRD_ENQ_LOCAL */
++	HMBIRD_TASK_QUEUED		= BIT(0), /* on hmbird runqueue */
++	HMBIRD_TASK_BAL_KEEP	= BIT(1), /* balance decided to keep current */
++	HMBIRD_TASK_ENQ_LOCAL	= BIT(2), /* used by hmbird_select_cpu_dfl, set HMBIRD_ENQ_LOCAL */
 +
-+	HMBIRD_TASK_OPS_PREPPED	= 1 << 8, /* prepared for BPF scheduler enable */
-+	HMBIRD_TASK_OPS_ENABLED	= 1 << 9, /* task has BPF scheduler enabled */
++	HMBIRD_TASK_OPS_PREPPED	= BIT(8), /* prepared for BPF scheduler enable */
++	HMBIRD_TASK_OPS_ENABLED	= BIT(9), /* task has BPF scheduler enabled */
 +
-+	HMBIRD_TASK_WATCHDOG_RESET = 1 << 16, /* task watchdog counter should be reset */
-+	HMBIRD_TASK_DEQD_FOR_SLEEP	= 1 << 17, /* last dequeue was for SLEEP */
++	HMBIRD_TASK_WATCHDOG_RESET = BIT(16), /* task watchdog counter should be reset */
++	HMBIRD_TASK_DEQD_FOR_SLEEP	= BIT(17), /* last dequeue was for SLEEP */
 +
-+	HMBIRD_TASK_CURSOR		= 1 << 31, /* iteration cursor, not a task */
++	HMBIRD_TASK_CURSOR		= BIT(31), /* iteration cursor, not a task */
 +};
 +
 +/* hmbird_entity.dsq_flags */
 +enum hmbird_ent_dsq_flags {
-+	HMBIRD_TASK_DSQ_ON_PRIQ	= 1 << 0, /* task is queued on the priority queue of a dsq */
++	HMBIRD_TASK_DSQ_ON_PRIQ	= BIT(0), /* task is queued on the priority queue of a dsq */
 +};
 +
 +#define RAVG_HIST_SIZE 5
@@ -1587,10 +1587,10 @@ index 0000000..e0e46d3
 +#endif /*_EXT_H_*/
 diff --git a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 new file mode 100644
-index 0000000..9eea474
+index 0000000..37daf71
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird.c
-@@ -0,0 +1,4415 @@
+@@ -0,0 +1,4425 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -1615,6 +1615,7 @@ index 0000000..9eea474
 + *    see kernel/Kconfig.preempt.
 + */
 +
++#include <linux/bitops.h>
 +#include <linux/notifier.h>
 +#include <linux/panic_notifier.h>
 +
@@ -1622,6 +1623,21 @@ index 0000000..9eea474
 +#include "hmbird_sched.h"
 +#include "hmbird_util_track.h"
 +#include <linux/sched/hmbird_proc_val.h>
++
++static inline bool hmbird_task_has_flag(struct task_struct *p, u32 mask)
++{
++	return READ_ONCE(get_hmbird_ts(p)->flags) & mask;
++}
++
++static inline void hmbird_task_set_flag(struct task_struct *p, u32 mask)
++{
++	set_mask_bits(&get_hmbird_ts(p)->flags, mask, mask);
++}
++
++static inline void hmbird_task_clear_flag(struct task_struct *p, u32 mask)
++{
++	set_mask_bits(&get_hmbird_ts(p)->flags, mask, 0);
++}
 +
 +#define CLUSTER_SEPARATE
 +
@@ -3297,7 +3313,7 @@ index 0000000..9eea474
 +	list_for_each_entry(pos, cursor, tasks_node) {
 +		if (&pos->tasks_node == &hmbird_tasks)
 +			return NULL;
-+		if (!(pos->flags & HMBIRD_TASK_CURSOR)) {
++		if (!(READ_ONCE(pos->flags) & HMBIRD_TASK_CURSOR)) {
 +			list_move(cursor, &pos->tasks_node);
 +			return pos->task;
 +		}
@@ -3587,8 +3603,7 @@ index 0000000..9eea474
 +	struct hmbird_dispatch_q *d;
 +	s32 cpu = -1;
 +
-+	hmbird_cond_deferred_err(TASK_UNQUED, !test_bit(ffs(HMBIRD_TASK_QUEUED),
-+				(unsigned long *)&get_hmbird_ts(p)->flags),
++	hmbird_cond_deferred_err(TASK_UNQUED, !hmbird_task_has_flag(p, HMBIRD_TASK_QUEUED),
 +				"task = %s\n", p->comm);
 +
 +	if (is_pcp_rt(p)) {
@@ -3600,12 +3615,12 @@ index 0000000..9eea474
 +
 +	cpu = get_hmbird_ts(p)->critical_affinity_cpu;
 +	if (cpu >= 0) {
-+		set_bit(ffs(HMBIRD_TASK_ENQ_LOCAL), (unsigned long *)&get_hmbird_ts(p)->flags);
++		hmbird_task_set_flag(p, HMBIRD_TASK_ENQ_LOCAL);
 +	}
 +
-+	if (test_bit(ffs(HMBIRD_TASK_ENQ_LOCAL), (unsigned long *)&get_hmbird_ts(p)->flags)) {
++	if (hmbird_task_has_flag(p, HMBIRD_TASK_ENQ_LOCAL)) {
 +		enq_flags |= HMBIRD_ENQ_LOCAL;
-+		clear_bit(ffs(HMBIRD_TASK_ENQ_LOCAL), (unsigned long *)&get_hmbird_ts(p)->flags);
++		hmbird_task_clear_flag(p, HMBIRD_TASK_ENQ_LOCAL);
 +	}
 +	/* rq migration */
 +	if (sticky_cpu == cpu_of(rq))
@@ -3658,9 +3673,9 @@ index 0000000..9eea474
 +static void watchdog_watch_task(struct rq *rq, struct task_struct *p)
 +{
 +	lockdep_assert_rq_held(rq);
-+	if (test_bit(ffs(HMBIRD_TASK_WATCHDOG_RESET), (unsigned long *)&get_hmbird_ts(p)->flags))
++	if (hmbird_task_has_flag(p, HMBIRD_TASK_WATCHDOG_RESET))
 +		get_hmbird_ts(p)->runnable_at = jiffies;
-+	clear_bit(ffs(HMBIRD_TASK_WATCHDOG_RESET), (unsigned long *)&get_hmbird_ts(p)->flags);
++	hmbird_task_clear_flag(p, HMBIRD_TASK_WATCHDOG_RESET);
 +	list_add_tail(&get_hmbird_ts(p)->watchdog_node, &get_hmbird_rq(rq)->watchdog_list);
 +}
 +
@@ -3668,7 +3683,7 @@ index 0000000..9eea474
 +{
 +	list_del_init(&get_hmbird_ts(p)->watchdog_node);
 +	if (reset_timeout)
-+		set_bit(ffs(HMBIRD_TASK_WATCHDOG_RESET), (unsigned long *)&get_hmbird_ts(p)->flags);
++		hmbird_task_set_flag(p, HMBIRD_TASK_WATCHDOG_RESET);
 +}
 +
 +static void enqueue_task_hmbird(struct rq *rq, struct task_struct *p, int enq_flags)
@@ -3689,14 +3704,14 @@ index 0000000..9eea474
 +	if (unlikely(enq_flags & ENQUEUE_RESTORE) && task_current(rq, p))
 +		sticky_cpu = cpu_of(rq);
 +
-+	if (test_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags)) {
++	if (hmbird_task_has_flag(p, HMBIRD_TASK_QUEUED)) {
 +		hmbird_cond_deferred_err(TASK_UNWATCHED,
 +			!watchdog_task_watched(p), "task = %s\n", p->comm);
 +		return;
 +	}
 +
 +	watchdog_watch_task(rq, p);
-+	set_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags);
++	hmbird_task_set_flag(p, HMBIRD_TASK_QUEUED);
 +	get_hmbird_rq(rq)->nr_running++;
 +	add_nr_running(rq, 1);
 +
@@ -3753,7 +3768,7 @@ index 0000000..9eea474
 +{
 +	struct hmbird_rq *hmbird_rq = get_hmbird_rq(rq);
 +
-+	if (!test_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags)) {
++	if (!hmbird_task_has_flag(p, HMBIRD_TASK_QUEUED)) {
 +		hmbird_cond_deferred_err(TASK_WATCHED, watchdog_task_watched(p),
 +						"task = %s\n", p->comm);
 +		return false;
@@ -3767,12 +3782,11 @@ index 0000000..9eea474
 +	}
 +
 +	if (deq_flags & HMBIRD_DEQ_SLEEP)
-+		set_bit(ffs(HMBIRD_TASK_DEQD_FOR_SLEEP), (unsigned long *)&get_hmbird_ts(p)->flags);
++		hmbird_task_set_flag(p, HMBIRD_TASK_DEQD_FOR_SLEEP);
 +	else
-+		clear_bit(ffs(HMBIRD_TASK_DEQD_FOR_SLEEP),
-+			(unsigned long *)&get_hmbird_ts(p)->flags);
++		hmbird_task_clear_flag(p, HMBIRD_TASK_DEQD_FOR_SLEEP);
 +
-+	clear_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags);
++	hmbird_task_clear_flag(p, HMBIRD_TASK_QUEUED);
 +	hmbird_cond_deferred_err(RQ_NO_RUNNING, !hmbird_rq->nr_running, "task = %s\n", p->comm);
 +	hmbird_rq->nr_running--;
 +	sub_nr_running(rq, 1);
@@ -4158,7 +4172,7 @@ index 0000000..9eea474
 +
 +static void set_next_task_hmbird(struct rq *rq, struct task_struct *p, bool first)
 +{
-+	if (test_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags)) {
++	if (hmbird_task_has_flag(p, HMBIRD_TASK_QUEUED)) {
 +		/*
 +		 * Core-sched might decide to execute @p before it is
 +		 * dispatched. Call hmbird_ops_dequeue() to notify the BPF scheduler.
@@ -4170,7 +4184,7 @@ index 0000000..9eea474
 +	p->se.exec_start = rq_clock_task(rq);
 +
 +	if (slim_walt_ctrl) {
-+		if (test_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags))
++		if (hmbird_task_has_flag(p, HMBIRD_TASK_QUEUED))
 +			hmbird_update_task_ravg_rqclock_wrapper(p, rq, PICK_NEXT_TASK);
 +	}
 +
@@ -4202,13 +4216,13 @@ index 0000000..9eea474
 +	update_dispatch_dsq_info(rq, p);
 +
 +	if (slim_walt_ctrl) {
-+		if (test_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags))
++		if (hmbird_task_has_flag(p, HMBIRD_TASK_QUEUED))
 +			hmbird_update_task_ravg_rqclock_wrapper(p, rq, PUT_PREV_TASK);
 +	}
 +
 +	slim_trace_show_cpu_consume_dsq_idx(smp_processor_id(), 0);
 +
-+	if (test_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags)) {
++	if (hmbird_task_has_flag(p, HMBIRD_TASK_QUEUED)) {
 +		watchdog_watch_task(rq, p);
 +
 +		if (is_pipeline_task(p)) {
@@ -4471,7 +4485,7 @@ index 0000000..9eea474
 +
 +	cpu = get_hmbird_ts(p)->critical_affinity_cpu;
 +	if (is_valid_cpu(cpu)) {
-+		set_bit(ffs(HMBIRD_TASK_ENQ_LOCAL), (unsigned long *)&get_hmbird_ts(p)->flags);
++		hmbird_task_set_flag(p, HMBIRD_TASK_ENQ_LOCAL);
 +		slim_stats_record(SELECT_CPU, 0, 0, 0);
 +		return cpu;
 +	}
@@ -4741,36 +4755,32 @@ index 0000000..9eea474
 +
 +static int hmbird_ops_prepare_task(struct task_struct *p, struct task_group *tg)
 +{
-+	hmbird_cond_deferred_err(TASK_OPS_PREPPED, test_bit(ffs(HMBIRD_TASK_OPS_PREPPED),
-+				(unsigned long *)&get_hmbird_ts(p)->flags), "task = %s\n", p->comm);
++	hmbird_cond_deferred_err(TASK_OPS_PREPPED, hmbird_task_has_flag(p, HMBIRD_TASK_OPS_PREPPED), "task = %s\n", p->comm);
 +
 +	get_hmbird_ts(p)->disallow = false;
 +
 +	hmbird_sched_init_task(p);
 +
-+	set_bit(ffs(HMBIRD_TASK_OPS_PREPPED), (unsigned long *)&get_hmbird_ts(p)->flags);
-+	set_bit(ffs(HMBIRD_TASK_WATCHDOG_RESET), (unsigned long *)&get_hmbird_ts(p)->flags);
++	hmbird_task_set_flag(p, HMBIRD_TASK_OPS_PREPPED);
++	hmbird_task_set_flag(p, HMBIRD_TASK_WATCHDOG_RESET);
 +	return 0;
 +}
 +
 +static void hmbird_ops_enable_task(struct task_struct *p)
 +{
 +	lockdep_assert_rq_held(task_rq(p));
-+	hmbird_cond_deferred_err(TASK_OPS_UNPREPPED, !test_bit(ffs(HMBIRD_TASK_OPS_PREPPED),
-+				(unsigned long *)&get_hmbird_ts(p)->flags), "task = %s\n", p->comm);
++	hmbird_cond_deferred_err(TASK_OPS_UNPREPPED, !hmbird_task_has_flag(p, HMBIRD_TASK_OPS_PREPPED), "task = %s\n", p->comm);
 +
-+	clear_bit(ffs(HMBIRD_TASK_OPS_PREPPED), (unsigned long *)&get_hmbird_ts(p)->flags);
-+	set_bit(ffs(HMBIRD_TASK_OPS_ENABLED), (unsigned long *)&get_hmbird_ts(p)->flags);
++	set_mask_bits(&get_hmbird_ts(p)->flags,
++		      HMBIRD_TASK_OPS_PREPPED | HMBIRD_TASK_OPS_ENABLED,
++		      HMBIRD_TASK_OPS_ENABLED);
 +}
 +
 +static void hmbird_ops_disable_task(struct task_struct *p)
 +{
 +	lockdep_assert_rq_held(task_rq(p));
 +
-+	if (test_bit(ffs(HMBIRD_TASK_OPS_PREPPED), (unsigned long *)&get_hmbird_ts(p)->flags))
-+		clear_bit(ffs(HMBIRD_TASK_OPS_PREPPED), (unsigned long *)&get_hmbird_ts(p)->flags);
-+	else if (test_bit(ffs(HMBIRD_TASK_OPS_ENABLED), (unsigned long *)&get_hmbird_ts(p)->flags))
-+		clear_bit(ffs(HMBIRD_TASK_OPS_ENABLED), (unsigned long *)&get_hmbird_ts(p)->flags);
++	hmbird_task_clear_flag(p, HMBIRD_TASK_OPS_PREPPED | HMBIRD_TASK_OPS_ENABLED);
 +}
 +
 +static void set_task_hmbird_weight(struct task_struct *p)
@@ -4877,24 +4887,32 @@ index 0000000..9eea474
 +	percpu_up_read(&hmbird_fork_rwsem);
 +}
 +
-+static inline void put_hmbird_ts(struct task_struct *p)
++static void hmbird_disable_task_if_prepared(struct task_struct *p)
 +{
-+	struct hmbird_entity *see = get_hmbird_ts(p);
++	struct rq_flags rf;
++	struct rq *rq;
 +
-+	if (!see)
++	if (!get_hmbird_ts(p) ||
++	    !hmbird_task_has_flag(p, HMBIRD_TASK_OPS_PREPPED | HMBIRD_TASK_OPS_ENABLED))
 +		return;
 +
-+	if (hmbird_enabled())
-+		hmbird_ops_disable_task(p);
++	rq = task_rq_lock(p, &rf);
++	hmbird_ops_disable_task(p);
++	task_rq_unlock(rq, p, &rf);
++}
 +
-+	kfree(see);
++static void put_hmbird_ts(struct task_struct *p)
++{
++	struct hmbird_entity *ts = get_hmbird_ts(p);
++
 +	p->android_oem_data1[HMBIRD_TS_IDX] = 0;
++	kfree(ts);
 +}
 +
 +void hmbird_cancel_fork(struct task_struct *p)
 +{
++	hmbird_disable_task_if_prepared(p);
 +	put_hmbird_ts(p);
-+
 +	percpu_up_read(&hmbird_fork_rwsem);
 +}
 +
@@ -4913,15 +4931,7 @@ index 0000000..9eea474
 +	 * @p is off hmbird_tasks and wholly ours. hmbird_ops_enable()'s PREPPED ->
 +	 * ENABLED transitions can't race us. Disable ops for @p.
 +	 */
-+	if (test_bit(ffs(HMBIRD_TASK_OPS_PREPPED), (unsigned long *)&get_hmbird_ts(p)->flags) ||
-+		test_bit(ffs(HMBIRD_TASK_OPS_ENABLED), (unsigned long *)&get_hmbird_ts(p)->flags)) {
-+		struct rq_flags rf;
-+		struct rq *rq;
-+
-+		rq = task_rq_lock(p, &rf);
-+		hmbird_ops_disable_task(p);
-+		task_rq_unlock(rq, p, &rf);
-+	}
++	hmbird_disable_task_if_prepared(p);
 +	put_hmbird_ts(p);
 +}
 +

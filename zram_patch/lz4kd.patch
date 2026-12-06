@@ -293,14 +293,14 @@ index 402b7b175863..96a3bed06b9b 100644
 +config ZRAM_BACKEND_LZ4K
 +	bool "lz4k compression support"
 +	depends on ZRAM
-+	select LZ4_COMPRESS
-+	select LZ4_DECOMPRESS
++	select LZ4K_COMPRESS
++	select LZ4K_DECOMPRESS
 +
 +config ZRAM_BACKEND_LZ4KD
 +	bool "lz4kd compression support"
 +	depends on ZRAM
-+	select LZ4_COMPRESS
-+	select LZ4_DECOMPRESS
++	select LZ4KD_COMPRESS
++	select LZ4KD_DECOMPRESS
 +
  config ZRAM_BACKEND_ZSTD
  	bool "zstd compression support"
@@ -329,11 +329,11 @@ index 402b7b175863..96a3bed06b9b 100644
  
 +config ZRAM_DEF_COMP_LZ4K
 +	bool "lz4k"
-+	depends on CRYPTO_LZ4K
++	depends on ZRAM_BACKEND_LZ4K
 +
 +config ZRAM_DEF_COMP_LZ4KD
 +	bool "lz4kd"
-+	depends on CRYPTO_LZ4KD
++	depends on ZRAM_BACKEND_LZ4KD
 +
  config ZRAM_DEF_COMP_ZSTD
  	bool "zstd"
@@ -366,98 +366,74 @@ new file mode 100644
 index 000000000000..2fa6d387545f
 --- /dev/null
 +++ b/drivers/block/zram/backend_lz4kd.c
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,127 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++
 +#include <linux/kernel.h>
++#include <linux/limits.h>
++#include <linux/mm.h>
 +#include <linux/slab.h>
 +#include <linux/vmalloc.h>
-+#include <linux/module.h>
 +
-+#include <linux/lz4.h>
++#ifdef CONFIG_ZRAM_BACKEND_LZ4K
++#include <linux/lz4k.h>
++#endif
++#ifdef CONFIG_ZRAM_BACKEND_LZ4KD
++#include <linux/lz4kd.h>
++#endif
 +
 +#include "backend_lz4kd.h"
 +
-+#define LZ4K_ACCELERATION	3
-+#define LZ4KD_ACCELERATION	5
-+
-+struct lz4k_ctx {
-+	void *mem;
-+};
-+
-+/* 参数设置与释放 */
 +static void lz4k_release_params(struct zcomp_params *params)
 +{
 +}
 +
 +static int lz4k_setup_params(struct zcomp_params *params)
 +{
-+	if (params->level == ZCOMP_PARAM_NO_LEVEL)
-+		params->level = 0;
 +	return 0;
 +}
 +
 +static void lz4k_destroy(struct zcomp_ctx *ctx)
 +{
-+	struct lz4k_ctx *zctx = ctx->context;
-+
-+	if (!zctx)
-+		return;
-+
-+	vfree(zctx->mem);
-+	kfree(zctx);
++	kvfree(ctx->context);
++	ctx->context = NULL;
 +}
-+
-+static int lz4k_create(struct zcomp_params *params, struct zcomp_ctx *ctx)
-+{
-+	struct lz4k_ctx *zctx;
-+
-+	zctx = kzalloc(sizeof(*zctx), GFP_KERNEL);
-+	if (!zctx)
-+		return -ENOMEM;
-+
-+	ctx->context = zctx;
-+
-+	zctx->mem = vmalloc(LZ4_MEM_COMPRESS);
-+	if (!zctx->mem)
-+		goto error;
-+
-+	return 0;
-+
-+error:
-+	lz4k_destroy(ctx);
-+	return -ENOMEM;
-+}
-+
-+/* ================= LZ4K Backend ================= */
 +
 +#ifdef CONFIG_ZRAM_BACKEND_LZ4K
-+static int lz4k_compress(struct zcomp_params *params, struct zcomp_ctx *ctx,
-+			struct zcomp_req *req)
++static int lz4k_create(struct zcomp_params *params, struct zcomp_ctx *ctx)
 +{
-+	struct lz4k_ctx *zctx = ctx->context;
++	ctx->context = kvmalloc(lz4k_encode_state_bytes_min(), GFP_KERNEL);
++	return ctx->context ? 0 : -ENOMEM;
++}
++
++static int lz4k_compress(struct zcomp_params *params, struct zcomp_ctx *ctx,
++			 struct zcomp_req *req)
++{
 +	int ret;
 +
-+	ret = LZ4_compress_fast(req->src, req->dst, req->src_len,
-+				req->dst_len, LZ4K_ACCELERATION, zctx->mem);
-+	
-+	if (!ret)
++	if (req->src_len != PAGE_SIZE || req->dst_len < PAGE_SIZE ||
++	    req->dst_len > UINT_MAX)
 +		return -EINVAL;
-+	
-+	req->dst_len = ret;
++
++	ret = lz4k_encode(ctx->context, req->src, req->dst,
++			  req->src_len, req->dst_len, 0);
++	if (ret < 0)
++		return -EINVAL;
++
++	req->dst_len = (ret > 0 && ret < PAGE_SIZE) ? ret : PAGE_SIZE;
 +	return 0;
 +}
 +
 +static int lz4k_decompress(struct zcomp_params *params, struct zcomp_ctx *ctx,
-+			  struct zcomp_req *req)
++			   struct zcomp_req *req)
 +{
 +	int ret;
 +
-+	ret = LZ4_decompress_safe(req->src, req->dst, req->src_len,
-+				  req->dst_len);
-+	
-+	if (ret < 0)
++	if (req->dst_len != PAGE_SIZE || req->src_len >= PAGE_SIZE)
 +		return -EINVAL;
-+	
-+	return 0;
++
++	ret = lz4k_decode(req->src, req->dst, req->src_len, req->dst_len);
++	return ret == PAGE_SIZE ? 0 : -EINVAL;
 +}
 +
 +const struct zcomp_ops backend_lz4k = {
@@ -471,43 +447,47 @@ index 000000000000..2fa6d387545f
 +};
 +#endif
 +
-+/* ================= LZ4KD Backend ================= */
-+
 +#ifdef CONFIG_ZRAM_BACKEND_LZ4KD
-+static int lz4kd_compress(struct zcomp_params *params, struct zcomp_ctx *ctx,
-+			struct zcomp_req *req)
++static int lz4kd_create(struct zcomp_params *params, struct zcomp_ctx *ctx)
 +{
-+	struct lz4k_ctx *zctx = ctx->context;
-+	int ret;
-+
-+	ret = LZ4_compress_fast(req->src, req->dst, req->src_len,
-+				req->dst_len, LZ4KD_ACCELERATION, zctx->mem);
-+	
-+	if (!ret)
-+		return -EINVAL;
-+	
-+	req->dst_len = ret;
-+	return 0;
++	ctx->context = kvmalloc(lz4kd_encode_state_bytes_min(), GFP_KERNEL);
++	return ctx->context ? 0 : -ENOMEM;
 +}
 +
-+static int lz4kd_decompress(struct zcomp_params *params, struct zcomp_ctx *ctx,
++static int lz4kd_compress(struct zcomp_params *params, struct zcomp_ctx *ctx,
 +			  struct zcomp_req *req)
 +{
 +	int ret;
 +
-+	ret = LZ4_decompress_safe(req->src, req->dst, req->src_len,
-+				  req->dst_len);
-+	
++	if (req->src_len != PAGE_SIZE || req->dst_len < PAGE_SIZE ||
++	    req->dst_len > UINT_MAX)
++		return -EINVAL;
++
++	ret = lz4kd_encode(ctx->context, req->src, req->dst,
++			   req->src_len, req->dst_len, 0);
 +	if (ret < 0)
 +		return -EINVAL;
-+	
++
++	req->dst_len = (ret > 0 && ret < PAGE_SIZE) ? ret : PAGE_SIZE;
 +	return 0;
++}
++
++static int lz4kd_decompress(struct zcomp_params *params, struct zcomp_ctx *ctx,
++			    struct zcomp_req *req)
++{
++	int ret;
++
++	if (req->dst_len != PAGE_SIZE || req->src_len >= PAGE_SIZE)
++		return -EINVAL;
++
++	ret = lz4kd_decode(req->src, req->dst, req->src_len, req->dst_len);
++	return ret == PAGE_SIZE ? 0 : -EINVAL;
 +}
 +
 +const struct zcomp_ops backend_lz4kd = {
 +	.compress	= lz4kd_compress,
 +	.decompress	= lz4kd_decompress,
-+	.create_ctx	= lz4k_create,
++	.create_ctx	= lz4kd_create,
 +	.destroy_ctx	= lz4k_destroy,
 +	.setup_params	= lz4k_setup_params,
 +	.release_params	= lz4k_release_params,
@@ -564,7 +544,7 @@ new file mode 100644
 index 000000000000..6e73161b1840
 --- /dev/null
 +++ b/include/linux/lz4k.h
-@@ -0,0 +1,383 @@
+@@ -0,0 +1,388 @@
 +/*
 + * Copyright (c) Huawei Technologies Co., Ltd. 2012-2020. All rights reserved.
 + * Description: LZ4K compression algorithm
@@ -596,12 +576,17 @@ index 000000000000..6e73161b1840
 +/*
 +  lz4k_status defines simple set of status values returned by Huawei APIs
 + */
++#ifndef _LZ4K_STATUS_DEFINED
++#define _LZ4K_STATUS_DEFINED
 +typedef enum {
 +	LZ4K_STATUS_INCOMPRESSIBLE =  0, /* !< Return when data is incompressible */
 +	LZ4K_STATUS_FAILED         = -1, /* !< Return on general failure */
 +	LZ4K_STATUS_READ_ERROR =     -2, /* !< Return when data reading failed */
 +	LZ4K_STATUS_WRITE_ERROR =    -3  /* !< Return when data writing failed */
 +} lz4k_status;
++#else
++typedef int lz4k_status;
++#endif
 +
 +/*
 +  LZ4K_Version() returns static unmutable string with algorithm version
@@ -953,7 +938,7 @@ new file mode 100644
 index 000000000000..cef922d1e1d4
 --- /dev/null
 +++ b/include/linux/lz4kd.h
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,331 @@
 +/*
 + * Copyright (c) Huawei Technologies Co., Ltd. 2022. All rights reserved.
 + * Description: LZ4K compression algorithm with delta compression
@@ -983,12 +968,17 @@ index 000000000000..cef922d1e1d4
 +/*
 +  lz4kd_status defines simple set of status values returned by APIs
 + */
++#ifndef _LZ4K_STATUS_DEFINED
++#define _LZ4K_STATUS_DEFINED
 +typedef enum {
 +	LZ4K_STATUS_INCOMPRESSIBLE =  0, /* !< Return when data is incompressible */
 +	LZ4K_STATUS_FAILED         = -1, /* !< Return on general failure */
 +	LZ4K_STATUS_READ_ERROR =     -2, /* !< Return when data reading failed */
 +	LZ4K_STATUS_WRITE_ERROR =    -3  /* !< Return when data writing failed */
 +} lz4kd_status;
++#else
++typedef int lz4kd_status;
++#endif
 +
 +/*
 +  lz4kd_Version() returns static unmutable string with algorithm version

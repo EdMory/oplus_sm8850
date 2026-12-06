@@ -19,8 +19,8 @@
 - [x] [BakaSU](https://github.com/Baka-SU/BakaSU)/[KowSU](https://github.com/KOWX712/KernelSU)/原版[KernelSU](https://github.com/tiann/KernelSU)多版本KSU可选
 - [x] cctv18独家设计的 [ccache-ECS](https://github.com/cctv18/ccache-ECS) 缓存及大量编译流程优化，编译时间可稳定在约6min *(首次编译时会拉取公共预置ccache，从第二次开始没有大量配置改动的情况下，单次编译时间约6min；距离上一次调用两周未调用后缓存会被自动清除，此时编译会自动重建缓存)*
 - [x] 引入[Optprobe](https://lkml.rescloud.iu.edu/hypermail/linux/kernel/2503.3/02174.html)
-- [x] LZ4 1.11.0 & ZSTD 1.5.8 算法更新&优化补丁(来自[@ferstar](https://github.com/ferstar), 移植by [@Xiaomichael](https://github.com/Xiaomichael), 6.12版本补丁重制by [@cctv18](https://github.com/cctv18))
-- [x] 移植LZ4KD支持到6.12内核(可选补丁)
+- [x] LZ4 1.11.1 & ZSTD 1.5.8 算法更新&优化补丁(来自[@ferstar](https://github.com/ferstar), 移植by [@Xiaomichael](https://github.com/Xiaomichael), 6.12版本补丁重制by [@cctv18](https://github.com/cctv18))
+- [x] 移植[LZ4KDR](https://github.com/firelzrd/zram-ir/blob/main/patches/0001-6.12.74-lz4kdr-v1.5.patch)支持到6.12内核(可选补丁)
 - [x] 可选加入 [BBR](https://github.com/CachyOS/linux/commits/6.16/bbr3),[BRUTAL](https://github.com/HyNetworks/tcp-brutal) 及一系列 TCP 拥塞控制算法，设置BBR3为默认拥塞算法，FQ_CODEL为默认队列算法以优化网络延迟环境下的表现
 - [x] 移植[LE9UO](https://github.com/brokestar233/android_kernel_common_sm8850/commit/ba01e007572c91596e7ef0b78d2b16932f94adb3),[Kcompressd-Unofficial](https://github.com/brokestar233/android_kernel_common_sm8850/commit/8cb44929a08b2ca19a7711f3b510d5451726bb3a)支持到6.12内核(可选补丁)
 - [x] [INTFP](https://github.com/firelzrd/intfp),[ISQRT](https://github.com/firelzrd/isqrt)移植(可选补丁)

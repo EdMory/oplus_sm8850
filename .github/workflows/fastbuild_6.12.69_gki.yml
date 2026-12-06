@@ -45,8 +45,8 @@ on:
         required: true
         type: boolean
         default: 'true'
-      lz4kd_enable:
-        description: '是否安装 LZ4KD 补丁'
+      lz4kdr_enable:
+        description: '是否安装 LZ4KDR 补丁'
         required: true
         type: boolean
         default: 'true'
@@ -380,14 +380,16 @@ jobs:
           bash lz4_neon.sh
           echo "LZ4 NEON 加速挂钩完成"
           
-      - name: 应用 LZ4KD 补丁
-        if: inputs.lz4kd_enable
+      - name: 应用 LZ4KDR 补丁
+        if: inputs.lz4kdr_enable
         run: |
-          echo "正在添加lz4kd补丁…"
+          echo "正在添加 LZ4KD 与 LZ4KDR 补丁…"
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/zram_patch/lz4kd.patch
+          wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/zram_patch/lz4kdr.patch
           patch -p1 --no-backup-if-mismatch -F 0 < lz4kd.patch
-          echo "LZ4KD补丁应用完成"
+          patch -p1 --no-backup-if-mismatch -F 0 < lz4kdr.patch
+          echo "LZ4KDR 补丁应用完成"
 
       - name: 应用 LZ4KDS 补丁
         if: inputs.lz4kds_enable
@@ -494,12 +496,13 @@ jobs:
           # 添加对 Mountify (backslashxx/mountify) 模块的支持
           echo "CONFIG_TMPFS_XATTR=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_TMPFS_POSIX_ACL=y" >> ./common/arch/arm64/configs/gki_defconfig
-          if [[ "${{ github.event.inputs.lz4kd_enable }}" == "true" ]]; then
+          if [[ "${{ github.event.inputs.lz4kdr_enable }}" == "true" ]]; then
             echo "CONFIG_ZSMALLOC=y" >> ./common/arch/arm64/configs/gki_defconfig
             echo "CONFIG_CRYPTO_LZ4HC=y" >> ./common/arch/arm64/configs/gki_defconfig
             echo "CONFIG_CRYPTO_LZ4K=y" >> ./common/arch/arm64/configs/gki_defconfig
             echo "CONFIG_CRYPTO_LZ4KD=y" >> ./common/arch/arm64/configs/gki_defconfig
             echo "CONFIG_CRYPTO_842=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "CONFIG_ZRAM_BACKEND_LZ4KDR=y" >> ./common/arch/arm64/configs/gki_defconfig
             #以下配置选项用于编译zram模块，开启与否不影响内核编译
             echo "CONFIG_ZRAM_BACKEND_LZ4HC=y" >> ./common/arch/arm64/configs/gki_defconfig
             echo "CONFIG_ZRAM_BACKEND_LZ4K=y" >> ./common/arch/arm64/configs/gki_defconfig
@@ -1011,7 +1014,7 @@ jobs:
           echo "VFS Provider: ${{ github.event.inputs.vfs_provider }}"
           echo "KPM: ${{ github.event.inputs.kpm_enable }}" >> ./ak3.log
           echo "LZ4: ${{ github.event.inputs.lz4_enable }}" >> ./ak3.log
-          echo "LZ4KD: ${{ github.event.inputs.lz4kd_enable }}" >> ./ak3.log
+          echo "LZ4KDR: ${{ github.event.inputs.lz4kdr_enable }}" >> ./ak3.log
           echo "LZ4KDS: ${{ github.event.inputs.lz4kds_enable }}" >> ./ak3.log
           echo "LE9UO: ${{ github.event.inputs.le9uo_enable }}" >> ./ak3.log
           echo "Kcompressd: ${{ github.event.inputs.le9uo_enable }}" >> ./ak3.log
@@ -1102,7 +1105,7 @@ jobs:
           - VFS挂载支持：${{ github.event.inputs.vfs_provider }}
           - KPM支持 ：${{ github.event.inputs.kpm_enable }}
           - LZ4支持：${{ github.event.inputs.lz4_enable }}
-          - LZ4KD支持：${{ github.event.inputs.lz4kd_enable }}
+          - LZ4KDR支持：${{ github.event.inputs.lz4kdr_enable }}
           - LZ4KDS支持：${{ github.event.inputs.lz4kds_enable }}
           - LE9UO与Kcompressd支持：${{ github.event.inputs.le9uo_enable }}
           - Droidspaces 容器支持：${{ github.event.inputs.droidspaces_enable }}

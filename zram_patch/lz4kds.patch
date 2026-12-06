@@ -22314,7 +22314,7 @@ new file mode 100644
 index 0000000..0000001
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
-@@ -0,0 +1,6157 @@
+@@ -0,0 +1,6159 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -28210,6 +28210,8 @@ index 0000000..0000001
 +			.max_write_zeroes_sectors =
 +				(ZRAM_LOGICAL_BLOCK_SIZE == PAGE_SIZE) ?
 +				UINT_MAX : 0,
++			.features		= BLK_FEAT_STABLE_WRITES |
++						  BLK_FEAT_SYNCHRONOUS,
 +		};
 +		zram->disk = blk_alloc_disk(&lim, NUMA_NO_NODE);
 +	}

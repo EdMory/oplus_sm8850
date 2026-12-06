@@ -5318,7 +5318,7 @@ index c563b79..242b8ef 100644
  
  	if (ktime_to_ns(min) < 2 * NSEC_PER_SEC) {
 -		pm_wakeup_event(dev, 2 * MSEC_PER_SEC);
-+		pm_wakeup_event(dev, ktime_to_ms(min) + 1);
++		pm_wakeup_event(dev, max_t(s64, 1, ktime_to_ms(min) + 1));
  		return -EBUSY;
  	}
  

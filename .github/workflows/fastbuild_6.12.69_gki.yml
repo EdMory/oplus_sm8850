@@ -389,7 +389,7 @@ jobs:
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/zram_patch/lz4kdr.patch
           patch -p1 --no-backup-if-mismatch -F 0 < lz4kd.patch
           patch -p1 --no-backup-if-mismatch -F 0 < lz4kdr.patch
-          echo "CONFIG_ZRAM_BACKEND_LZ4KDR=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_ZRAM_BACKEND_LZ4KDR=y" >> ./arch/arm64/configs/gki_defconfig
           echo "LZ4KD 补丁应用完成"
 
       - name: 应用 LZ4KDS 补丁

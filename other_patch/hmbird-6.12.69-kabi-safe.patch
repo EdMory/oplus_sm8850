@@ -7117,7 +7117,7 @@ index 0000000..e22bc75
 +#endif
 diff --git a/kernel/sched/hmbird/hmbird_shadow_tick.c b/kernel/sched/hmbird/hmbird_shadow_tick.c
 new file mode 100644
-index 0000000..08c4a5c
+index 0000000..be1faed
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird_shadow_tick.c
 @@ -0,0 +1,194 @@

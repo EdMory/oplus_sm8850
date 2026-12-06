@@ -26,7 +26,7 @@ index 154a969..3da2a10 100644
  
  static int zstd_comp_init(struct zstd_ctx *ctx)
 diff --git a/include/linux/zstd.h b/include/linux/zstd.h
-index b2c7cf3..dda8a2d 100644
+index b2c7cf3..c5894ad 100644
 --- a/include/linux/zstd.h
 +++ b/include/linux/zstd.h
 @@ -1,6 +1,6 @@
@@ -37,70 +37,38 @@ index b2c7cf3..dda8a2d 100644
   * All rights reserved.
   *
   * This source code is licensed under both the BSD-style license (found in the
-@@ -77,30 +77,6 @@ int zstd_min_clevel(void);
-  */
- int zstd_max_clevel(void);
- 
--/**
-- * zstd_default_clevel() - default compression level
-- *
-- * Return: Default compression level.
-- */
--int zstd_default_clevel(void);
--
--/**
-- * struct zstd_custom_mem - custom memory allocation
-- */
--typedef ZSTD_customMem zstd_custom_mem;
--
--/**
-- * struct zstd_dict_load_method - Dictionary load method.
-- * See zstd_lib.h.
-- */
--typedef ZSTD_dictLoadMethod_e zstd_dict_load_method;
--
--/**
-- * struct zstd_dict_content_type - Dictionary context type.
-- * See zstd_lib.h.
-- */
--typedef ZSTD_dictContentType_e zstd_dict_content_type;
--
- /* ======   Parameter Selection   ====== */
- 
- /**
-@@ -160,23 +136,21 @@ typedef ZSTD_parameters zstd_parameters;
+@@ -160,7 +160,6 @@ typedef ZSTD_parameters zstd_parameters;
  zstd_parameters zstd_get_params(int level,
  	unsigned long long estimated_src_size);
  
-+typedef ZSTD_CCtx zstd_cctx;
-+typedef ZSTD_cParameter zstd_cparameter;
- 
+-
  /**
-- * zstd_get_cparams() - returns zstd_compression_parameters for selected level
-- * @level:              The compression level
-- * @estimated_src_size: The estimated source size to compress or 0
-- *                      if unknown.
-- * @dict_size:          Dictionary size.
+  * zstd_get_cparams() - returns zstd_compression_parameters for selected level
+  * @level:              The compression level
+@@ -173,9 +172,20 @@ zstd_parameters zstd_get_params(int level,
+ zstd_compression_parameters zstd_get_cparams(int level,
+ 	unsigned long long estimated_src_size, size_t dict_size);
+ 
+-/* ======   Single-pass Compression   ====== */
+-
+ typedef ZSTD_CCtx zstd_cctx;
++typedef ZSTD_cParameter zstd_cparameter;
++
++/**
 + * zstd_cctx_set_param() - sets a compression parameter
 + * @cctx:         The context. Must have been initialized with zstd_init_cctx().
 + * @param:        The parameter to set.
 + * @value:        The value to set the parameter to.
-  *
-- * Return:              The selected zstd_compression_parameters.
++ *
 + * Return:        Zero or an error, which can be checked using zstd_is_error().
-  */
--zstd_compression_parameters zstd_get_cparams(int level,
--	unsigned long long estimated_src_size, size_t dict_size);
++ */
 +size_t zstd_cctx_set_param(zstd_cctx *cctx, zstd_cparameter param, int value);
++
++/* ======   Single-pass Compression   ====== */
  
- /* ======   Single-pass Compression   ====== */
- 
--typedef ZSTD_CCtx zstd_cctx;
--
  /**
   * zstd_cctx_workspace_bound() - max memory needed to initialize a zstd_cctx
-  * @parameters: The compression parameters to be used.
-@@ -190,6 +164,20 @@ typedef ZSTD_CCtx zstd_cctx;
+@@ -190,6 +200,20 @@ typedef ZSTD_CCtx zstd_cctx;
   */
  size_t zstd_cctx_workspace_bound(const zstd_compression_parameters *parameters);
  
@@ -121,151 +89,46 @@ index b2c7cf3..dda8a2d 100644
  /**
   * zstd_init_cctx() - initialize a zstd compression context
   * @workspace:      The workspace to emplace the context into. It must outlive
-@@ -217,71 +205,6 @@ zstd_cctx *zstd_init_cctx(void *workspace, size_t workspace_size);
- size_t zstd_compress_cctx(zstd_cctx *cctx, void *dst, size_t dst_capacity,
- 	const void *src, size_t src_size, const zstd_parameters *parameters);
- 
--/**
-- * zstd_create_cctx_advanced() - Create compression context
-- * @custom_mem:   Custom allocator.
-- *
-- * Return:        NULL on error, pointer to compression context otherwise.
-- */
--zstd_cctx *zstd_create_cctx_advanced(zstd_custom_mem custom_mem);
--
--/**
-- * zstd_free_cctx() - Free compression context
-- * @cdict:        Pointer to compression context.
-- *
-- * Return:        Always 0.
-- */
--size_t zstd_free_cctx(zstd_cctx* cctx);
--
--/**
-- * struct zstd_cdict - Compression dictionary.
-- * See zstd_lib.h.
-- */
--typedef ZSTD_CDict zstd_cdict;
--
--/**
-- * zstd_create_cdict_byreference() - Create compression dictionary
-- * @dict:              Pointer to dictionary buffer.
-- * @dict_size:         Size of the dictionary buffer.
-- * @dict_load_method:  Dictionary load method.
-- * @dict_content_type: Dictionary content type.
-- * @custom_mem:        Memory allocator.
-- *
-- * Note, this uses @dict by reference (ZSTD_dlm_byRef), so it should be
-- * free before zstd_cdict is destroyed.
-- *
-- * Return:             NULL on error, pointer to compression dictionary
-- *                     otherwise.
-- */
--zstd_cdict *zstd_create_cdict_byreference(const void *dict, size_t dict_size,
--					  zstd_compression_parameters cparams,
--					  zstd_custom_mem custom_mem);
--
--/**
-- * zstd_free_cdict() - Free compression dictionary
-- * @cdict:        Pointer to compression dictionary.
-- *
-- * Return:        Always 0.
-- */
--size_t zstd_free_cdict(zstd_cdict* cdict);
--
--/**
-- * zstd_compress_using_cdict() - compress src into dst using a dictionary
-- * @cctx:         The context. Must have been initialized with zstd_init_cctx().
-- * @dst:          The buffer to compress src into.
-- * @dst_capacity: The size of the destination buffer. May be any size, but
-- *                ZSTD_compressBound(srcSize) is guaranteed to be large enough.
-- * @src:          The data to compress.
-- * @src_size:     The size of the data to compress.
-- * @cdict:        The dictionary to be used.
-- *
-- * Return:        The compressed size or an error, which can be checked using
-- *                zstd_is_error().
-- */
--size_t zstd_compress_using_cdict(zstd_cctx *cctx, void *dst,
--	size_t dst_capacity, const void *src, size_t src_size,
--	const zstd_cdict *cdict);
--
- /* ======   Single-pass Decompression   ====== */
- 
- typedef ZSTD_DCtx zstd_dctx;
-@@ -322,71 +245,6 @@ zstd_dctx *zstd_init_dctx(void *workspace, size_t workspace_size);
- size_t zstd_decompress_dctx(zstd_dctx *dctx, void *dst, size_t dst_capacity,
- 	const void *src, size_t src_size);
- 
--/**
-- * struct zstd_ddict - Decompression dictionary.
-- * See zstd_lib.h.
-- */
--typedef ZSTD_DDict zstd_ddict;
--
--/**
-- * zstd_create_ddict_byreference() - Create decompression dictionary
-- * @dict:              Pointer to dictionary buffer.
-- * @dict_size:         Size of the dictionary buffer.
-- * @dict_load_method:  Dictionary load method.
-- * @dict_content_type: Dictionary content type.
-- * @custom_mem:        Memory allocator.
-- *
-- * Note, this uses @dict by reference (ZSTD_dlm_byRef), so it should be
-- * free before zstd_ddict is destroyed.
-- *
-- * Return:             NULL on error, pointer to decompression dictionary
-- *                     otherwise.
-- */
--zstd_ddict *zstd_create_ddict_byreference(const void *dict, size_t dict_size,
--					  zstd_custom_mem custom_mem);
--/**
-- * zstd_free_ddict() - Free decompression dictionary
-- * @dict:         Pointer to the dictionary.
-- *
-- * Return:        Always 0.
-- */
--size_t zstd_free_ddict(zstd_ddict *ddict);
--
--/**
-- * zstd_create_dctx_advanced() - Create decompression context
-- * @custom_mem:   Custom allocator.
-- *
-- * Return:        NULL on error, pointer to decompression context otherwise.
-- */
--zstd_dctx *zstd_create_dctx_advanced(zstd_custom_mem custom_mem);
--
--/**
-- * zstd_free_dctx() -- Free decompression context
-- * @dctx:         Pointer to decompression context.
-- * Return:        Always 0.
-- */
--size_t zstd_free_dctx(zstd_dctx *dctx);
--
--/**
-- * zstd_decompress_using_ddict() - decompress src into dst using a dictionary
-- * @dctx:         The decompression context.
-- * @dst:          The buffer to decompress src into.
-- * @dst_capacity: The size of the destination buffer. Must be at least as large
-- *                as the decompressed size. If the caller cannot upper bound the
-- *                decompressed size, then it's better to use the streaming API.
-- * @src:          The zstd compressed data to decompress. Multiple concatenated
-- *                frames and skippable frames are allowed.
-- * @src_size:     The exact size of the data to decompress.
-- * @ddict:        The dictionary to be used.
-- *
-- * Return:        The decompressed size or an error, which can be checked using
-- *                zstd_is_error().
-- */
--size_t zstd_decompress_using_ddict(zstd_dctx *dctx,
--	void *dst, size_t dst_capacity, const void *src, size_t src_size,
--	const zstd_ddict *ddict);
--
--
- /* ======   Streaming Buffers   ====== */
+@@ -227,7 +251,7 @@ zstd_cctx *zstd_create_cctx_advanced(zstd_custom_mem custom_mem);
  
  /**
-@@ -424,6 +282,16 @@ typedef ZSTD_CStream zstd_cstream;
+  * zstd_free_cctx() - Free compression context
+- * @cdict:        Pointer to compression context.
++ * @cctx:        Pointer to compression context.
+  *
+  * Return:        Always 0.
+  */
+@@ -243,12 +267,10 @@ typedef ZSTD_CDict zstd_cdict;
+  * zstd_create_cdict_byreference() - Create compression dictionary
+  * @dict:              Pointer to dictionary buffer.
+  * @dict_size:         Size of the dictionary buffer.
+- * @dict_load_method:  Dictionary load method.
+- * @dict_content_type: Dictionary content type.
+  * @custom_mem:        Memory allocator.
+  *
+- * Note, this uses @dict by reference (ZSTD_dlm_byRef), so it should be
+- * free before zstd_cdict is destroyed.
++ * The dictionary buffer is referenced, not copied, and must outlive
++ * the dictionary object.
+  *
+  * Return:             NULL on error, pointer to compression dictionary
+  *                     otherwise.
+@@ -332,12 +354,10 @@ typedef ZSTD_DDict zstd_ddict;
+  * zstd_create_ddict_byreference() - Create decompression dictionary
+  * @dict:              Pointer to dictionary buffer.
+  * @dict_size:         Size of the dictionary buffer.
+- * @dict_load_method:  Dictionary load method.
+- * @dict_content_type: Dictionary content type.
+  * @custom_mem:        Memory allocator.
+  *
+- * Note, this uses @dict by reference (ZSTD_dlm_byRef), so it should be
+- * free before zstd_ddict is destroyed.
++ * The dictionary buffer is referenced, not copied, and must outlive
++ * the dictionary object.
+  *
+  * Return:             NULL on error, pointer to decompression dictionary
+  *                     otherwise.
+@@ -424,6 +444,16 @@ typedef ZSTD_CStream zstd_cstream;
   */
  size_t zstd_cstream_workspace_bound(const zstd_compression_parameters *cparams);
  
@@ -282,7 +145,7 @@ index b2c7cf3..dda8a2d 100644
  /**
   * zstd_init_cstream() - initialize a zstd streaming compression context
   * @parameters        The zstd parameters to use for compression.
-@@ -583,6 +451,18 @@ size_t zstd_decompress_stream(zstd_dstream *dstream, zstd_out_buffer *output,
+@@ -583,6 +613,18 @@ size_t zstd_decompress_stream(zstd_dstream *dstream, zstd_out_buffer *output,
   */
  size_t zstd_find_frame_compressed_size(const void *src, size_t src_size);
  
@@ -301,7 +164,7 @@ index b2c7cf3..dda8a2d 100644
  /**
   * struct zstd_frame_params - zstd frame parameters stored in the frame header
   * @frameContentSize: The frame content size, or ZSTD_CONTENTSIZE_UNKNOWN if not
-@@ -596,7 +476,7 @@ size_t zstd_find_frame_compressed_size(const void *src, size_t src_size);
+@@ -596,7 +638,7 @@ size_t zstd_find_frame_compressed_size(const void *src, size_t src_size);
   *
   * See zstd_lib.h.
   */
@@ -310,7 +173,7 @@ index b2c7cf3..dda8a2d 100644
  
  /**
   * zstd_get_frame_header() - extracts parameters from a zstd or skippable frame
-@@ -611,4 +491,35 @@ typedef ZSTD_frameHeader zstd_frame_header;
+@@ -611,4 +653,35 @@ typedef ZSTD_frameHeader zstd_frame_header;
  size_t zstd_get_frame_header(zstd_frame_header *params, const void *src,
  	size_t src_size);
  
@@ -2341,10 +2204,10 @@ index 20f08c6..be218b5 100644
  		zstd_decompress_module.o \
 diff --git a/lib/zstd/common/allocations.h b/lib/zstd/common/allocations.h
 new file mode 100644
-index 0000000..16c3d08
+index 0000000..cce774c
 --- /dev/null
 +++ b/lib/zstd/common/allocations.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,57 @@
 +/* SPDX-License-Identifier: GPL-2.0+ OR BSD-3-Clause */
 +/*
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
@@ -2384,7 +2247,8 @@ index 0000000..16c3d08
 +        /* calloc implemented as malloc+memset;
 +         * not as efficient as calloc, but next best guess for custom malloc */
 +        void* const ptr = customMem.customAlloc(customMem.opaque, size);
-+        ZSTD_memset(ptr, 0, size);
++        if (ptr != NULL)
++            ZSTD_memset(ptr, 0, size);
 +        return ptr;
 +    }
 +    return ZSTD_calloc(1, size);
@@ -24849,7 +24713,7 @@ index 22686e3..466828e 100644
  MODULE_LICENSE("Dual BSD/GPL");
  MODULE_DESCRIPTION("Zstd Common");
 diff --git a/lib/zstd/zstd_compress_module.c b/lib/zstd/zstd_compress_module.c
-index bd87844..804efe6 100644
+index bd87844..7651b53 100644
 --- a/lib/zstd/zstd_compress_module.c
 +++ b/lib/zstd/zstd_compress_module.c
 @@ -1,6 +1,6 @@
@@ -24868,40 +24732,22 @@ index bd87844..804efe6 100644
  
  #define ZSTD_FORWARD_IF_ERR(ret)            \
  	do {                                \
-@@ -66,12 +67,6 @@ int zstd_max_clevel(void)
+@@ -92,12 +93,64 @@ zstd_compression_parameters zstd_get_cparams(int level,
  }
- EXPORT_SYMBOL(zstd_max_clevel);
+ EXPORT_SYMBOL(zstd_get_cparams);
  
--int zstd_default_clevel(void)
--{
--	return ZSTD_defaultCLevel();
--}
--EXPORT_SYMBOL(zstd_default_clevel);
--
- size_t zstd_compress_bound(size_t src_size)
- {
- 	return ZSTD_compressBound(src_size);
-@@ -85,12 +80,11 @@ zstd_parameters zstd_get_params(int level,
- }
- EXPORT_SYMBOL(zstd_get_params);
- 
--zstd_compression_parameters zstd_get_cparams(int level,
--	unsigned long long estimated_src_size, size_t dict_size)
 +size_t zstd_cctx_set_param(zstd_cctx *cctx, ZSTD_cParameter param, int value)
- {
--	return ZSTD_getCParams(level, estimated_src_size, dict_size);
++{
 +	return ZSTD_CCtx_setParameter(cctx, param, value);
- }
--EXPORT_SYMBOL(zstd_get_cparams);
++}
 +EXPORT_SYMBOL(zstd_cctx_set_param);
- 
++
  size_t zstd_cctx_workspace_bound(const zstd_compression_parameters *cparams)
  {
-@@ -98,40 +92,59 @@ size_t zstd_cctx_workspace_bound(const zstd_compression_parameters *cparams)
+ 	return ZSTD_estimateCCtxSize_usingCParams(*cparams);
  }
  EXPORT_SYMBOL(zstd_cctx_workspace_bound);
  
--zstd_cctx *zstd_init_cctx(void *workspace, size_t workspace_size)
 +// Used by zstd_cctx_workspace_bound_with_ext_seq_prod()
 +static size_t dummy_external_sequence_producer(
 +	void *sequenceProducerState,
@@ -24910,10 +24756,7 @@ index bd87844..804efe6 100644
 +	const void *dict, size_t dictSize,
 +	int compressionLevel,
 +	size_t windowSize)
- {
--	if (workspace == NULL)
--		return NULL;
--	return ZSTD_initStaticCCtx(workspace, workspace_size);
++{
 +	(void)sequenceProducerState;
 +	(void)outSeqs; (void)outSeqsCapacity;
 +	(void)src; (void)srcSize;
@@ -24921,79 +24764,40 @@ index bd87844..804efe6 100644
 +	(void)compressionLevel;
 +	(void)windowSize;
 +	return ZSTD_SEQUENCE_PRODUCER_ERROR;
- }
--EXPORT_SYMBOL(zstd_init_cctx);
- 
--zstd_cctx *zstd_create_cctx_advanced(zstd_custom_mem custom_mem)
++}
++
 +static void init_cctx_params_from_compress_params(
 +	ZSTD_CCtx_params *cctx_params,
 +	const zstd_compression_parameters *compress_params)
- {
--	return ZSTD_createCCtx_advanced(custom_mem);
++{
 +	ZSTD_parameters zstd_params;
 +	memset(&zstd_params, 0, sizeof(zstd_params));
 +	zstd_params.cParams = *compress_params;
 +	ZSTD_CCtxParams_init_advanced(cctx_params, zstd_params);
- }
--EXPORT_SYMBOL(zstd_create_cctx_advanced);
- 
--size_t zstd_free_cctx(zstd_cctx *cctx)
++}
++
 +size_t zstd_cctx_workspace_bound_with_ext_seq_prod(const zstd_compression_parameters *compress_params)
- {
--	return ZSTD_freeCCtx(cctx);
++{
 +	ZSTD_CCtx_params cctx_params;
 +	init_cctx_params_from_compress_params(&cctx_params, compress_params);
 +	ZSTD_CCtxParams_registerSequenceProducer(&cctx_params, NULL, dummy_external_sequence_producer);
 +	return ZSTD_estimateCCtxSize_usingCCtxParams(&cctx_params);
- }
--EXPORT_SYMBOL(zstd_free_cctx);
++}
 +EXPORT_SYMBOL(zstd_cctx_workspace_bound_with_ext_seq_prod);
- 
--zstd_cdict *zstd_create_cdict_byreference(const void *dict, size_t dict_size,
--					  zstd_compression_parameters cparams,
--					  zstd_custom_mem custom_mem)
++
 +size_t zstd_cstream_workspace_bound_with_ext_seq_prod(const zstd_compression_parameters *compress_params)
- {
--	return ZSTD_createCDict_advanced(dict, dict_size, ZSTD_dlm_byRef,
--					 ZSTD_dct_auto, cparams, custom_mem);
++{
 +	ZSTD_CCtx_params cctx_params;
 +	init_cctx_params_from_compress_params(&cctx_params, compress_params);
 +	ZSTD_CCtxParams_registerSequenceProducer(&cctx_params, NULL, dummy_external_sequence_producer);
 +	return ZSTD_estimateCStreamSize_usingCCtxParams(&cctx_params);
- }
--EXPORT_SYMBOL(zstd_create_cdict_byreference);
++}
 +EXPORT_SYMBOL(zstd_cstream_workspace_bound_with_ext_seq_prod);
- 
--size_t zstd_free_cdict(zstd_cdict *cdict)
-+zstd_cctx *zstd_init_cctx(void *workspace, size_t workspace_size)
++
+ zstd_cctx *zstd_init_cctx(void *workspace, size_t workspace_size)
  {
--	return ZSTD_freeCDict(cdict);
-+	if (workspace == NULL)
-+		return NULL;
-+	return ZSTD_initStaticCCtx(workspace, workspace_size);
- }
--EXPORT_SYMBOL(zstd_free_cdict);
-+EXPORT_SYMBOL(zstd_init_cctx);
- 
- size_t zstd_compress_cctx(zstd_cctx *cctx, void *dst, size_t dst_capacity,
- 	const void *src, size_t src_size, const zstd_parameters *parameters)
-@@ -141,15 +154,6 @@ size_t zstd_compress_cctx(zstd_cctx *cctx, void *dst, size_t dst_capacity,
- }
- EXPORT_SYMBOL(zstd_compress_cctx);
- 
--size_t zstd_compress_using_cdict(zstd_cctx *cctx, void *dst,
--	size_t dst_capacity, const void *src, size_t src_size,
--	const ZSTD_CDict *cdict)
--{
--	return ZSTD_compress_usingCDict(cctx, dst, dst_capacity,
--					src, src_size, cdict);
--}
--EXPORT_SYMBOL(zstd_compress_using_cdict);
--
- size_t zstd_cstream_workspace_bound(const zstd_compression_parameters *cparams)
- {
- 	return ZSTD_estimateCStreamSize_usingCParams(*cparams);
-@@ -209,5 +213,25 @@ size_t zstd_end_stream(zstd_cstream *cstream, zstd_out_buffer *output)
+ 	if (workspace == NULL)
+@@ -209,5 +262,25 @@ size_t zstd_end_stream(zstd_cstream *cstream, zstd_out_buffer *output)
  }
  EXPORT_SYMBOL(zstd_end_stream);
  
@@ -25020,7 +24824,7 @@ index bd87844..804efe6 100644
  MODULE_LICENSE("Dual BSD/GPL");
  MODULE_DESCRIPTION("Zstd Compressor");
 diff --git a/lib/zstd/zstd_decompress_module.c b/lib/zstd/zstd_decompress_module.c
-index 469fc30..7d31518 100644
+index 469fc30..0ae819f 100644
 --- a/lib/zstd/zstd_decompress_module.c
 +++ b/lib/zstd/zstd_decompress_module.c
 @@ -1,6 +1,6 @@
@@ -25031,57 +24835,7 @@ index 469fc30..7d31518 100644
   * All rights reserved.
   *
   * This source code is licensed under both the BSD-style license (found in the
-@@ -44,33 +44,6 @@ size_t zstd_dctx_workspace_bound(void)
- }
- EXPORT_SYMBOL(zstd_dctx_workspace_bound);
- 
--zstd_dctx *zstd_create_dctx_advanced(zstd_custom_mem custom_mem)
--{
--	return ZSTD_createDCtx_advanced(custom_mem);
--}
--EXPORT_SYMBOL(zstd_create_dctx_advanced);
--
--size_t zstd_free_dctx(zstd_dctx *dctx)
--{
--	return ZSTD_freeDCtx(dctx);
--}
--EXPORT_SYMBOL(zstd_free_dctx);
--
--zstd_ddict *zstd_create_ddict_byreference(const void *dict, size_t dict_size,
--					  zstd_custom_mem custom_mem)
--{
--	return ZSTD_createDDict_advanced(dict, dict_size, ZSTD_dlm_byRef,
--					 ZSTD_dct_auto, custom_mem);
--
--}
--EXPORT_SYMBOL(zstd_create_ddict_byreference);
--
--size_t zstd_free_ddict(zstd_ddict *ddict)
--{
--	return ZSTD_freeDDict(ddict);
--}
--EXPORT_SYMBOL(zstd_free_ddict);
--
- zstd_dctx *zstd_init_dctx(void *workspace, size_t workspace_size)
- {
- 	if (workspace == NULL)
-@@ -86,15 +59,6 @@ size_t zstd_decompress_dctx(zstd_dctx *dctx, void *dst, size_t dst_capacity,
- }
- EXPORT_SYMBOL(zstd_decompress_dctx);
- 
--size_t zstd_decompress_using_ddict(zstd_dctx *dctx,
--	void *dst, size_t dst_capacity, const void* src, size_t src_size,
--	const zstd_ddict* ddict)
--{
--	return ZSTD_decompress_usingDDict(dctx, dst, dst_capacity, src,
--					  src_size, ddict);
--}
--EXPORT_SYMBOL(zstd_decompress_using_ddict);
--
- size_t zstd_dstream_workspace_bound(size_t max_window_size)
- {
- 	return ZSTD_estimateDStreamSize(max_window_size);
-@@ -113,7 +77,7 @@ EXPORT_SYMBOL(zstd_init_dstream);
+@@ -113,7 +113,7 @@ EXPORT_SYMBOL(zstd_init_dstream);
  
  size_t zstd_reset_dstream(zstd_dstream *dstream)
  {

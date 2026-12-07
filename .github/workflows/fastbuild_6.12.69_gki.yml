@@ -722,7 +722,6 @@ jobs:
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/cambyses-6.12.69-kabi-safe.patch
           patch -p1 -F 0 --no-backup-if-mismatch < cambyses-6.12.69-kabi-safe.patch
-          echo "提示: Cambyses 两个 feature 默认开启(LB_ROTATE_BLOCK/LB_STRICT_BUDGET), 运行时可用 /sys/kernel/debug/sched/features 查看/切换"
           echo "Cambyses 集成完成"
           
       - name: 启用Re-Kernel支持

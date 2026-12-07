@@ -30,17 +30,14 @@ index fe782cd..4b678b3 100644
 +	  Closing the link returns tasks to their original scheduling class.
 +	  The matching BPF scheduler and loader are in tools/sched_ext.
 diff --git a/kernel/sched/Makefile b/kernel/sched/Makefile
-index 012d8c7..2eb2bbd 100644
+index 012d8c7..6fae431 100644
 --- a/kernel/sched/Makefile
 +++ b/kernel/sched/Makefile
-@@ -31,6 +31,7 @@ endif
- obj-y += core.o
- obj-y += fair.o
- obj-y += build_policy.o
-+obj-$(CONFIG_HMBIRD_SCHED) += hmbird/state.o hmbird/governor.o hmbird/shadow.o
+@@ -34,3 +34,4 @@ obj-y += build_policy.o
  obj-y += build_utility.o
  obj-$(CONFIG_ANDROID_VENDOR_HOOKS) += vendor_hooks.o
  obj-$(CONFIG_SCHED_RT_INVARIANT_TEST) += test_ksched_football.o
++obj-$(CONFIG_HMBIRD_SCHED) += hmbird/state.o hmbird/governor.o hmbird/shadow.o
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
 index 3caa543..8f42fef 100644
 --- a/kernel/sched/core.c

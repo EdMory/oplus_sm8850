@@ -709,8 +709,8 @@ jobs:
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/hmbird-6.12.69-kabi-safe.patch
           patch -p1 --no-backup-if-mismatch -F 0 < hmbird-6.12.69-kabi-safe.patch
-          echo "CONFIG_CPU_FREQ_GOV_HMBIRD=y" >> ./arch/arm64/configs/gki_defconfig
-          echo "CONFIG_HMBIRD_II=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "CONFIG_HMBIRD_SCHED=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "CONFIG_HIGH_RES_TIMERS=y" >> ./arch/arm64/configs/gki_defconfig
           echo "HMBIRD 集成完成"
           
       - name: 集成 Cambyses 调度器优化

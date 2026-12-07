@@ -1132,7 +1132,7 @@ jobs:
           #### ※※※刷写内核有风险，为防止出现意外导致手机变砖，在刷入内核前请务必用[KernelFlasher](https://github.com/capntrips/KernelFlasher)等软件备份boot等关键启动分区!※※※
           EOF
 
-          gh release create "${{ env.TAG_HEAD }}-${{ env.TIME }}" \
+          gh release create "KernelBuild-${{ env.TIME }}" \
             --repo "${{ github.repository }}" \
             --title "内核构建" \
             --notes-file release_notes.md \

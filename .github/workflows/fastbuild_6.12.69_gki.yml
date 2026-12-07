@@ -1134,6 +1134,6 @@ jobs:
 
           gh release create "${{ env.TAG_HEAD }}-${{ env.TIME }}" \
             --repo "${{ github.repository }}" \
-            --title "${{ env.TAG_HEAD }}-${{ env.FULL_VERSION }}" \
+            --title "内核构建" \
             --notes-file release_notes.md \
             release_zips/AnyKernel3_*.zip

@@ -705,12 +705,12 @@ jobs:
         if: inputs.hmbird_enable
         run: |
           echo "正在集成 HMBIRD…"
-          echo "基于一加调度移植, 独立调度类与 SCHED_CLASS_EXT/BORE 共存; 使用 android_oem_data1 槽位承载 TS/OPS/RQ, 不触碰 ANDROID_KABI_RESERVE"
+          echo "基于 SCHED_CLASS_EXT 实现的类一加风驰调度器，并不是一加风驰调度器，可以与 BORE 共存"
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/hmbird-6.12.69-kabi-safe.patch
           patch -p1 --no-backup-if-mismatch -F 0 < hmbird-6.12.69-kabi-safe.patch
-          echo "CONFIG_HMBIRD_SCHED=y" >> ./arch/arm64/configs/gki_defconfig
-          echo "CONFIG_HIGH_RES_TIMERS=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "CONFIG_CPU_FREQ_GOV_HMBIRD=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "CONFIG_HMBIRD_II=y" >> ./arch/arm64/configs/gki_defconfig
           echo "HMBIRD 集成完成"
           
       - name: 集成 Cambyses 调度器优化

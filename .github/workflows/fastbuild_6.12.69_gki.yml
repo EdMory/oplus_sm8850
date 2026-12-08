@@ -716,9 +716,10 @@ jobs:
       - name: 集成 Cambyses 调度器优化
         if: inputs.cambyses_enable
         run: |
-          echo "正在集成 Cambyses(firelzrd/cambyses v0.6.0; 基于 6.12.74 原版补丁针对本 6.12.69 GKI 树逐 hunk 重建, 仅改 kernel/sched/fair.c 与 features.h, 不新增导出符号、不触碰 ANDROID_KABI_RESERVE, KABI 面安全)…"
-          # 任何命令失败时打印出错行号: 避免 set -e 静默退出后失败点无法定位
-          trap 'echo "Cambyses 集成步骤在脚本第 $LINENO 行失败(退出码 $?)" >&2' ERR
+          echo "正在集成 Cambyses…"
+          #基于Cambyses 0.7.2 6.12.74移植
+          #任何对features.h的修改都会导致设备无法开机，因此移植版放弃了对features.h的修改，无法通过sysfs调参
+          #考虑到内核的迁移 vendor hook 会暂时释放 rq 锁，因此折中处理，连续拒绝的任务会作为一个块旋转到队首，保留块内顺序；每次调用可能释放 rq 锁的迁移 hook 前先提交该块，hook 返回后从当前队列尾重新扫描，不跨解锁保留链表游标
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/cambyses-6.12.69-kabi-safe.patch
           patch -p1 -F 0 --no-backup-if-mismatch < cambyses-6.12.69-kabi-safe.patch

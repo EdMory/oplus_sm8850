@@ -556,7 +556,7 @@ diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
  	/*
  	 * When joining the competition; the existing tasks will be,
  	 * on average, halfway through their slice, as such start tasks
-@@ -5517,10 +5607,23 @@
+@@ -5517,10 +5607,27 @@
  	if (sched_feat(PLACE_DEADLINE_INITIAL) && (flags & ENQUEUE_INITIAL))
  		vslice /= 2;
  
@@ -573,14 +573,18 @@ diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
 +	    entity_is_task(se) && (flags & ENQUEUE_WAKEUP)) {
 +		u64 credit = bore_credit_ns(task_of(se));
 +
-+		if (credit && se->deadline > credit)
-+			se->deadline -= credit;
++		if (credit) {
++			u64 vcredit = calc_delta_fair(credit, se);
++
++			if (se->deadline > vcredit)
++				se->deadline -= vcredit;
++		}
 +	}
 +#endif /* CONFIG_SCHED_BORE */
  	trace_android_rvh_place_entity(cfs_rq, se, flags, &vruntime);
  }
  
-@@ -5530,7 +5633,7 @@
+@@ -5530,7 +5637,7 @@
  static inline bool cfs_bandwidth_used(void);
  
  static void
@@ -589,7 +593,7 @@ diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
  
  static void
  enqueue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
-@@ -5696,6 +5799,10 @@
+@@ -5696,6 +5803,10 @@
  		if (sched_feat(DELAY_DEQUEUE) && delay &&
  		    !entity_eligible(cfs_rq, se)) {
  			update_load_avg(cfs_rq, se, 0);
@@ -600,7 +604,7 @@ diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
  			set_delayed(se);
  			return false;
  		}
-@@ -7121,7 +7228,7 @@
+@@ -7121,7 +7232,7 @@
  #endif
  
  static void
@@ -609,7 +613,7 @@ diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
  {
  	struct cfs_rq *cfs_rq = cfs_rq_of(se);
  
-@@ -7134,13 +7241,22 @@
+@@ -7134,13 +7245,22 @@
  	SCHED_WARN_ON(!se->on_rq);
  
  	if (sched_feat(DELAY_ZERO)) {
@@ -633,7 +637,7 @@ diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
  			if (se != cfs_rq->curr)
  				__enqueue_entity(cfs_rq, se);
  			cfs_rq->nr_running++;
-@@ -7178,7 +7294,7 @@
+@@ -7178,7 +7298,7 @@
  		util_est_enqueue(&rq->cfs, p);
  
  	if (flags & ENQUEUE_DELAYED) {
@@ -642,7 +646,7 @@ diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
  		return;
  	}
  
-@@ -7198,7 +7314,7 @@
+@@ -7198,7 +7318,7 @@
  	for_each_sched_entity(se) {
  		if (se->on_rq) {
  			if (se->sched_delayed)
@@ -651,7 +655,7 @@ diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
  			break;
  		}
  		cfs_rq = cfs_rq_of(se);
-@@ -7429,6 +7545,16 @@
+@@ -7429,6 +7549,16 @@
  		util_est_dequeue(&rq->cfs, p);
  
  	util_est_update(&rq->cfs, p, flags & DEQUEUE_SLEEP);
@@ -668,7 +672,7 @@ diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
  	if (dequeue_entities(rq, &p->se, flags) < 0)
  		return false;
  
-@@ -9127,8 +9253,13 @@
+@@ -9127,8 +9257,13 @@
  preempt:
  	if (do_preempt_short)
  		cancel_protect_slice(se);
@@ -682,7 +686,7 @@ diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
  
  	if (ignore)
  		return;
-@@ -9298,16 +9429,25 @@
+@@ -9298,16 +9433,25 @@
  	/*
  	 * Are we the only task in the tree?
  	 */
@@ -708,7 +712,7 @@ diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
  	/*
  	 * Tell update_rq_clock() that we've just updated,
  	 * so we don't do microscopic update in schedule()
-@@ -13611,6 +13751,9 @@
+@@ -13611,6 +13755,9 @@
  	SCHED_WARN_ON(p->se.sched_delayed);
  
  	attach_task_cfs_rq(p);
@@ -763,10 +767,10 @@ new file mode 100644
 +#define SCHED_BORE_AUTHOR   "Masahito Suzuki"
 +#define SCHED_BORE_PROGNAME "BORE CPU Scheduler modification"
 +
-+#define SCHED_BORE_VERSION  "7.0.0"
++#define SCHED_BORE_VERSION  "7.0.1"
 +
 +extern u8   __read_mostly sched_bore;
-+DECLARE_STATIC_KEY_FALSE(sched_bore_key);
++DECLARE_STATIC_KEY_TRUE(sched_bore_key);
 +extern u8   __read_mostly sched_burst_inherit_type;
 +extern u8   __read_mostly sched_burst_smoothness;
 +extern u8   __read_mostly sched_burst_penalty_offset;
@@ -832,7 +836,7 @@ diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/bore.c
-@@ -0,0 +1,571 @@
+@@ -0,0 +1,607 @@
 +/*
 + *  Burst-Oriented Response Enhancer (BORE) CPU Scheduler
 + *  Copyright (C) 2021-2025 Masahito Suzuki <firelzrd@gmail.com>
@@ -840,10 +844,11 @@ new file mode 100644
 +#include <linux/cpuset.h>
 +#include <linux/sched/task.h>
 +#include <linux/sched/bore.h>
++#include <linux/slab.h>
 +#include "sched.h"
 +
 +#ifdef CONFIG_SCHED_BORE
-+DEFINE_STATIC_KEY_FALSE(sched_bore_key);
++DEFINE_STATIC_KEY_TRUE(sched_bore_key);
 +u8   __read_mostly sched_bore                   = 1;
 +u8   __read_mostly sched_burst_inherit_type     = 2;
 +u8   __read_mostly sched_burst_protect_slice_lv = 1;
@@ -1032,8 +1037,6 @@ new file mode 100644
 +
 +static inline bool task_is_bore_eligible(struct task_struct *p)
 +{
-+	if (!static_branch_likely(&sched_bore_key))
-+		return false;
 +	return p && READ_ONCE(p->sched_class) == &fair_sched_class && !READ_ONCE(p->exit_state);
 +}
 +
@@ -1247,18 +1250,55 @@ new file mode 100644
 +}
 +
 +static void readjust_all_task_weights(void) {
++	struct task_struct **tasks;
 +	struct task_struct *task;
 +	struct rq *rq;
 +	struct rq_flags rf;
++	size_t capacity = 64, count, i;
++	unsigned long flags;
++	bool overflow;
 +
-+	scoped_guard(write_lock_irq, &tasklist_lock)
-+	for_each_process(task) {
-+		if (!task_is_bore_eligible(task) || !bore_ctx(task)) continue;
-+		rq = task_rq_lock(task, &rf);
-+		update_rq_clock(rq);
-+		reweight_task_by_prio(task, effective_prio_bore(task));
-+		task_rq_unlock(rq, task, &rf);
++	for (;;) {
++		tasks = kvmalloc_array(capacity, sizeof(*tasks), GFP_KERNEL);
++		if (!tasks)
++			return;
++
++		count = 0;
++		overflow = false;
++		read_lock_irqsave(&tasklist_lock, flags);
++		for_each_process(task) {
++			if (!task_is_bore_eligible(task) || !bore_ctx(task))
++				continue;
++			if (count == capacity) {
++				overflow = true;
++				break;
++			}
++			get_task_struct(task);
++			tasks[count++] = task;
++		}
++		read_unlock_irqrestore(&tasklist_lock, flags);
++
++		if (!overflow)
++			break;
++		for (i = 0; i < count; i++)
++			put_task_struct(tasks[i]);
++		kvfree(tasks);
++		if (capacity > (size_t)-1 / 2 / sizeof(*tasks))
++			return;
++		capacity *= 2;
 +	}
++
++	for (i = 0; i < count; i++) {
++		task = tasks[i];
++		if (task_is_bore_eligible(task) && bore_ctx(task)) {
++			rq = task_rq_lock(task, &rf);
++			update_rq_clock(rq);
++			reweight_task_by_prio(task, effective_prio_bore(task));
++			task_rq_unlock(rq, task, &rf);
++		}
++		put_task_struct(task);
++	}
++	kvfree(tasks);
 +}
 +
 +int sched_bore_update_handler(const struct ctl_table *table,

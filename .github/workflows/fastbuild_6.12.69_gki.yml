@@ -1134,6 +1134,6 @@ jobs:
 
           gh release create "KernelBuild-${{ env.TIME }}" \
             --repo "${{ github.repository }}" \
-            --title "内核构建" \
+            --title "内核构建-${{ env.TIME }}" \
             --notes-file release_notes.md \
             release_zips/AK3_*.zip

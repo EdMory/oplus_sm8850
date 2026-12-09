@@ -836,7 +836,7 @@ diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/bore.c
-@@ -0,0 +1,607 @@
+@@ -0,0 +1,611 @@
 +/*
 + *  Burst-Oriented Response Enhancer (BORE) CPU Scheduler
 + *  Copyright (C) 2021-2025 Masahito Suzuki <firelzrd@gmail.com>
@@ -845,6 +845,7 @@ new file mode 100644
 +#include <linux/sched/task.h>
 +#include <linux/sched/bore.h>
 +#include <linux/slab.h>
++#include <linux/printk.h>
 +#include "sched.h"
 +
 +#ifdef CONFIG_SCHED_BORE
@@ -1165,8 +1166,11 @@ new file mode 100644
 +	if (!task_is_bore_eligible(p))
 +		return;
 +	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
-+	if (!ctx)
++	if (!ctx) {
++		pr_warn_ratelimited("BORE: failed to allocate context for task %d; continuing without BORE state\n",
++				    task_pid_nr(p));
 +		return;
++	}
 +	p->__kabi_reserved3 = (u64)ctx;
 +
 +	if ((clone_flags & CLONE_THREAD) || static_branch_likely(&sched_burst_inherit_key)) {

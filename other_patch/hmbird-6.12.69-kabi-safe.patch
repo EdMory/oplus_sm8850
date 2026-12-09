@@ -1,22 +1,20 @@
 diff --git a/kernel/Kconfig.preempt b/kernel/Kconfig.preempt
-index fe782cd..4b678b3 100644
+index fe782cd..5bfe085 100644
 --- a/kernel/Kconfig.preempt
 +++ b/kernel/Kconfig.preempt
-@@ -159,3 +159,14 @@ config SCHED_CLASS_EXT
+@@ -159,3 +159,12 @@ config SCHED_CLASS_EXT
  	  For more information:
  	    Documentation/scheduler/sched-ext.rst
  	    https://github.com/sched-ext/scx
 +
 +config HMBIRD_SCHED
-+	bool "Replace the sched_ext BPF interface with HMBIRD"
++	bool "HMBIRD scheduling policy for sched_ext"
 +	depends on SCHED_CLASS_EXT && SMP && 64BIT && CGROUP_SCHED
 +	depends on ANDROID_VENDOR_OEM_DATA && CPU_FREQ && HIGH_RES_TIMERS
 +	help
-+	  Register hmbird_sched_ops instead of sched_ext_ops. The dispatch
-+	  queues, watchdog, class slot and Android module ABI are shared with
-+	  sched_ext. No HMBIRD policy runs until a BPF link is attached.
-+	  Closing the link returns tasks to their original scheduling class.
-+	  The matching BPF scheduler and loader are in tools/sched_ext.
++	  Build the kernel helpers for the HMBIRD BPF policy in tools/sched_ext.
++	  It uses the standard sched_ext_ops interface. Other sched_ext policies
++	  do not need these helpers or the HMBIRD OEM data slots.
 diff --git a/kernel/sched/Makefile b/kernel/sched/Makefile
 index 012d8c7..6fae431 100644
 --- a/kernel/sched/Makefile
@@ -27,7 +25,7 @@ index 012d8c7..6fae431 100644
  obj-$(CONFIG_SCHED_RT_INVARIANT_TEST) += test_ksched_football.o
 +obj-$(CONFIG_HMBIRD_SCHED) += hmbird/state.o hmbird/governor.o hmbird/shadow.o
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index 3caa543..8f42fef 100644
+index 3caa543..127fe9e 100644
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
 @@ -88,6 +88,9 @@
@@ -40,18 +38,7 @@ index 3caa543..8f42fef 100644
  #include "autogroup.h"
  #include "pelt.h"
  #include "smp.h"
-@@ -5307,6 +5310,10 @@ int sched_fork(unsigned long clone_flags, struct task_struct *p)
- {
- 	int should_scx = 0;
- 
-+#ifdef CONFIG_HMBIRD_SCHED
-+	/* dup_task_struct() copied the parent's pointer, not ownership. */
-+	p->android_oem_data1[HMBIRD_TS_IDX] = 0;
-+#endif
- 	trace_android_rvh_sched_fork(p);
- 
- 	__sched_fork(clone_flags, p);
-@@ -6307,6 +6314,9 @@ void sched_tick(void)
+@@ -6307,6 +6310,9 @@ void sched_tick(void)
  	sched_core_tick(rq);
  	task_tick_mm_cid(rq, donor);
  	scx_tick(rq);
@@ -61,7 +48,7 @@ index 3caa543..8f42fef 100644
  
  	rq_unlock(rq, &rf);
  
-@@ -10228,6 +10238,9 @@ static int cpu_cgroup_css_online(struct cgroup_subsys_state *css)
+@@ -10228,6 +10234,9 @@ static int cpu_cgroup_css_online(struct cgroup_subsys_state *css)
  	ret = scx_tg_online(tg);
  	if (ret)
  		return ret;
@@ -71,7 +58,7 @@ index 3caa543..8f42fef 100644
  
  	if (parent)
  		sched_online_group(tg, parent);
-@@ -10247,6 +10260,9 @@ static void cpu_cgroup_css_offline(struct cgroup_subsys_state *css)
+@@ -10247,6 +10256,9 @@ static void cpu_cgroup_css_offline(struct cgroup_subsys_state *css)
  {
  	struct task_group *tg = css_tg(css);
  
@@ -81,7 +68,7 @@ index 3caa543..8f42fef 100644
  	scx_tg_offline(tg);
  }
  
-@@ -10918,6 +10934,13 @@ static int cpu_idle_write_s64(struct cgroup_subsys_state *css,
+@@ -10918,6 +10930,13 @@ static int cpu_idle_write_s64(struct cgroup_subsys_state *css,
  #endif
  
  static struct cftype cpu_legacy_files[] = {
@@ -96,7 +83,7 @@ index 3caa543..8f42fef 100644
  	{
  		.name = "shares",
 diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
-index 66f23b0..cade8de 100644
+index 66f23b0..b892abd 100644
 --- a/kernel/sched/cpufreq_schedutil.c
 +++ b/kernel/sched/cpufreq_schedutil.c
 @@ -58,6 +58,10 @@ struct sugov_cpu {
@@ -117,7 +104,7 @@ index 66f23b0..cade8de 100644
 +static unsigned long sugov_hmbird_floor(struct sugov_cpu *cpu, u64 time, unsigned long cap)
 +{
 +#ifdef CONFIG_HMBIRD_SCHED
-+	if (scx_enabled() && time < per_cpu(hmbird_boost_until, cpu->cpu))
++	if (hmbird_enabled() && scx_enabled() && time < per_cpu(hmbird_boost_until, cpu->cpu))
 +		return cap / 2;
 +#endif
 +	return 0;
@@ -130,7 +117,7 @@ index 66f23b0..cade8de 100644
  	unsigned long boost;
  
 +#ifdef CONFIG_HMBIRD_SCHED
-+	if (flags & HMBIRD_TICK_HIT_BOOST)
++	if (hmbird_enabled() && (flags & HMBIRD_TICK_HIT_BOOST))
 +		per_cpu(hmbird_boost_until, sg_cpu->cpu) = time + HMBIRD_TICK_BOOST_NS;
 +#endif
  	sugov_iowait_boost(sg_cpu, time, flags);
@@ -161,172 +148,174 @@ index 66f23b0..cade8de 100644
  	raw_spin_lock(&sg_policy->update_lock);
  
 +#ifdef CONFIG_HMBIRD_SCHED
-+	if (flags & HMBIRD_TICK_HIT_BOOST)
++	if (hmbird_enabled() && (flags & HMBIRD_TICK_HIT_BOOST))
 +		per_cpu(hmbird_boost_until, sg_cpu->cpu) = time + HMBIRD_TICK_BOOST_NS;
 +#endif
  	sugov_iowait_boost(sg_cpu, time, flags);
  	sg_cpu->last_update = time;
  
 diff --git a/kernel/sched/ext.c b/kernel/sched/ext.c
-index 57ba009..055cea7 100644
+index 57ba009..8db533d 100644
 --- a/kernel/sched/ext.c
 +++ b/kernel/sched/ext.c
-@@ -869,6 +869,11 @@ static bool scx_ops_init_task_enabled;
+@@ -866,9 +866,16 @@ static atomic_t scx_ops_enable_state_var = ATOMIC_INIT(SCX_OPS_DISABLED);
+ static int scx_ops_bypass_depth;
+ static DEFINE_RAW_SPINLOCK(__scx_ops_bypass_lock);
+ static bool scx_ops_init_task_enabled;
++static DEFINE_MUTEX(scx_registration_mutex);
++static struct sched_ext_ops *scx_registered_ops;
++static struct bpf_link *scx_registered_link;
  static bool scx_switching_all;
  DEFINE_STATIC_KEY_FALSE(__scx_switched_all);
  EXPORT_SYMBOL_GPL(__scx_switched_all);
 +#ifdef CONFIG_HMBIRD_SCHED
 +#include "hmbird/hmbird.h"
-+static DEFINE_MUTEX(hmbird_link_mutex);
-+static struct bpf_link *hmbird_active_link;
++static struct task_struct *hmbird_init_caller;
 +#endif
  static struct sched_ext_ops scx_ops;
  static bool scx_warned_zero_slice;
  
-@@ -2945,6 +2950,9 @@ static void set_next_task_scx(struct rq *rq, struct task_struct *p, bool first)
+@@ -2945,6 +2952,10 @@ static void set_next_task_scx(struct rq *rq, struct task_struct *p, bool first)
  	}
  
  	p->se.exec_start = rq_clock_task(rq);
 +#ifdef CONFIG_HMBIRD_SCHED
-+	hmbird_account(rq, p, false);
++	if (hmbird_enabled())
++		hmbird_account(rq, p, false);
 +#endif
  
  	/* see dequeue_task_scx() on why we skip when !QUEUED */
  	if (SCX_HAS_OP(running) && (p->scx.flags & SCX_TASK_QUEUED))
-@@ -3040,6 +3048,9 @@ static void put_prev_task_scx(struct rq *rq, struct task_struct *p,
+@@ -3040,6 +3051,10 @@ static void put_prev_task_scx(struct rq *rq, struct task_struct *p,
  			      struct task_struct *next)
  {
  	update_curr_scx(rq);
 +#ifdef CONFIG_HMBIRD_SCHED
-+	hmbird_account(rq, p, true);
++	if (hmbird_enabled())
++		hmbird_account(rq, p, true);
 +#endif
  
  	/* see dequeue_task_scx() on why we skip when !QUEUED */
  	if (SCX_HAS_OP(stopping) && (p->scx.flags & SCX_TASK_QUEUED))
-@@ -3579,6 +3590,9 @@ void scx_tick(struct rq *rq)
+@@ -3579,6 +3594,10 @@ void scx_tick(struct rq *rq)
  static void task_tick_scx(struct rq *rq, struct task_struct *curr, int queued)
  {
  	update_curr_scx(rq);
 +#ifdef CONFIG_HMBIRD_SCHED
-+	hmbird_account(rq, curr, true);
++	if (hmbird_enabled())
++		hmbird_account(rq, curr, true);
 +#endif
  
  	/*
  	 * While disabling, always resched and refresh core-sched timestamp as
-@@ -3672,6 +3686,11 @@ static int scx_ops_init_task(struct task_struct *p, struct task_group *tg, bool
- 		}
- 	}
+@@ -3657,6 +3676,13 @@ static int scx_ops_init_task(struct task_struct *p, struct task_group *tg, bool
+ {
+ 	int ret;
  
 +#ifdef CONFIG_HMBIRD_SCHED
-+	ret = hmbird_task_init(p);
-+	if (ret)
-+		return ret;
++	if (hmbird_enabled()) {
++		ret = hmbird_task_init(p);
++		if (ret)
++			return ret;
++	}
 +#endif
- 	scx_set_task_state(p, SCX_TASK_INIT);
+ 	p->scx.disallow = false;
  
- 	if (p->scx.disallow) {
-@@ -3765,6 +3784,9 @@ static void scx_ops_exit_task(struct task_struct *p)
+ 	if (SCX_HAS_OP(init_task)) {
+@@ -3667,6 +3693,10 @@ static int scx_ops_init_task(struct task_struct *p, struct task_group *tg, bool
+ 
+ 		ret = SCX_CALL_OP_RET(SCX_KF_UNLOCKED, init_task, p, &args);
+ 		if (unlikely(ret)) {
++#ifdef CONFIG_HMBIRD_SCHED
++			if (hmbird_enabled())
++				hmbird_task_exit(p);
++#endif
+ 			ret = ops_sanitize_err("init_task", ret);
+ 			return ret;
+ 		}
+@@ -3765,6 +3795,10 @@ static void scx_ops_exit_task(struct task_struct *p)
  
  	if (SCX_HAS_OP(exit_task))
  		SCX_CALL_OP_TASK(SCX_KF_REST, exit_task, p, &args);
 +#ifdef CONFIG_HMBIRD_SCHED
-+	hmbird_task_exit(p);
++	if (p->scx.flags & HMBIRD_OWNS_TS)
++		hmbird_task_exit(p);
 +#endif
  	scx_set_task_state(p, SCX_TASK_NONE);
  }
  
-@@ -4778,6 +4800,10 @@ repeat_iter:
+@@ -3831,7 +3865,7 @@ void scx_post_fork(struct task_struct *p)
+ 
+ void scx_cancel_fork(struct task_struct *p)
+ {
+-	if (scx_enabled()) {
++	if (scx_ops_init_task_enabled) {
+ 		struct rq *rq;
+ 		struct rq_flags rf;
+ 
+@@ -4778,6 +4812,11 @@ repeat_iter:
  	kobject_put(scx_root_kobj);
  	scx_root_kobj = NULL;
  
 +#ifdef CONFIG_HMBIRD_SCHED
-+	WRITE_ONCE(hmbird_active_link, NULL);
-+	hmbird_gov_reset();
++	hmbird_policy_stop();
 +#endif
++	WRITE_ONCE(scx_registered_ops, NULL);
++	WRITE_ONCE(scx_registered_link, NULL);
  	memset(&scx_ops, 0, sizeof(scx_ops));
  
  	rhashtable_walk_enter(&dsq_hash, &rht_iter);
-@@ -5277,6 +5303,9 @@ static int scx_ops_enable(struct sched_ext_ops *ops, struct bpf_link *link)
+@@ -5277,6 +5316,8 @@ static int scx_ops_enable(struct sched_ext_ops *ops, struct bpf_link *link)
  	 * disable path. Failure triggers full disabling from here on.
  	 */
  	scx_ops = *ops;
-+#ifdef CONFIG_HMBIRD_SCHED
-+	WRITE_ONCE(hmbird_active_link, link);
-+#endif
++	WRITE_ONCE(scx_registered_ops, ops);
++	WRITE_ONCE(scx_registered_link, link);
  
  	WARN_ON_ONCE(scx_ops_set_enable_state(SCX_OPS_ENABLING) !=
  		     SCX_OPS_DISABLED);
-@@ -5656,6 +5685,7 @@ static const struct bpf_verifier_ops bpf_scx_verifier_ops = {
- 	.btf_struct_access = bpf_scx_btf_struct_access,
- };
+@@ -5304,7 +5345,13 @@ static int scx_ops_enable(struct sched_ext_ops *ops, struct bpf_link *link)
+ 	cpus_read_lock();
  
-+#ifndef CONFIG_HMBIRD_SCHED
- static int bpf_scx_init_member(const struct btf_type *t,
- 			       const struct btf_member *member,
- 			       void *kdata, const void *udata)
-@@ -5739,6 +5769,8 @@ static void bpf_scx_unreg(void *kdata, struct bpf_link *link)
- 	kthread_flush_work(&scx_ops_disable_work);
- }
- 
-+#endif
-+
- static int bpf_scx_init(struct btf *btf)
- {
- 	s32 type_id;
-@@ -5752,6 +5784,7 @@ static int bpf_scx_init(struct btf *btf)
- 	return 0;
- }
- 
-+#ifndef CONFIG_HMBIRD_SCHED
- static int bpf_scx_update(void *kdata, void *old_kdata, struct bpf_link *link)
- {
- 	/*
-@@ -5769,10 +5802,16 @@ static int bpf_scx_validate(void *kdata)
- 	return 0;
- }
- 
-+#endif
-+
- static s32 select_cpu_stub(struct task_struct *p, s32 prev_cpu, u64 wake_flags) { return -EINVAL; }
- static void enqueue_stub(struct task_struct *p, u64 enq_flags) {}
--static void dequeue_stub(struct task_struct *p, u64 enq_flags) {}
- static void dispatch_stub(s32 prev_cpu, struct task_struct *p) {}
-+static s32 init_stub(void) { return -EINVAL; }
-+static void exit_stub(struct scx_exit_info *info) {}
-+
-+#ifndef CONFIG_HMBIRD_SCHED
-+static void dequeue_stub(struct task_struct *p, u64 enq_flags) {}
- static void tick_stub(struct task_struct *p) {}
- static void runnable_stub(struct task_struct *p, u64 enq_flags) {}
- static void running_stub(struct task_struct *p) {}
-@@ -5799,8 +5838,6 @@ static void cgroup_set_weight_stub(struct cgroup *cgrp, u32 weight) {}
- #endif
- static void cpu_online_stub(s32 cpu) {}
- static void cpu_offline_stub(s32 cpu) {}
--static s32 init_stub(void) { return -EINVAL; }
--static void exit_stub(struct scx_exit_info *info) {}
- static void dump_stub(struct scx_dump_ctx *ctx) {}
- static void dump_cpu_stub(struct scx_dump_ctx *ctx, s32 cpu, bool idle) {}
- static void dump_task_stub(struct scx_dump_ctx *ctx, struct task_struct *p) {}
-@@ -5856,6 +5893,7 @@ static struct bpf_struct_ops bpf_sched_ext_ops = {
- 	.owner = THIS_MODULE,
- 	.cfi_stubs = &__bpf_ops_sched_ext_ops
- };
-+#endif
- 
- 
- /********************************************************************************
-@@ -6099,6 +6137,9 @@ void __init init_sched_ext_class(void)
- 	for_each_possible_cpu(cpu) {
- 		struct rq *rq = cpu_rq(cpu);
- 
+ 	if (scx_ops.init) {
 +#ifdef CONFIG_HMBIRD_SCHED
-+		hmbird_rq_init(rq);
++		WRITE_ONCE(hmbird_init_caller, current);
 +#endif
- 		init_dsq(&rq->scx.local_dsq, SCX_DSQ_LOCAL);
- 		INIT_LIST_HEAD(&rq->scx.runnable_list);
- 		INIT_LIST_HEAD(&rq->scx.ddsp_deferred_locals);
-@@ -7412,6 +7453,10 @@ static const struct btf_kfunc_id_set scx_kfunc_set_any = {
+ 		ret = SCX_CALL_OP_RET(SCX_KF_UNLOCKED, init);
++#ifdef CONFIG_HMBIRD_SCHED
++		WRITE_ONCE(hmbird_init_caller, NULL);
++#endif
+ 		if (ret) {
+ 			ret = ops_sanitize_err("init", ret);
+ 			cpus_read_unlock();
+@@ -5730,13 +5777,23 @@ static int bpf_scx_check_member(const struct btf_type *t,
+ 
+ static int bpf_scx_reg(void *kdata, struct bpf_link *link)
+ {
+-	return scx_ops_enable(kdata, link);
++	int ret;
++
++	mutex_lock(&scx_registration_mutex);
++	ret = scx_ops_enable(kdata, link);
++	mutex_unlock(&scx_registration_mutex);
++	return ret;
+ }
+ 
+ static void bpf_scx_unreg(void *kdata, struct bpf_link *link)
+ {
+-	scx_ops_disable(SCX_EXIT_UNREG);
+-	kthread_flush_work(&scx_ops_disable_work);
++	mutex_lock(&scx_registration_mutex);
++	/* A link can outlive its scheduler after a SysRq or watchdog exit. */
++	if (kdata == READ_ONCE(scx_registered_ops) && link == READ_ONCE(scx_registered_link)) {
++		scx_ops_disable(SCX_EXIT_UNREG);
++		kthread_flush_work(&scx_ops_disable_work);
++	}
++	mutex_unlock(&scx_registration_mutex);
+ }
+ 
+ static int bpf_scx_init(struct btf *btf)
+@@ -7412,6 +7469,10 @@ static const struct btf_kfunc_id_set scx_kfunc_set_any = {
  	.set			= &scx_kfunc_ids_any,
  };
  
@@ -337,26 +326,25 @@ index 57ba009..055cea7 100644
  static int __init scx_init(void)
  {
  	int ret;
-@@ -7449,7 +7494,13 @@ static int __init scx_init(void)
+@@ -7455,6 +7516,12 @@ static int __init scx_init(void)
  		return ret;
  	}
  
 +#ifdef CONFIG_HMBIRD_SCHED
 +	ret = register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &hmbird_kfunc_set);
-+	if (!ret)
-+		ret = register_bpf_struct_ops(&bpf_hmbird_ops, hmbird_sched_ops);
-+#else
- 	ret = register_bpf_struct_ops(&bpf_sched_ext_ops, sched_ext_ops);
++	if (ret)
++		pr_warn("sched_ext: HMBIRD kfuncs unavailable (%d)\n", ret);
 +#endif
++
+ 	ret = register_pm_notifier(&scx_pm_notifier);
  	if (ret) {
- 		pr_err("sched_ext: Failed to register struct_ops (%d)\n", ret);
- 		return ret;
+ 		pr_err("sched_ext: Failed to register PM notifier (%d)\n", ret);
 diff --git a/kernel/sched/hmbird/governor.c b/kernel/sched/hmbird/governor.c
 new file mode 100644
-index 0000000..b787c55
+index 0000000..37cc7e2
 --- /dev/null
 +++ b/kernel/sched/hmbird/governor.c
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,260 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * HMBIRD cpufreq governor. WALT rollover supplies the base target;
@@ -492,21 +480,6 @@ index 0000000..b787c55
 +	raw_spin_unlock_irqrestore(&hmbird_gov_lock, flags);
 +}
 +
-+void hmbird_gov_reset(void)
-+{
-+	int cpu;
-+
-+	for_each_possible_cpu(cpu) {
-+		struct rq *rq = cpu_rq(cpu);
-+		struct rq_flags rf;
-+
-+		rq_lock_irqsave(rq, &rf);
-+		*hmbird_rq(rq) = (struct hmbird_rq){};
-+		rq_unlock_irqrestore(rq, &rf);
-+	}
-+	hmbird_gov_update_all();
-+}
-+
 +static int hmbird_gov_init(struct cpufreq_policy *policy)
 +{
 +	struct hmbird_gov_policy *hg;
@@ -634,16 +607,17 @@ index 0000000..b787c55
 +cpufreq_governor_init(hmbird_cpufreq_gov);
 diff --git a/kernel/sched/hmbird/hmbird.h b/kernel/sched/hmbird/hmbird.h
 new file mode 100644
-index 0000000..49c0585
+index 0000000..c0c7af3
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird.h
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,59 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef _SCHED_HMBIRD_H
 +#define _SCHED_HMBIRD_H
 +
 +#define HMBIRD_TS_IDX	1
 +#define HMBIRD_RQ_IDX	15
++#define HMBIRD_OWNS_TS	BIT(4)	/* private bit in sched_ext_entity.flags */
 +#define HMBIRD_LEVELS	10
 +#define HMBIRD_WINDOW	(8ULL * NSEC_PER_MSEC)
 +#define HMBIRD_TICK_HIT_BOOST	BIT(30)
@@ -668,19 +642,25 @@ index 0000000..49c0585
 +	u16 util;
 +};
 +
++DECLARE_STATIC_KEY_FALSE(hmbird_policy_key);
++
++static inline bool hmbird_enabled(void)
++{
++	return static_branch_unlikely(&hmbird_policy_key);
++}
++
 +static inline struct hmbird_entity *hmbird_ts(struct task_struct *p)
 +{
++	if (!(READ_ONCE(p->scx.flags) & HMBIRD_OWNS_TS))
++		return NULL;
 +	return (void *)(unsigned long)READ_ONCE(p->android_oem_data1[HMBIRD_TS_IDX]);
 +}
 +
-+static inline struct hmbird_rq *hmbird_rq(struct rq *rq)
-+{
-+	return (void *)(unsigned long)READ_ONCE(rq->android_oem_data1[HMBIRD_RQ_IDX]);
-+}
-+
++struct hmbird_rq *hmbird_rq(struct rq *rq);
++int hmbird_policy_start(void);
++void hmbird_policy_stop(void);
 +int hmbird_task_init(struct task_struct *p);
 +void hmbird_task_exit(struct task_struct *p);
-+void hmbird_rq_init(struct rq *rq);
 +void hmbird_group_online(struct task_group *tg);
 +void hmbird_group_offline(struct task_group *tg);
 +int hmbird_deadline_write(struct cgroup_subsys_state *css, struct cftype *cft, u64 dl);
@@ -689,94 +669,26 @@ index 0000000..49c0585
 +void hmbird_account(struct rq *rq, struct task_struct *p, bool executing);
 +void hmbird_shadow_arm(struct rq *rq);
 +void hmbird_gov_update_all(void);
-+void hmbird_gov_reset(void);
 +#endif
 diff --git a/kernel/sched/hmbird/policy_ops.inc b/kernel/sched/hmbird/policy_ops.inc
 new file mode 100644
-index 0000000..4e47a23
+index 0000000..99487db
 --- /dev/null
 +++ b/kernel/sched/hmbird/policy_ops.inc
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,65 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
-+struct hmbird_sched_ops {
-+	s32 (*select_cpu)(struct task_struct *p, s32 prev_cpu, u64 wake_flags);
-+	void (*enqueue)(struct task_struct *p, u64 enq_flags);
-+	void (*dispatch)(s32 cpu, struct task_struct *prev);
-+	s32 (*init)(void);
-+	void (*exit)(struct scx_exit_info *info);
-+};
-+
-+static struct hmbird_sched_ops hmbird_cfi_stubs = {
-+	.select_cpu = select_cpu_stub,
-+	.enqueue = enqueue_stub,
-+	.dispatch = dispatch_stub,
-+	.init = init_stub,
-+	.exit = exit_stub,
-+};
-+
-+static int hmbird_check_member(const struct btf_type *t,
-+			       const struct btf_member *member, const struct bpf_prog *prog)
-+{
-+	if (prog->sleepable && __btf_member_bit_offset(t, member) / 8 !=
-+	    offsetof(struct hmbird_sched_ops, init))
-+		return -EINVAL;
-+	return 0;
-+}
-+
-+static int hmbird_init_member(const struct btf_type *t, const struct btf_member *m,
-+			      void *kdata, const void *udata)
-+{
-+	return 0;
-+}
-+
-+static int hmbird_reg(void *kdata, struct bpf_link *link)
-+{
-+	struct hmbird_sched_ops *hb = kdata;
-+	struct sched_ext_ops ops = {
-+		.select_cpu = hb->select_cpu,
-+		.enqueue = hb->enqueue,
-+		.dispatch = hb->dispatch,
-+		.init = hb->init,
-+		.exit = hb->exit,
-+		.exit_dump_len = SCX_EXIT_DUMP_DFL_LEN,
-+		.name = "hmbird",
-+	};
-+	int ret;
-+
-+	if (!link || !ops.select_cpu || !ops.enqueue || !ops.dispatch || !ops.init || !ops.exit)
-+		return -EINVAL;
-+	mutex_lock(&hmbird_link_mutex);
-+	ret = scx_ops_enable(&ops, link);
-+	mutex_unlock(&hmbird_link_mutex);
-+	return ret;
-+}
-+
-+static void hmbird_unreg(void *kdata, struct bpf_link *link)
-+{
-+	mutex_lock(&hmbird_link_mutex);
-+	if (READ_ONCE(hmbird_active_link) == link) {
-+		scx_ops_disable(SCX_EXIT_UNREG);
-+		kthread_flush_work(&scx_ops_disable_work);
-+	}
-+	mutex_unlock(&hmbird_link_mutex);
-+}
-+
-+static struct bpf_struct_ops bpf_hmbird_ops = {
-+	.verifier_ops = &bpf_scx_verifier_ops,
-+	.init = bpf_scx_init,
-+	.check_member = hmbird_check_member,
-+	.init_member = hmbird_init_member,
-+	.reg = hmbird_reg,
-+	.unreg = hmbird_unreg,
-+	.name = "hmbird_sched_ops",
-+	.owner = THIS_MODULE,
-+	.cfi_stubs = &hmbird_cfi_stubs,
-+};
 +
 +__bpf_kfunc_start_defs();
++__bpf_kfunc s32 hmbird_bpf_init(void)
++{
++	if (current != READ_ONCE(hmbird_init_caller))
++		return -EPERM;
++	return hmbird_policy_start();
++}
++
 +__bpf_kfunc u32 hmbird_bpf_task_hint(struct task_struct *p)
 +{
-+	if (!scx_kf_allowed_on_arg_tasks(SCX_KF_ENQUEUE, p))
++	if (!hmbird_enabled() || !scx_kf_allowed_on_arg_tasks(SCX_KF_ENQUEUE, p))
 +		return 8;
 +	return hmbird_task_hint(p);
 +}
@@ -785,7 +697,7 @@ index 0000000..4e47a23
 +{
 +	unsigned int i, cpu;
 +
-+	if (!scx_kf_allowed_on_arg_tasks(SCX_KF_SELECT_CPU, p) ||
++	if (!hmbird_enabled() || !scx_kf_allowed_on_arg_tasks(SCX_KF_SELECT_CPU, p) ||
 +	    p->nr_cpus_allowed == 1 || is_migration_disabled(p))
 +		return -1;
 +	for (i = 0; i < 64; i++) {
@@ -802,7 +714,7 @@ index 0000000..4e47a23
 +	struct task_struct *p;
 +	unsigned long flags, wait = 0;
 +
-+	if (!scx_kf_allowed(SCX_KF_DISPATCH) || dsq_id >= HMBIRD_LEVELS)
++	if (!hmbird_enabled() || !scx_kf_allowed(SCX_KF_DISPATCH) || dsq_id >= HMBIRD_LEVELS)
 +		return 0;
 +	rcu_read_lock();
 +	dsq = find_user_dsq(dsq_id);
@@ -819,6 +731,7 @@ index 0000000..4e47a23
 +__bpf_kfunc_end_defs();
 +
 +BTF_KFUNCS_START(hmbird_kfunc_ids)
++BTF_ID_FLAGS(func, hmbird_bpf_init, KF_SLEEPABLE)
 +BTF_ID_FLAGS(func, hmbird_bpf_task_hint, KF_RCU)
 +BTF_ID_FLAGS(func, hmbird_bpf_pick_idle, KF_RCU)
 +BTF_ID_FLAGS(func, hmbird_bpf_wait_ms)
@@ -830,7 +743,7 @@ index 0000000..4e47a23
 +};
 diff --git a/kernel/sched/hmbird/shadow.c b/kernel/sched/hmbird/shadow.c
 new file mode 100644
-index 0000000..8746f6b
+index 0000000..77b42f3
 --- /dev/null
 +++ b/kernel/sched/hmbird/shadow.c
 @@ -0,0 +1,96 @@
@@ -861,7 +774,7 @@ index 0000000..8746f6b
 +
 +	rq_lock(rq, &rf);
 +	p = rq->donor;
-+	if (!sc->online || !scx_enabled() || p->sched_class != &ext_sched_class ||
++	if (!hmbird_enabled() || !sc->online || !scx_enabled() || p->sched_class != &ext_sched_class ||
 +	    ktime_get() >= sc->end) {
 +		rq_unlock(rq, &rf);
 +		return HRTIMER_NORESTART;
@@ -889,7 +802,7 @@ index 0000000..8746f6b
 +	struct hb_clock *sc = this_cpu_ptr(&hb_clocks);
 +	ktime_t now;
 +
-+	if (!sc->online || !scx_enabled() || cpu_of(rq) != smp_processor_id() ||
++	if (!hmbird_enabled() || !sc->online || !scx_enabled() || cpu_of(rq) != smp_processor_id() ||
 +	    rq->donor->sched_class != &ext_sched_class || !hrtimer_is_hres_active(&sc->timer))
 +		return;
 +	now = ktime_get();
@@ -932,10 +845,10 @@ index 0000000..8746f6b
 +device_initcall(hb_shadow_init);
 diff --git a/kernel/sched/hmbird/state.c b/kernel/sched/hmbird/state.c
 new file mode 100644
-index 0000000..4b779b1
+index 0000000..f4e4e6d
 --- /dev/null
 +++ b/kernel/sched/hmbird/state.c
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,240 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Copyright (C) 2024 Oplus. All rights reserved. */
 +#include <linux/cgroup.h>
@@ -945,6 +858,7 @@ index 0000000..4b779b1
 +#include "../sched.h"
 +#include "hmbird.h"
 +
++DEFINE_STATIC_KEY_FALSE(hmbird_policy_key);
 +static DEFINE_PER_CPU(struct hmbird_rq, hb_rqs);
 +static DEFINE_XARRAY(hb_groups);
 +static const u8 deadlines[] = { 0, 1, 2, 4, 6, 8, 16, 32, 64, 128 };
@@ -961,6 +875,7 @@ index 0000000..4b779b1
 +		kfree(hb);
 +		return -EBUSY;
 +	}
++	p->scx.flags |= HMBIRD_OWNS_TS;
 +	return 0;
 +}
 +
@@ -968,15 +883,64 @@ index 0000000..4b779b1
 +{
 +	struct hmbird_entity *hb = hmbird_ts(p);
 +
++	if (!hb)
++		return;
++	p->scx.flags &= ~HMBIRD_OWNS_TS;
 +	WRITE_ONCE(p->android_oem_data1[HMBIRD_TS_IDX], 0);
 +	kfree(hb);
 +}
 +
-+void hmbird_rq_init(struct rq *rq)
++struct hmbird_rq *hmbird_rq(struct rq *rq)
 +{
-+	static_assert(HMBIRD_RQ_IDX < ARRAY_SIZE(rq->android_oem_data1));
-+	WRITE_ONCE(rq->android_oem_data1[HMBIRD_RQ_IDX],
-+		   (unsigned long)per_cpu_ptr(&hb_rqs, cpu_of(rq)));
++	struct hmbird_rq *hr = per_cpu_ptr(&hb_rqs, cpu_of(rq));
++
++	return READ_ONCE(rq->android_oem_data1[HMBIRD_RQ_IDX]) == (unsigned long)hr ? hr : NULL;
++}
++
++int hmbird_policy_start(void)
++{
++	int cpu, claimed;
++
++	lockdep_assert_cpus_held();
++	static_assert(HMBIRD_RQ_IDX < ARRAY_SIZE(((struct rq *)0)->android_oem_data1));
++	if (hmbird_enabled())
++		return -EALREADY;
++	for_each_possible_cpu(cpu) {
++		u64 *slot = &cpu_rq(cpu)->android_oem_data1[HMBIRD_RQ_IDX];
++
++		if (cmpxchg(slot, 0, (unsigned long)per_cpu_ptr(&hb_rqs, cpu)))
++			goto busy;
++	}
++	static_branch_enable_cpuslocked(&hmbird_policy_key);
++	return 0;
++busy:
++	for_each_possible_cpu(claimed) {
++		if (claimed == cpu)
++			break;
++		cmpxchg(&cpu_rq(claimed)->android_oem_data1[HMBIRD_RQ_IDX],
++			(unsigned long)per_cpu_ptr(&hb_rqs, claimed), 0);
++	}
++	return -EBUSY;
++}
++
++void hmbird_policy_stop(void)
++{
++	int cpu;
++
++	if (!hmbird_enabled())
++		return;
++	static_branch_disable(&hmbird_policy_key);
++	for_each_possible_cpu(cpu) {
++		struct rq *rq = cpu_rq(cpu);
++		struct hmbird_rq *hr = per_cpu_ptr(&hb_rqs, cpu);
++		struct rq_flags rf;
++
++		rq_lock_irqsave(rq, &rf);
++		cmpxchg(&rq->android_oem_data1[HMBIRD_RQ_IDX], (unsigned long)hr, 0);
++		*hr = (struct hmbird_rq){};
++		rq_unlock_irqrestore(rq, &rf);
++	}
++	hmbird_gov_update_all();
 +}
 +
 +static u32 group_info(struct cgroup *grp)
@@ -1144,15 +1108,16 @@ index ca3815e..f5b0159 100644
  	$(Q)cp $(BINDIR)/* $(DESTDIR)/usr/local/bin/
 diff --git a/tools/sched_ext/hmbird.bpf.c b/tools/sched_ext/hmbird.bpf.c
 new file mode 100644
-index 0000000..1e7f41d
+index 0000000..d3bb002
 --- /dev/null
 +++ b/tools/sched_ext/hmbird.bpf.c
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,144 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/* Copyright (C) 2024 Oplus. All rights reserved. */
 +#include <scx/common.bpf.h>
 +
 +char _license[] SEC("license") = "GPL";
++s32 hmbird_bpf_init(void) __ksym;
 +u32 hmbird_bpf_task_hint(struct task_struct *p) __ksym;
 +s32 hmbird_bpf_pick_idle(struct task_struct *p, s32 prev_cpu, u64 mask) __ksym;
 +u64 hmbird_bpf_wait_ms(u64 dsq_id) __ksym;
@@ -1267,6 +1232,9 @@ index 0000000..1e7f41d
 +{
 +	s32 i, ret;
 +
++	ret = hmbird_bpf_init();
++	if (ret)
++		return ret;
 +	for (i = 0; i < LEVELS; i++) {
 +		ret = scx_bpf_create_dsq(i, -1);
 +		if (ret)
@@ -1281,17 +1249,16 @@ index 0000000..1e7f41d
 +	__sync_lock_test_and_set(&exit_kind, ei->kind);
 +}
 +
-+SEC(".struct_ops.link")
-+struct hmbird_sched_ops hmbird_ops = {
-+	.select_cpu = (void *)hb_select,
-+	.enqueue = (void *)hb_enqueue,
-+	.dispatch = (void *)hb_dispatch,
-+	.init = (void *)hb_init,
-+	.exit = (void *)hb_exit,
-+};
++SCX_OPS_DEFINE(hmbird_ops,
++	       .select_cpu	= (void *)hb_select,
++	       .enqueue		= (void *)hb_enqueue,
++	       .dispatch	= (void *)hb_dispatch,
++	       .init		= (void *)hb_init,
++	       .exit		= (void *)hb_exit,
++	       .name		= "hmbird");
 diff --git a/tools/sched_ext/hmbird.c b/tools/sched_ext/hmbird.c
 new file mode 100644
-index 0000000..f2e773b
+index 0000000..936533c
 --- /dev/null
 +++ b/tools/sched_ext/hmbird.c
 @@ -0,0 +1,76 @@
@@ -1358,7 +1325,7 @@ index 0000000..f2e773b
 +	}
 +	link = bpf_map__attach_struct_ops(skel->maps.hmbird_ops);
 +	if (!link) {
-+		perror("attach hmbird_sched_ops");
++		perror("attach hmbird sched_ext_ops");
 +		goto out;
 +	}
 +	while (!stop && !__atomic_load_n(&skel->bss->exit_kind, __ATOMIC_ACQUIRE))

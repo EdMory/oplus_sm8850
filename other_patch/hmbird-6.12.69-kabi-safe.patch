@@ -16714,16 +16714,16 @@ diff -ruN a/kernel/time/tick-sched.c b/kernel/time/tick-sched.c
  /*
   * Per-CPU nohz control structure
   */
-@@ -1125,6 +1129,9 @@
- }
+@@ -1217,6 +1221,9 @@
+ 	ktime_t expires;
  
- static void tick_nohz_full_update_tick(struct tick_sched *ts)
+ 	trace_android_vh_tick_nohz_idle_stop_tick(NULL);
 +#ifdef CONFIG_HMBIRD_SCHED
-+	android_vh_tick_nohz_idle_stop_tick_handler(NULL,NULL);
++	android_vh_tick_nohz_idle_stop_tick_handler(NULL, NULL);
 +#endif
- {
- 	if (!tick_nohz_full_cpu(smp_processor_id()))
- 		return;
+ 
+ 	/*
+ 	 * If tick_nohz_get_sleep_length() ran tick_nohz_next_event(), the
 diff -ruN a/lib/dump_stack.c b/lib/dump_stack.c
 --- a/lib/dump_stack.c
 +++ b/lib/dump_stack.c

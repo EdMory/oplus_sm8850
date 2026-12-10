@@ -657,7 +657,7 @@ diff -ruN a/include/linux/sched/ext.h b/include/linux/sched/ext.h
 diff -ruN a/include/linux/sched/hmbird.h b/include/linux/sched/hmbird.h
 --- /dev/null
 +++ b/include/linux/sched/hmbird.h
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,157 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef _LINUX_SCHED_HMBIRD_H
 +#define _LINUX_SCHED_HMBIRD_H
@@ -700,6 +700,8 @@ diff -ruN a/include/linux/sched/hmbird.h b/include/linux/sched/hmbird.h
 +struct rq;
 +struct sched_class;
 +struct hmbird_dispatch_q;
++
++void hmbird_free(struct task_struct *p);
 +
 +struct hmbird_sched_task_stats {
 +	u64 mark_start;
@@ -16048,7 +16050,7 @@ diff -ruN a/kernel/sched/hmbird/slim.h b/kernel/sched/hmbird/slim.h
 diff -ruN a/kernel/sched/hmbird.h b/kernel/sched/hmbird.h
 --- /dev/null
 +++ b/kernel/sched/hmbird.h
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,369 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * HMBIRD scheduler class
@@ -16308,7 +16310,6 @@ diff -ruN a/kernel/sched/hmbird.h b/kernel/sched/hmbird.h
 +DECLARE_STATIC_KEY_FALSE(hmbird_ops_cpu_preempt);
 +
 +bool task_on_hmbird(struct task_struct *p);
-+void hmbird_free(struct task_struct *p);
 +u64 get_hmbird_cpu_util(int cpu);
 +bool hmbird_prio_less(const struct task_struct *a, const struct task_struct *b, bool in_fi);
 +int hmbird_pre_fork(struct task_struct *p);

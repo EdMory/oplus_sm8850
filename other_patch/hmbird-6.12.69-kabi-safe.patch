@@ -711,7 +711,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	trace_android_rvh_sched_fork(p);
  
-@@ -5352,19 +5416,36 @@
+@@ -5352,19 +5416,48 @@
  	if (dl_prio(p->prio))
  		return -EAGAIN;
  
@@ -736,24 +736,36 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  		p->sched_class = &rt_sched_class;
 -#ifdef CONFIG_SCHED_CLASS_EXT
 -	} else if (task_should_scx(p->policy) || should_scx) {
++	else if ((task_should_scx(p->policy) || should_scx)
 +#ifdef CONFIG_HMBIRD_SCHED
-+	else if ((task_should_scx(p->policy) || should_scx) &&
-+		 (!hmbird_enabled() || scx_enabled()))
-+		p->sched_class = &ext_sched_class;
++		 && (!hmbird_enabled() || scx_enabled())
++#endif
++		)
+ 		p->sched_class = &ext_sched_class;
++#ifdef CONFIG_HMBIRD_SCHED
 +	else if (hmbird_enabled())
 +		p->sched_class = &hmbird_sched_class;
-+#else
-+	else if (task_should_scx(p->policy) || should_scx)
- 		p->sched_class = &ext_sched_class;
  #endif
 -	} else {
++	else if (rt_prio(p->prio))
++		p->sched_class = &rt_sched_class;
 +	else
  		p->sched_class = &fair_sched_class;
 -	}
++#else
++	if (rt_prio(p->prio))
++		p->sched_class = &rt_sched_class;
++#ifdef CONFIG_HMBIRD_SCHED
++	else if (hmbird_enabled())
++		p->sched_class = &hmbird_sched_class;
++#endif
++	else
++		p->sched_class = &fair_sched_class;
++#endif
  
  	init_entity_runnable_average(&p->se);
  	trace_android_rvh_finish_prio_fork(p);
-@@ -5413,18 +5494,32 @@
+@@ -5413,18 +5506,32 @@
  		p->sched_class->task_fork(p);
  	raw_spin_unlock_irqrestore(&p->pi_lock, flags);
  
@@ -786,7 +798,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  unsigned long to_ratio(u64 period, u64 runtime)
-@@ -6301,15 +6396,21 @@
+@@ -6301,15 +6408,21 @@
  	hw_pressure = arch_scale_hw_pressure(cpu_of(rq));
  	update_hw_load_avg(rq_clock_task(rq), rq, hw_pressure);
  	donor->sched_class->task_tick(rq, donor, 0);
@@ -810,7 +822,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	if (sched_feat(LATENCY_WARN) && resched_latency)
  		resched_latency_warn(cpu, resched_latency);
  
-@@ -6319,7 +6420,11 @@
+@@ -6319,7 +6432,11 @@
  		wq_worker_tick(donor);
  
  #ifdef CONFIG_SMP
@@ -823,7 +835,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  		rq->idle_balance = idle_cpu(cpu);
  		sched_balance_trigger(rq);
  	}
-@@ -6626,17 +6731,16 @@
+@@ -6626,17 +6743,16 @@
  	const struct sched_class *class;
  
  #ifdef CONFIG_SCHED_CLASS_EXT
@@ -845,7 +857,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	/*
  	 * We must do the balancing pass before put_prev_task(), such
-@@ -6663,8 +6767,14 @@
+@@ -6663,8 +6779,14 @@
  
  	rq->dl_server = NULL;
  
@@ -861,7 +873,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	/*
  	 * Optimization: we know that if all tasks are in the fair class we can
-@@ -6694,14 +6804,16 @@
+@@ -6694,14 +6816,16 @@
  	for_each_active_class(class) {
  		if (class->pick_next_task) {
  			p = class->pick_next_task(rq, prev);
@@ -883,7 +895,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  		}
  	}
  
-@@ -7775,7 +7887,14 @@
+@@ -7775,7 +7899,14 @@
  	prev_state = READ_ONCE(prev->__state);
  	if (sched_mode == SM_IDLE) {
  		/* SCX must consult the BPF scheduler to tell if rq is empty */
@@ -899,7 +911,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  			next = prev;
  			goto picked;
  		}
-@@ -7870,6 +7989,9 @@
+@@ -7870,6 +8001,9 @@
  					     prev->se.sched_delayed);
  
  		trace_sched_switch(preempt, prev, next, prev_state);
@@ -909,7 +921,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  		if (block && (prev_state & TASK_UNINTERRUPTIBLE)
  			&& trace_sched_blocked_reason_enabled()) {
-@@ -8230,19 +8352,26 @@
+@@ -8230,19 +8364,26 @@
  #ifdef CONFIG_SCHED_CLASS_EXT
  	int should_scx = 0;
  #endif
@@ -938,7 +950,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  #ifdef CONFIG_SCHED_CLASS_EXT
  	if (task_should_scx(policy))
  		return &ext_sched_class;
-@@ -8355,11 +8484,13 @@
+@@ -8355,11 +8496,13 @@
  	prev_class = p->sched_class;
  	next_class = __setscheduler_class(p->policy, prio);
  	trace_android_vh_setscheduler_class(&next_class, NULL, p, p->policy, prio);
@@ -953,7 +965,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	queued = task_on_rq_queued(p);
  	running = task_current_donor(rq, p);
  	if (queued)
-@@ -9348,7 +9479,12 @@
+@@ -9348,7 +9491,12 @@
  		cpuset_cpu_active();
  	}
  
@@ -966,7 +978,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	/*
  	 * Put the rq online, if not already. This happens:
-@@ -9399,7 +9535,12 @@
+@@ -9399,7 +9547,12 @@
  
  	sched_set_rq_offline(rq, cpu);
  
@@ -979,7 +991,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	/*
  	 * When going down, decrement the number of cores with SMT present.
-@@ -9602,6 +9743,13 @@
+@@ -9602,6 +9755,13 @@
  	BUG_ON(!sched_class_above(&fair_sched_class, &ext_sched_class));
  	BUG_ON(!sched_class_above(&ext_sched_class, &idle_sched_class));
  #endif
@@ -993,7 +1005,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	wait_bit_init();
  
-@@ -9779,7 +9927,12 @@
+@@ -9779,7 +9939,12 @@
  	balance_push_set(smp_processor_id(), false);
  #endif
  	init_sched_fair_class();
@@ -1006,7 +1018,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	psi_init();
  
-@@ -10067,7 +10220,9 @@
+@@ -10067,7 +10232,9 @@
  	if (!alloc_rt_sched_group(tg, parent))
  		goto err;
  
@@ -1016,7 +1028,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	alloc_uclamp_sched_group(tg, parent);
  
  	return tg;
-@@ -10181,8 +10336,10 @@
+@@ -10181,8 +10348,10 @@
  		put_prev_task(rq, tsk);
  
  	sched_change_group(tsk);
@@ -1027,7 +1039,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	if (queued)
  		enqueue_task(rq, tsk, queue_flags);
-@@ -10225,9 +10382,16 @@
+@@ -10225,9 +10394,16 @@
  	struct task_group *parent = css_tg(css->parent);
  	int ret;
  
@@ -1044,7 +1056,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	if (parent)
  		sched_online_group(tg, parent);
-@@ -10247,7 +10411,12 @@
+@@ -10247,7 +10423,12 @@
  {
  	struct task_group *tg = css_tg(css);
  
@@ -1057,7 +1069,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  static void cpu_cgroup_css_released(struct cgroup_subsys_state *css)
-@@ -10280,25 +10449,69 @@
+@@ -10280,25 +10461,69 @@
  			return -EINVAL;
  	}
  #endif
@@ -1075,8 +1087,8 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
 +#else
 +	return 0;
 +#endif
-+}
-+
+ }
+ 
 +#ifdef CONFIG_HMBIRD_SCHED
 +static void hmbird_change_rt_sched_prop(struct cgroup_subsys_state *css,
 +					struct task_struct *p, int prio)
@@ -1093,9 +1105,9 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
 +		hmbird_set_sched_prop(p, SCHED_PROP_DEADLINE_LEVEL2);
 +	else if (!strcmp(cgrp->kn->name, "multimedia"))
 +		hmbird_set_sched_prop(p, SCHED_PROP_DEADLINE_LEVEL1);
- }
++}
 +#endif
- 
++
  static void cpu_cgroup_attach(struct cgroup_taskset *tset)
  {
  	struct task_struct *task;
@@ -1130,7 +1142,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  #ifdef CONFIG_UCLAMP_TASK_GROUP
-@@ -10501,8 +10714,10 @@
+@@ -10501,8 +10726,10 @@
  {
  #ifdef CONFIG_FAIR_GROUP_SCHED
  	return scale_load_down(tg->shares);
@@ -1142,7 +1154,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  #endif
  }
  
-@@ -10514,9 +10729,10 @@
+@@ -10514,9 +10741,10 @@
  	if (shareval > scale_load_down(ULONG_MAX))
  		shareval = MAX_SHARES;
  	ret = sched_group_set_shares(css_tg(css), scale_load(shareval));
@@ -1155,7 +1167,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	return ret;
  }
  
-@@ -10911,13 +11127,57 @@
+@@ -10911,13 +11139,57 @@
  	int ret;
  
  	ret = sched_group_set_idle(css_tg(css), idle);
@@ -1213,7 +1225,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  #ifdef CONFIG_GROUP_SCHED_WEIGHT
  	{
  		.name = "shares",
-@@ -11054,8 +11314,10 @@
+@@ -11054,8 +11326,10 @@
  	weight = sched_weight_from_cgroup(cgrp_weight);
  
  	ret = sched_group_set_shares(css_tg(css), scale_load(weight));
@@ -1224,7 +1236,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	return ret;
  }
  
-@@ -11091,9 +11353,10 @@
+@@ -11091,9 +11365,10 @@
  	weight = sched_prio_to_weight[idx];
  
  	ret = sched_group_set_shares(css_tg(css), scale_load(weight));
@@ -1237,7 +1249,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	return ret;
  }
  #endif /* CONFIG_GROUP_SCHED_WEIGHT */
-@@ -11223,7 +11486,9 @@
+@@ -11223,7 +11498,9 @@
  	.css_local_stat_show = cpu_local_stat_show,
  	.can_attach	= cpu_cgroup_can_attach,
  	.attach		= cpu_cgroup_attach,
@@ -1247,7 +1259,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	.legacy_cftypes	= cpu_legacy_files,
  	.dfl_cftypes	= cpu_files,
  	.early_init	= true,
-@@ -11851,4 +12116,6 @@
+@@ -11851,4 +12128,6 @@
  	if (ctx->running)
  		set_next_task(rq, ctx->p);
  }

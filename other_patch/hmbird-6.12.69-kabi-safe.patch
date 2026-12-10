@@ -16484,32 +16484,29 @@ diff -ruN a/kernel/sched/idle.c b/kernel/sched/idle.c
  
 diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
 --- a/kernel/sched/sched.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/sched/sched.h	2026-12-10 10:27:47.168940200 +0800
-@@ -220,18 +220,13 @@
- 	return policy == SCHED_IDLE;
- }
++++ b/kernel/sched/sched.h	2026-12-10 10:57:59.788964900 +0800
+@@ -222,16 +222,16 @@
  
--static inline int normal_policy(int policy)
--{
+ static inline int normal_policy(int policy)
+ {
 -#ifdef CONFIG_SCHED_CLASS_EXT
 -	if (policy == SCHED_EXT)
 -		return true;
 -#endif
--	return policy == SCHED_NORMAL;
--}
--
+ 	return policy == SCHED_NORMAL;
+ }
+ 
  static inline int fair_policy(int policy)
  {
--	return normal_policy(policy) || policy == SCHED_BATCH;
 +#ifdef CONFIG_HMBIRD_SCHED
-+	return policy == SCHED_HMBIRD || policy == SCHED_NORMAL || policy == SCHED_BATCH;
++	return policy == SCHED_HMBIRD || normal_policy(policy) || policy == SCHED_BATCH;
 +#else
-+	return policy == SCHED_NORMAL || policy == SCHED_BATCH;
+ 	return normal_policy(policy) || policy == SCHED_BATCH;
 +#endif
  }
  
  static inline int rt_policy(int policy)
-@@ -281,12 +276,7 @@
+@@ -281,12 +281,7 @@
  #define shr_bound(val, shift)							\
  	(val >> min_t(typeof(shift), shift, BITS_PER_TYPE(typeof(val)) - 1))
  
@@ -16523,7 +16520,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  static inline unsigned long sched_weight_from_cgroup(unsigned long cgrp_weight)
  {
  	return DIV_ROUND_CLOSEST_ULL(cgrp_weight * 1024, CGROUP_WEIGHT_DFL);
-@@ -299,7 +289,7 @@
+@@ -299,7 +294,7 @@
  		       CGROUP_WEIGHT_MIN, CGROUP_WEIGHT_MAX);
  }
  
@@ -16532,7 +16529,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
   * !! For sched_setattr_nocheck() (kernel) only !!
   *
   * This is actually gross. :(
-@@ -516,11 +506,7 @@
+@@ -516,11 +511,7 @@
  
  	struct rt_bandwidth	rt_bandwidth;
  #endif
@@ -16545,7 +16542,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  
  	struct rcu_head		rcu;
  	struct list_head	list;
-@@ -820,44 +806,7 @@
+@@ -820,44 +811,7 @@
  #endif /* CONFIG_FAIR_GROUP_SCHED */
  };
  
@@ -16591,7 +16588,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  
  static inline int rt_bandwidth_enabled(void)
  {
-@@ -1222,9 +1171,7 @@
+@@ -1222,9 +1176,7 @@
  	struct cfs_rq		cfs;
  	struct rt_rq		rt;
  	struct dl_rq		dl;
@@ -16602,7 +16599,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  
  	struct sched_dl_entity	fair_server;
  
-@@ -2644,35 +2591,9 @@
+@@ -2644,35 +2596,9 @@
  extern const struct sched_class rt_sched_class;
  extern const struct sched_class fair_sched_class;
  extern const struct sched_class idle_sched_class;
@@ -16640,7 +16637,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  
  #define for_class_range(class, _from, _to) \
  	for (class = (_from); class < (_to); class++)
-@@ -2680,11 +2601,13 @@
+@@ -2680,11 +2606,13 @@
  #define for_each_class(class) \
  	for_class_range(class, __sched_class_highest, __sched_class_lowest)
  
@@ -16657,7 +16654,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  
  #define sched_class_above(_a, _b)	((_a) < (_b))
  
-@@ -4071,8 +3994,6 @@
+@@ -4071,8 +3999,6 @@
  extern void enqueue_task(struct rq *rq, struct task_struct *p, int flags);
  extern bool dequeue_task(struct rq *rq, struct task_struct *p, int flags);
  
@@ -16666,7 +16663,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  extern void check_class_changed(struct rq *rq, struct task_struct *p,
  				const struct sched_class *prev_class,
  				int oldprio);
-@@ -4093,25 +4014,9 @@
+@@ -4093,25 +4019,9 @@
  
  #endif
  

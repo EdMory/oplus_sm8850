@@ -1,6 +1,6 @@
 diff -ruN a/BUILD.bazel b/BUILD.bazel
---- a/BUILD.bazel	2026-09-17 12:21:32.000000000 +0800
-+++ b/BUILD.bazel	2026-12-10 03:02:49.989250600 +0800
+--- a/BUILD.bazel
++++ b/BUILD.bazel
 @@ -1938,8 +1938,8 @@
          "kernel/futex/futex.h",
          "kernel/sched/cpudeadline.h",
@@ -12,8 +12,8 @@ diff -ruN a/BUILD.bazel b/BUILD.bazel
          "kernel/sched/stats.h",
          "kernel/workqueue_internal.h",
 diff -ruN a/Documentation/scheduler/index.rst b/Documentation/scheduler/index.rst
---- a/Documentation/scheduler/index.rst	2026-09-17 12:21:32.000000000 +0800
-+++ b/Documentation/scheduler/index.rst	2026-12-09 21:53:14.053234800 +0800
+--- a/Documentation/scheduler/index.rst
++++ b/Documentation/scheduler/index.rst
 @@ -21,7 +21,6 @@
      sched-nice-design
      sched-rt-group
@@ -23,8 +23,8 @@ diff -ruN a/Documentation/scheduler/index.rst b/Documentation/scheduler/index.rs
  
      text_files
 diff -ruN a/Documentation/scheduler/sched-ext.rst b/Documentation/scheduler/sched-ext.rst
---- a/Documentation/scheduler/sched-ext.rst	2026-09-17 12:21:32.000000000 +0800
-+++ b/Documentation/scheduler/sched-ext.rst	1970-01-01 08:00:00.000000000 +0800
+--- a/Documentation/scheduler/sched-ext.rst
++++ /dev/null
 @@ -1,326 +0,0 @@
 -==========================
 -Extensible Scheduler Class
@@ -353,8 +353,8 @@ diff -ruN a/Documentation/scheduler/sched-ext.rst b/Documentation/scheduler/sche
 -possible, they are subject to change without warning between kernel
 -versions.
 diff -ruN a/MAINTAINERS b/MAINTAINERS
---- a/MAINTAINERS	2026-09-17 12:21:32.000000000 +0800
-+++ b/MAINTAINERS	2026-12-10 01:31:23.113236500 +0800
+--- a/MAINTAINERS
++++ b/MAINTAINERS
 @@ -20654,19 +20654,6 @@
  F:	include/uapi/linux/sched.h
  F:	kernel/sched/
@@ -376,8 +376,8 @@ diff -ruN a/MAINTAINERS b/MAINTAINERS
  M:	Gustavo Silva <gustavograzs@gmail.com>
  S:	Maintained
 diff -ruN a/arch/arm64/configs/gki_defconfig b/arch/arm64/configs/gki_defconfig
---- a/arch/arm64/configs/gki_defconfig	2026-09-17 12:21:32.000000000 +0800
-+++ b/arch/arm64/configs/gki_defconfig	2026-12-09 22:07:20.437932800 +0800
+--- a/arch/arm64/configs/gki_defconfig
++++ b/arch/arm64/configs/gki_defconfig
 @@ -9,7 +9,7 @@
  # CONFIG_BPF_UNPRIV_DEFAULT_OFF is not set
  CONFIG_BPF_LSM=y
@@ -388,8 +388,8 @@ diff -ruN a/arch/arm64/configs/gki_defconfig b/arch/arm64/configs/gki_defconfig
  CONFIG_TASKSTATS=y
  CONFIG_TASK_DELAY_ACCT=y
 diff -ruN a/arch/x86/configs/gki_defconfig b/arch/x86/configs/gki_defconfig
---- a/arch/x86/configs/gki_defconfig	2026-09-17 12:21:32.000000000 +0800
-+++ b/arch/x86/configs/gki_defconfig	2026-12-10 03:07:27.101259300 +0800
+--- a/arch/x86/configs/gki_defconfig
++++ b/arch/x86/configs/gki_defconfig
 @@ -10,7 +10,7 @@
  CONFIG_BPF_LSM=y
  CONFIG_PREEMPT=y
@@ -400,8 +400,8 @@ diff -ruN a/arch/x86/configs/gki_defconfig b/arch/x86/configs/gki_defconfig
  CONFIG_TASKSTATS=y
  CONFIG_TASK_DELAY_ACCT=y
 diff -ruN a/drivers/gpu/drm/msm/msm_drv.c b/drivers/gpu/drm/msm/msm_drv.c
---- a/drivers/gpu/drm/msm/msm_drv.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/drivers/gpu/drm/msm/msm_drv.c	2026-12-09 21:53:14.072408400 +0800
+--- a/drivers/gpu/drm/msm/msm_drv.c
++++ b/drivers/gpu/drm/msm/msm_drv.c
 @@ -510,6 +510,9 @@
  		uint64_t *iova)
  {
@@ -413,8 +413,8 @@ diff -ruN a/drivers/gpu/drm/msm/msm_drv.c b/drivers/gpu/drm/msm/msm_drv.c
  
  	if (!priv->gpu)
 diff -ruN a/drivers/tty/sysrq.c b/drivers/tty/sysrq.c
---- a/drivers/tty/sysrq.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/drivers/tty/sysrq.c	2026-12-09 21:53:14.074408500 +0800
+--- a/drivers/tty/sysrq.c
++++ b/drivers/tty/sysrq.c
 @@ -535,7 +535,6 @@
  	NULL,				/* P */
  	NULL,				/* Q */
@@ -424,8 +424,8 @@ diff -ruN a/drivers/tty/sysrq.c b/drivers/tty/sysrq.c
  	NULL,				/* T */
  	NULL,				/* U */
 diff -ruN a/include/asm-generic/vmlinux.lds.h b/include/asm-generic/vmlinux.lds.h
---- a/include/asm-generic/vmlinux.lds.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/include/asm-generic/vmlinux.lds.h	2026-12-09 21:53:14.076408900 +0800
+--- a/include/asm-generic/vmlinux.lds.h
++++ b/include/asm-generic/vmlinux.lds.h
 @@ -125,7 +125,7 @@
  	*(__dl_sched_class)			\
  	*(__rt_sched_class)			\
@@ -436,8 +436,8 @@ diff -ruN a/include/asm-generic/vmlinux.lds.h b/include/asm-generic/vmlinux.lds.
  	__sched_class_lowest = .;
  
 diff -ruN a/include/linux/sched/ext.h b/include/linux/sched/ext.h
---- a/include/linux/sched/ext.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/include/linux/sched/ext.h	1970-01-01 08:00:00.000000000 +0800
+--- a/include/linux/sched/ext.h
++++ /dev/null
 @@ -1,215 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -655,9 +655,9 @@ diff -ruN a/include/linux/sched/ext.h b/include/linux/sched/ext.h
 -#endif	/* CONFIG_SCHED_CLASS_EXT */
 -#endif	/* _LINUX_SCHED_EXT_H */
 diff -ruN a/include/linux/sched/hmbird.h b/include/linux/sched/hmbird.h
---- a/include/linux/sched/hmbird.h	1970-01-01 08:00:00.000000000 +0800
-+++ b/include/linux/sched/hmbird.h	2026-12-10 10:29:16.399061400 +0800
-@@ -0,0 +1,153 @@
+--- /dev/null
++++ b/include/linux/sched/hmbird.h
+@@ -0,0 +1,155 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef _LINUX_SCHED_HMBIRD_H
 +#define _LINUX_SCHED_HMBIRD_H
@@ -718,7 +718,7 @@ diff -ruN a/include/linux/sched/hmbird.h b/include/linux/sched/hmbird.h
 +	u64 curr_runnable_sum;
 +	u32 prev_window_size;
 +	u32 task_exec_scale;
-+	u64 *sched_ravg_window_ptr;
++	int *sched_ravg_window_ptr;
 +};
 +
 +struct hmbird_entity {
@@ -805,6 +805,8 @@ diff -ruN a/include/linux/sched/hmbird.h b/include/linux/sched/hmbird.h
 +			struct meta_desc_t runnable_at_meta, rq_nr_meta;
 +			struct meta_desc_t scxrq_nr_meta, snap_misc_meta;
 +		} snap;
++		struct meta_desc_t sw_rec_meta, sw_idx_meta;
++		struct meta_desc_t excep_rec_meta, excep_idx_meta;
 +	} kern_dump;
 +};
 +
@@ -812,8 +814,8 @@ diff -ruN a/include/linux/sched/hmbird.h b/include/linux/sched/hmbird.h
 +
 +#endif
 diff -ruN a/include/linux/sched/hmbird_proc_val.h b/include/linux/sched/hmbird_proc_val.h
---- a/include/linux/sched/hmbird_proc_val.h	1970-01-01 08:00:00.000000000 +0800
-+++ b/include/linux/sched/hmbird_proc_val.h	2026-12-10 04:42:52.426010900 +0800
+--- /dev/null
++++ b/include/linux/sched/hmbird_proc_val.h
 @@ -0,0 +1,22 @@
 +#ifndef __HMBORD_PROC_VAL_H__
 +#define __HMBORD_PROC_VAL_H__
@@ -839,8 +841,8 @@ diff -ruN a/include/linux/sched/hmbird_proc_val.h b/include/linux/sched/hmbird_p
 +#endif
 \ No newline at end of file
 diff -ruN a/include/linux/sched/hmbird_version.h b/include/linux/sched/hmbird_version.h
---- a/include/linux/sched/hmbird_version.h	1970-01-01 08:00:00.000000000 +0800
-+++ b/include/linux/sched/hmbird_version.h	2026-12-09 21:53:14.090917700 +0800
+--- /dev/null
++++ b/include/linux/sched/hmbird_version.h
 @@ -0,0 +1,52 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
@@ -895,8 +897,8 @@ diff -ruN a/include/linux/sched/hmbird_version.h b/include/linux/sched/hmbird_ve
 +
 +#endif /*_OPLUS_HMBIRD_VERSION_H_ */
 diff -ruN a/include/linux/sched/task.h b/include/linux/sched/task.h
---- a/include/linux/sched/task.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/include/linux/sched/task.h	2026-12-10 02:07:33.416077400 +0800
+--- a/include/linux/sched/task.h
++++ b/include/linux/sched/task.h
 @@ -68,7 +68,9 @@
  
  extern int sched_fork(unsigned long clone_flags, struct task_struct *p);
@@ -909,8 +911,8 @@ diff -ruN a/include/linux/sched/task.h b/include/linux/sched/task.h
  extern void sched_dead(struct task_struct *p);
  
 diff -ruN a/include/linux/sched.h b/include/linux/sched.h
---- a/include/linux/sched.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/include/linux/sched.h	2026-12-10 04:06:49.998555800 +0800
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
 @@ -86,7 +86,9 @@
  struct task_struct;
  struct user_event_mm;
@@ -1013,8 +1015,8 @@ diff -ruN a/include/linux/sched.h b/include/linux/sched.h
  DECLARE_STATIC_KEY_FALSE(__sched_proxy_exec);
  static inline bool sched_proxy_exec(void)
 diff -ruN a/include/trace/events/sched_ext.h b/include/trace/events/sched_ext.h
---- a/include/trace/events/sched_ext.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/include/trace/events/sched_ext.h	1970-01-01 08:00:00.000000000 +0800
+--- a/include/trace/events/sched_ext.h
++++ /dev/null
 @@ -1,32 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -#undef TRACE_SYSTEM
@@ -1049,8 +1051,8 @@ diff -ruN a/include/trace/events/sched_ext.h b/include/trace/events/sched_ext.h
 -/* This part must be outside protection */
 -#include <trace/define_trace.h>
 diff -ruN a/include/uapi/linux/sched.h b/include/uapi/linux/sched.h
---- a/include/uapi/linux/sched.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/include/uapi/linux/sched.h	2026-12-09 21:53:14.094917400 +0800
+--- a/include/uapi/linux/sched.h
++++ b/include/uapi/linux/sched.h
 @@ -118,7 +118,7 @@
  /* SCHED_ISO: reserved but not implemented yet */
  #define SCHED_IDLE		5
@@ -1061,8 +1063,8 @@ diff -ruN a/include/uapi/linux/sched.h b/include/uapi/linux/sched.h
  /* Can be ORed in to make sure the process is reverted back to SCHED_NORMAL on fork */
  #define SCHED_RESET_ON_FORK     0x40000000
 diff -ruN a/init/Kconfig b/init/Kconfig
---- a/init/Kconfig	2026-09-17 12:21:32.000000000 +0800
-+++ b/init/Kconfig	2026-12-09 22:07:00.483492100 +0800
+--- a/init/Kconfig
++++ b/init/Kconfig
 @@ -1108,12 +1108,6 @@
  	  realtime bandwidth for them.
  	  See Documentation/scheduler/sched-rt-group.rst for more information.
@@ -1077,8 +1079,8 @@ diff -ruN a/init/Kconfig b/init/Kconfig
  
  config SCHED_MM_CID
 diff -ruN a/init/init_task.c b/init/init_task.c
---- a/init/init_task.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/init/init_task.c	2026-12-10 01:19:33.061305700 +0800
+--- a/init/init_task.c
++++ b/init/init_task.c
 @@ -6,7 +6,6 @@
  #include <linux/sched/sysctl.h>
  #include <linux/sched/rt.h>
@@ -1106,8 +1108,8 @@ diff -ruN a/init/init_task.c b/init/init_task.c
  	.ptrace_entry	= LIST_HEAD_INIT(init_task.ptrace_entry),
  	.real_parent	= &init_task,
 diff -ruN a/kernel/Kconfig.preempt b/kernel/Kconfig.preempt
---- a/kernel/Kconfig.preempt	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/Kconfig.preempt	2026-12-10 04:58:52.679879200 +0800
+--- a/kernel/Kconfig.preempt
++++ b/kernel/Kconfig.preempt
 @@ -133,29 +133,11 @@
  	  which is the likely usage by Linux distributions, there should
  	  be no measurable impact on performance.
@@ -1144,8 +1146,8 @@ diff -ruN a/kernel/Kconfig.preempt b/kernel/Kconfig.preempt
 -	    https://github.com/sched-ext/scx
 +	  Build the Oplus HMBIRD scheduler class and its vendor BPF integration.
 diff -ruN a/kernel/fork.c b/kernel/fork.c
---- a/kernel/fork.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/fork.c	2026-12-10 03:36:15.966876500 +0800
+--- a/kernel/fork.c
++++ b/kernel/fork.c
 @@ -23,7 +23,9 @@
  #include <linux/sched/task.h>
  #include <linux/sched/task_stack.h>
@@ -1224,8 +1226,8 @@ diff -ruN a/kernel/fork.c b/kernel/fork.c
  	lockdep_free_task(p);
  #ifdef CONFIG_NUMA
 diff -ruN a/kernel/sched/build_policy.c b/kernel/sched/build_policy.c
---- a/kernel/sched/build_policy.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/sched/build_policy.c	2026-12-09 21:53:14.115566300 +0800
+--- a/kernel/sched/build_policy.c
++++ b/kernel/sched/build_policy.c
 @@ -33,8 +33,10 @@
  #include <linux/suspend.h>
  #include <linux/tsacct_kern.h>
@@ -1253,8 +1255,8 @@ diff -ruN a/kernel/sched/build_policy.c b/kernel/sched/build_policy.c
  
  #include "syscalls.c"
 diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
---- a/kernel/sched/core.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/sched/core.c	2026-12-10 10:36:09.694353300 +0800
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
 @@ -98,6 +98,12 @@
  #include "../smpboot.h"
  #include "../locking/mutex.h"
@@ -1538,21 +1540,29 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	/*
  	 * Optimization: we know that if all tasks are in the fair class we can
-@@ -6694,8 +6732,12 @@
+@@ -6694,14 +6732,16 @@
  	for_each_active_class(class) {
  		if (class->pick_next_task) {
  			p = class->pick_next_task(rq, prev);
 -			if (p)
-+			if (p) {
-+#ifdef CONFIG_HMBIRD_SCHED
-+				hmbird_notify_pick_next_task(rq, p, class);
-+#endif
- 				return p;
-+			}
+-				return p;
  		} else {
  			p = class->pick_task(rq);
- 			if (p) {
-@@ -7775,7 +7817,11 @@
+-			if (p) {
++			if (p)
+ 				put_prev_set_next_task(rq, prev, p);
+-				return p;
+-			}
++		}
++		if (p) {
++#ifdef CONFIG_HMBIRD_SCHED
++			hmbird_notify_pick_next_task(rq, p, class);
++#endif
++			return p;
+ 		}
+ 	}
+ 
+@@ -7775,7 +7815,11 @@
  	prev_state = READ_ONCE(prev->__state);
  	if (sched_mode == SM_IDLE) {
  		/* SCX must consult the BPF scheduler to tell if rq is empty */
@@ -1565,7 +1575,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  			next = prev;
  			goto picked;
  		}
-@@ -7870,6 +7916,9 @@
+@@ -7870,6 +7914,9 @@
  					     prev->se.sched_delayed);
  
  		trace_sched_switch(preempt, prev, next, prev_state);
@@ -1575,7 +1585,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  		if (block && (prev_state & TASK_UNINTERRUPTIBLE)
  			&& trace_sched_blocked_reason_enabled()) {
-@@ -8227,27 +8276,17 @@
+@@ -8227,27 +8274,17 @@
  
  const struct sched_class *__setscheduler_class(int policy, int prio)
  {
@@ -1606,7 +1616,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	return &fair_sched_class;
  }
  
-@@ -8359,7 +8398,6 @@
+@@ -8359,7 +8396,6 @@
  	if (prev_class != next_class && p->se.sched_delayed)
  		dequeue_task(rq, p, DEQUEUE_SLEEP | DEQUEUE_DELAYED | DEQUEUE_NOCLOCK);
  
@@ -1614,7 +1624,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	queued = task_on_rq_queued(p);
  	running = task_current_donor(rq, p);
  	if (queued)
-@@ -8821,7 +8859,6 @@
+@@ -8821,7 +8857,6 @@
  
  	print_worker_info(KERN_INFO, p);
  	print_stop_info(KERN_INFO, p);
@@ -1622,7 +1632,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	trace_android_vh_sched_show_task(p);
  	show_stack(p, NULL, KERN_INFO);
  	put_task_stack(p);
-@@ -9348,7 +9385,9 @@
+@@ -9348,7 +9383,9 @@
  		cpuset_cpu_active();
  	}
  
@@ -1633,7 +1643,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	/*
  	 * Put the rq online, if not already. This happens:
-@@ -9399,7 +9438,9 @@
+@@ -9399,7 +9436,9 @@
  
  	sched_set_rq_offline(rq, cpu);
  
@@ -1644,7 +1654,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	/*
  	 * When going down, decrement the number of cores with SMT present.
-@@ -9598,9 +9639,9 @@
+@@ -9598,9 +9637,9 @@
  	BUG_ON(!sched_class_above(&dl_sched_class, &rt_sched_class));
  	BUG_ON(!sched_class_above(&rt_sched_class, &fair_sched_class));
  	BUG_ON(!sched_class_above(&fair_sched_class, &idle_sched_class));
@@ -1657,7 +1667,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  #endif
  
  	wait_bit_init();
-@@ -9624,9 +9665,6 @@
+@@ -9624,9 +9663,6 @@
  		root_task_group.shares = ROOT_TASK_GROUP_LOAD;
  		init_cfs_bandwidth(&root_task_group.cfs_bandwidth, NULL);
  #endif /* CONFIG_FAIR_GROUP_SCHED */
@@ -1667,7 +1677,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  #ifdef CONFIG_RT_GROUP_SCHED
  		root_task_group.rt_se = (struct sched_rt_entity **)ptr;
  		ptr += nr_cpu_ids * sizeof(void **);
-@@ -9779,7 +9817,9 @@
+@@ -9779,7 +9815,9 @@
  	balance_push_set(smp_processor_id(), false);
  #endif
  	init_sched_fair_class();
@@ -1678,7 +1688,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	psi_init();
  
-@@ -10067,7 +10107,6 @@
+@@ -10067,7 +10105,6 @@
  	if (!alloc_rt_sched_group(tg, parent))
  		goto err;
  
@@ -1686,7 +1696,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	alloc_uclamp_sched_group(tg, parent);
  
  	return tg;
-@@ -10181,8 +10220,6 @@
+@@ -10181,8 +10218,6 @@
  		put_prev_task(rq, tsk);
  
  	sched_change_group(tsk);
@@ -1695,7 +1705,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	if (queued)
  		enqueue_task(rq, tsk, queue_flags);
-@@ -10225,9 +10262,11 @@
+@@ -10225,9 +10260,11 @@
  	struct task_group *parent = css_tg(css->parent);
  	int ret;
  
@@ -1708,7 +1718,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	if (parent)
  		sched_online_group(tg, parent);
-@@ -10247,7 +10286,7 @@
+@@ -10247,7 +10284,7 @@
  {
  	struct task_group *tg = css_tg(css);
  
@@ -1717,7 +1727,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  static void cpu_cgroup_css_released(struct cgroup_subsys_state *css)
-@@ -10280,7 +10319,31 @@
+@@ -10280,7 +10317,31 @@
  			return -EINVAL;
  	}
  #endif
@@ -1750,7 +1760,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  static void cpu_cgroup_attach(struct cgroup_taskset *tset)
-@@ -10288,17 +10351,14 @@
+@@ -10288,17 +10349,14 @@
  	struct task_struct *task;
  	struct cgroup_subsys_state *css;
  
@@ -1773,7 +1783,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  #ifdef CONFIG_UCLAMP_TASK_GROUP
-@@ -10502,22 +10562,16 @@
+@@ -10502,22 +10560,16 @@
  #ifdef CONFIG_FAIR_GROUP_SCHED
  	return scale_load_down(tg->shares);
  #else
@@ -1798,7 +1808,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  static u64 cpu_shares_read_u64(struct cgroup_subsys_state *css,
-@@ -10908,16 +10962,53 @@
+@@ -10908,16 +10960,53 @@
  static int cpu_idle_write_s64(struct cgroup_subsys_state *css,
  				struct cftype *cft, s64 idle)
  {
@@ -1857,7 +1867,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  #ifdef CONFIG_GROUP_SCHED_WEIGHT
  	{
  		.name = "shares",
-@@ -11046,17 +11137,13 @@
+@@ -11046,17 +11135,13 @@
  				struct cftype *cft, u64 cgrp_weight)
  {
  	unsigned long weight;
@@ -1876,7 +1886,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  static s64 cpu_weight_nice_read_s64(struct cgroup_subsys_state *css,
-@@ -11081,7 +11168,7 @@
+@@ -11081,7 +11166,7 @@
  				     struct cftype *cft, s64 nice)
  {
  	unsigned long weight;
@@ -1885,7 +1895,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	if (nice < MIN_NICE || nice > MAX_NICE)
  		return -ERANGE;
-@@ -11090,11 +11177,7 @@
+@@ -11090,11 +11175,7 @@
  	idx = array_index_nospec(idx, 40);
  	weight = sched_prio_to_weight[idx];
  
@@ -1898,7 +1908,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  #endif /* CONFIG_GROUP_SCHED_WEIGHT */
  
-@@ -11818,37 +11901,4 @@
+@@ -11818,37 +11899,4 @@
  }
  #endif
  
@@ -1937,14 +1947,14 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
 -}
 -#endif	/* CONFIG_SCHED_CLASS_EXT */
 diff -ruN a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
---- a/kernel/sched/cpufreq_schedutil.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/sched/cpufreq_schedutil.c	2026-12-10 04:39:18.819159500 +0800
+--- a/kernel/sched/cpufreq_schedutil.c
++++ b/kernel/sched/cpufreq_schedutil.c
 @@ -58,6 +58,18 @@
  };
  
  static DEFINE_PER_CPU(struct sugov_cpu, sugov_cpu);
 +#ifdef CONFIG_HMBIRD_SCHED
-+#include "hmbird/hmbird.h"
++#include "hmbird.h"
 +static DEFINE_PER_CPU(u64, hmbird_boost_until);
 +
 +static unsigned long sugov_hmbird_floor(struct sugov_cpu *sg_cpu, u64 time,
@@ -1958,14 +1968,8 @@ diff -ruN a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
  
  /************************ Governor internals ***********************/
  
-@@ -226,12 +238,21 @@
- 	return max(min, max);
- }
+@@ -228,10 +240,15 @@
  
-+#ifdef CONFIG_HMBIRD_SCHED
-+#include "hmbird.h"
-+#endif
-+
  static void sugov_get_util(struct sugov_cpu *sg_cpu, unsigned long boost)
  {
 -	unsigned long min, max, util = scx_cpuperf_target(sg_cpu->cpu);
@@ -1983,7 +1987,7 @@ diff -ruN a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
  	util = effective_cpu_util(sg_cpu->cpu, util, &min, &max);
  	util = max(util, boost);
  	sg_cpu->bw_min = min;
-@@ -363,14 +384,6 @@
+@@ -363,14 +380,6 @@
  	unsigned long idle_calls;
  	bool ret;
  
@@ -1998,7 +2002,7 @@ diff -ruN a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
  	/* if capped by uclamp_max, always update to be in compliance */
  	if (uclamp_rq_is_capped(cpu_rq(sg_cpu->cpu)))
  		return false;
-@@ -405,6 +418,10 @@
+@@ -405,6 +414,10 @@
  {
  	unsigned long boost;
  
@@ -2009,7 +2013,7 @@ diff -ruN a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
  	sugov_iowait_boost(sg_cpu, time, flags);
  	sg_cpu->last_update = time;
  
-@@ -414,6 +431,9 @@
+@@ -414,6 +427,9 @@
  		return false;
  
  	boost = sugov_iowait_apply(sg_cpu, time, max_cap);
@@ -2019,7 +2023,7 @@ diff -ruN a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
  	sugov_get_util(sg_cpu, boost);
  
  	return true;
-@@ -505,6 +525,9 @@
+@@ -505,6 +521,9 @@
  		unsigned long boost;
  
  		boost = sugov_iowait_apply(j_sg_cpu, time, max_cap);
@@ -2029,7 +2033,7 @@ diff -ruN a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
  		sugov_get_util(j_sg_cpu, boost);
  
  		util = max(j_sg_cpu->util, util);
-@@ -522,6 +545,10 @@
+@@ -522,6 +541,10 @@
  
  	raw_spin_lock(&sg_policy->update_lock);
  
@@ -2041,8 +2045,8 @@ diff -ruN a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
  	sg_cpu->last_update = time;
  
 diff -ruN a/kernel/sched/debug.c b/kernel/sched/debug.c
---- a/kernel/sched/debug.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/sched/debug.c	2026-12-09 23:19:42.443463700 +0800
+--- a/kernel/sched/debug.c
++++ b/kernel/sched/debug.c
 @@ -530,6 +530,9 @@
  #endif
  
@@ -2067,8 +2071,8 @@ diff -ruN a/kernel/sched/debug.c b/kernel/sched/debug.c
  #undef PN_SCHEDSTAT
  #undef P_SCHEDSTAT
 diff -ruN a/kernel/sched/ext.c b/kernel/sched/ext.c
---- a/kernel/sched/ext.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/sched/ext.c	1970-01-01 08:00:00.000000000 +0800
+--- a/kernel/sched/ext.c
++++ /dev/null
 @@ -1,7478 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -9549,8 +9553,8 @@ diff -ruN a/kernel/sched/ext.c b/kernel/sched/ext.c
 -}
 -__initcall(scx_init);
 diff -ruN a/kernel/sched/ext.h b/kernel/sched/ext.h
---- a/kernel/sched/ext.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/sched/ext.h	1970-01-01 08:00:00.000000000 +0800
+--- a/kernel/sched/ext.h
++++ /dev/null
 @@ -1,93 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -9646,9 +9650,9 @@ diff -ruN a/kernel/sched/ext.h b/kernel/sched/ext.h
 -#endif	/* CONFIG_EXT_GROUP_SCHED */
 -#endif	/* CONFIG_CGROUP_SCHED */
 diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
---- a/kernel/sched/hmbird/hmbird.c	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird/hmbird.c	2026-12-10 07:50:23.687159400 +0800
-@@ -0,0 +1,4377 @@
+--- /dev/null
++++ b/kernel/sched/hmbird/hmbird.c
+@@ -0,0 +1,4360 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -9760,7 +9764,6 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +DEFINE_STATIC_PERCPU_RWSEM(hmbird_fork_rwsem);
 +static atomic_t hmbird_ops_enable_state_var = ATOMIC_INIT(HMBIRD_OPS_DISABLED);
 +
-+static bool hmbird_warned_zero_slice;
 +enum hmbird_switch_type sw_type;
 +static int skip_num[MAX_GLOBAL_DSQS];
 +static int big_distribute_mask_prev;
@@ -11477,24 +11480,16 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +
 +static void update_curr_hmbird(struct rq *rq)
 +{
-+	struct task_struct *curr = rq->curr;
-+	u64 now = rq_clock_task(rq);
-+	u64 delta_exec;
++	struct task_struct *donor = rq->donor;
++	struct hmbird_entity *entity = get_hmbird_ts(donor);
++	s64 delta_exec = update_curr_common(rq);
 +
-+	if (time_before_eq64(now, curr->se.exec_start))
++	if (delta_exec <= 0)
 +		return;
 +
-+	delta_exec = now - curr->se.exec_start;
-+	curr->se.exec_start = now;
-+	update_runningtime(rq, curr, delta_exec);
-+	curr->se.sum_exec_runtime += delta_exec;
-+	account_group_exec_runtime(curr, delta_exec);
-+	cgroup_account_cputime(curr, delta_exec);
-+
-+	if (get_hmbird_ts(curr)->slice != HMBIRD_SLICE_INF)
-+		get_hmbird_ts(curr)->slice -= min(get_hmbird_ts(curr)->slice, delta_exec);
-+
-+	trace_sched_stat_runtime(curr, delta_exec, 0);
++	update_runningtime(rq, donor, delta_exec);
++	if (entity->slice != HMBIRD_SLICE_INF)
++		entity->slice -= min_t(u64, entity->slice, delta_exec);
 +}
 +
 +static bool hmbird_dsq_priq_less(struct rb_node *node_a,
@@ -11731,9 +11726,11 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +	dispatch_enqueue(&hmbird_dsq_global, p, enq_flags);
 +}
 +
-+static bool watchdog_task_watched(const struct task_struct *p)
++static bool watchdog_task_watched(struct task_struct *p)
 +{
-+	return !list_empty(&get_hmbird_ts(p)->watchdog_node);
++	const struct hmbird_entity *entity = get_hmbird_ts(p);
++
++	return entity && !list_empty(&entity->watchdog_node);
 +}
 +
 +static void watchdog_watch_task(struct rq *rq, struct task_struct *p)
@@ -11771,7 +11768,7 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +		sticky_cpu = cpu_of(rq);
 +
 +	if (test_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags)) {
-+		hmbird_cond_deferred_err(TASK_UNWATCHED,
++		hmbird_cond_deferred_err(HMBIRD_TASK_UNWATCHED,
 +			!watchdog_task_watched(p), "task = %s\n", p->comm);
 +		return;
 +	}
@@ -11830,14 +11827,14 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +	}
 +}
 +
-+static void dequeue_task_hmbird(struct rq *rq, struct task_struct *p, int deq_flags)
++static bool dequeue_task_hmbird(struct rq *rq, struct task_struct *p, int deq_flags)
 +{
 +	struct hmbird_rq *hmbird_rq = get_hmbird_rq(rq);
 +
 +	if (!test_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags)) {
-+		hmbird_cond_deferred_err(TASK_WATCHED, watchdog_task_watched(p),
++		hmbird_cond_deferred_err(HMBIRD_TASK_WATCHED, watchdog_task_watched(p),
 +						"task = %s\n", p->comm);
-+		return;
++		return true;
 +	}
 +
 +	ops_dequeue(p, deq_flags);
@@ -11858,6 +11855,7 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +	hmbird_rq->nr_running--;
 +	sub_nr_running(rq, 1);
 +	dispatch_dequeue(hmbird_rq, p);
++	return true;
 +}
 +
 +static void yield_task_hmbird(struct rq *rq)
@@ -12229,7 +12227,16 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +		slim_get_task_util(p, &util);
 +	else
 +		util = get_hmbird_ts(p)->sts.demand_scaled;
-+	util = uclamp_rq_util_with(rq, util, p);
++	if (uclamp_is_used()) {
++		unsigned long util_min = uclamp_eff_value(p, UCLAMP_MIN);
++		unsigned long util_max = uclamp_eff_value(p, UCLAMP_MAX);
++
++		if (!uclamp_rq_is_idle(rq)) {
++			util_min = max(util_min, uclamp_rq_get(rq, UCLAMP_MIN));
++			util_max = max(util_max, uclamp_rq_get(rq, UCLAMP_MAX));
++		}
++		util = max_t(u64, util_min, min_t(u64, util, util_max));
++	}
 +
 +	if (util >= misfit_ds) {
 +		hmbird_internal_systrace("C|9999|cpu_%d_ds|%llu\n", cpu, util);
@@ -12243,6 +12250,9 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +
 +static void set_next_task_hmbird(struct rq *rq, struct task_struct *p, bool first)
 +{
++	if (first && unlikely(!get_hmbird_ts(p)->slice))
++		refill_task_slice(p);
++
 +	if (test_bit(ffs(HMBIRD_TASK_QUEUED), (unsigned long *)&get_hmbird_ts(p)->flags)) {
 +		/*
 +		 * Core-sched might decide to execute @p before it is
@@ -12279,8 +12289,10 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +	p->se.prev_sum_exec_runtime = p->se.sum_exec_runtime;
 +}
 +
-+static void put_prev_task_hmbird(struct rq *rq, struct task_struct *p)
++static void put_prev_task_hmbird(struct rq *rq, struct task_struct *p,
++				 struct task_struct *next)
 +{
++	(void)next;
 +	update_curr_hmbird(rq);
 +
 +	update_dispatch_dsq_info(rq, p);
@@ -12300,15 +12312,6 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +			return;
 +		}
 +
-+		/*
-+		 * If we're in the pick_next_task path, balance_hmbird() should
-+		 * have already populated the local DSQ if there are any other
-+		 * available tasks. If empty, tell ops.enqueue() that @p is the
-+		 * only one available for this cpu. ops.enqueue() should put it
-+		 * on the local DSQ so that the subsequent pick_next_task_hmbird()
-+		 * can find the task unless it wants to trigger a separate
-+		 * follow-up scheduling event.
-+		 */
 +		if (list_empty(&get_hmbird_rq(rq)->local_dsq.fifo))
 +			do_enqueue_task(rq, p, HMBIRD_ENQ_LAST | HMBIRD_ENQ_LOCAL, -1);
 +		else
@@ -12335,22 +12338,17 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +	return NULL;
 +}
 +
-+static struct task_struct *pick_next_task_hmbird(struct rq *rq)
++static struct task_struct *pick_task_hmbird(struct rq *rq)
 +{
-+	struct task_struct *p;
++	struct task_struct *p = first_local_task(rq);
 +
-+	p = first_local_task(rq);
-+	if (!p)
-+		return NULL;
-+
-+	if (unlikely(!get_hmbird_ts(p)->slice)) {
-+		if (!hmbird_ops_disabling() && !hmbird_warned_zero_slice)
-+			hmbird_warned_zero_slice = true;
-+
-+		refill_task_slice(p);
++	if (!p) {
++		p = rq->donor;
++		if (p->sched_class != &hmbird_sched_class || !task_on_rq_queued(p))
++			return NULL;
 +	}
-+
-+	set_next_task_hmbird(rq, p, true);
++	if (unlikely(!get_hmbird_ts(p)->slice))
++		refill_task_slice(p);
 +
 +	return p;
 +}
@@ -13002,23 +13000,22 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +	return sched_prop_to_preempt_prio[type_a] > sched_prop_to_preempt_prio[type_b];
 +}
 +
-+static void check_preempt_curr_hmbird(struct rq *rq, struct task_struct *p, int wake_flags)
++static void wakeup_preempt_hmbird(struct rq *rq, struct task_struct *p, int wake_flags)
 +{
 +	enum cpu_type type;
 +	int sp_dl;
-+	struct task_struct *curr = NULL;
++	struct task_struct *curr = rq->donor;
 +
 +	switch (hmbird_preempt_policy) {
 +	case HMBIRD_PREEMPT_POLICY_PRIO_BASED:
-+		curr = rq->curr;
-+		if (curr && hmbird_prio_higher(p, curr))
++		if (hmbird_prio_higher(p, curr))
 +			goto preempt;
 +		break;
 +	default:
 +		break;
 +	}
-+	if ((is_pipeline_task(p) && !is_pipeline_task(rq->curr)) ||
-+		(is_critical_system_task(p) && !is_critical_system_task(rq->curr)))
++	if ((is_pipeline_task(p) && !is_pipeline_task(curr)) ||
++	    (is_critical_system_task(p) && !is_critical_system_task(curr)))
 +		goto preempt;
 +
 +	sp_dl = find_idx_from_task(p);
@@ -13029,7 +13026,7 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +	if (type == EXCLUSIVE || ((type == PARTIAL) && !is_partial_enabled()))
 +		return;
 +
-+	if (rq->curr->prio > p->prio)
++	if (curr->prio > p->prio)
 +		goto preempt;
 +
 +	return;
@@ -13083,11 +13080,6 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +/*
 + * Omitted operations:
 + *
-+ * - check_preempt_curr: NOOP as it isn't useful in the wakeup path because the
-+ *   task isn't tied to the CPU at that point. Preemption is implemented by
-+ *   resetting the victim task's slice to 0 and triggering reschedule on the
-+ *   target CPU.
-+ *
 + * - migrate_task_rq: Unncessary as task to cpu mapping is transient.
 + *
 + * - task_fork/dead: We need fork/dead notifications for all tasks regardless of
@@ -13101,9 +13093,9 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +	.yield_task		= yield_task_hmbird,
 +	.yield_to_task		= yield_to_task_hmbird,
 +
-+	.check_preempt_curr	= check_preempt_curr_hmbird,
++	.wakeup_preempt		= wakeup_preempt_hmbird,
 +
-+	.pick_next_task		= pick_next_task_hmbird,
++	.pick_task		= pick_task_hmbird,
 +
 +	.put_prev_task		= put_prev_task_hmbird,
 +	.set_next_task		= set_next_task_hmbird,
@@ -13416,14 +13408,11 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +		policy = cpufreq_cpu_get(cpu);
 +		if (!policy)
 +			continue;
-+		if (cpu != policy->cpu)
-+			goto put;
-+		down_write(&policy->rwsem);
-+		WARN_ON(store_scaling_governor(policy,
-+				saved_gov[cpu], strlen(saved_gov[cpu])) <= 0);
-+		up_write(&policy->rwsem);
-+		hmbird_info_trace("<heartbeat>:restore origin gov : %s\n", saved_gov[cpu]);
-+put:
++		if (cpu == policy->cpu && saved_gov[cpu][0]) {
++			WARN_ON(cpufreq_set_governor(policy, saved_gov[cpu]));
++			hmbird_info_trace("<heartbeat>:restore origin gov : %s\n",
++					 saved_gov[cpu]);
++		}
 +		cpufreq_cpu_put(policy);
 +	}
 +	memset((char *)saved_gov, 0, sizeof(saved_gov));
@@ -13501,8 +13490,6 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +
 +	WARN_ON_ONCE(hmbird_ops_set_enable_state(HMBIRD_OPS_PREPPING) !=
 +				HMBIRD_OPS_DISABLED);
-+
-+	hmbird_warned_zero_slice = false;
 +
 +	atomic64_set(&hmbird_nr_rejected, 0);
 +
@@ -13771,7 +13758,7 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +	}
 +}
 +
-+static void get_hmbird_snapshot(struct panic_snapshot_t *p)
++static void get_hmbird_snapshot(typeof(md_info->kern_dump.snap) *p)
 +{
 +	struct hmbird_dispatch_q *dsq;
 +	struct rq *rq;
@@ -13852,8 +13839,8 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +	init_desc_meta(&m->kern_dump.snap.scxrq_nr_meta,
 +			"scxrq runnable task nr :", 1, 1, num_possible_cpus());
 +
-+	init_desc_meta(&m->kern_dump.snap.snap_misc_meta,
-+			"misc snap params :", 1, 1, SNAP_ITEMS);
++	init_desc_meta(&m->kern_dump.snap.snap_misc_meta, "misc snap params :",
++			1, 1, sizeof(m->kern_dump.snap.snap_misc) / sizeof(u64));
 +}
 +
 +static void init_md_meta(struct md_info_t *m)
@@ -13867,7 +13854,7 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +	m->meta.parse_dimens = PARSE_DIMENS;
 +	m->meta.nr_cpus = num_possible_cpus();
 +	m->meta.real_cpus = nr_cpu_ids;
-+	m->meta.self_len = sizeof(struct md_meta_t) / sizeof(u64);
++	m->meta.self_len = sizeof(m->meta) / sizeof(u64);
 +	m->meta.nr_meta_desc = 8;
 +	m->meta.dump_real_size = sizeof(struct md_info_t) / sizeof(u64);
 +
@@ -14027,8 +14014,8 @@ diff -ruN a/kernel/sched/hmbird/hmbird.c b/kernel/sched/hmbird/hmbird.c
 +}
 +
 diff -ruN a/kernel/sched/hmbird/hmbird_misc.c b/kernel/sched/hmbird/hmbird_misc.c
---- a/kernel/sched/hmbird/hmbird_misc.c	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird/hmbird_misc.c	2026-12-09 21:53:14.156248200 +0800
+--- /dev/null
++++ b/kernel/sched/hmbird/hmbird_misc.c
 @@ -0,0 +1,148 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +
@@ -14179,9 +14166,9 @@ diff -ruN a/kernel/sched/hmbird/hmbird_misc.c b/kernel/sched/hmbird/hmbird_misc.
 +}
 +
 diff -ruN a/kernel/sched/hmbird/hmbird_sched.h b/kernel/sched/hmbird/hmbird_sched.h
---- a/kernel/sched/hmbird/hmbird_sched.h	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird/hmbird_sched.h	2026-12-10 07:54:01.260162200 +0800
-@@ -0,0 +1,158 @@
+--- /dev/null
++++ b/kernel/sched/hmbird/hmbird_sched.h
+@@ -0,0 +1,133 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * Copyright (C) 2024 Oplus. All rights reserved.
@@ -14210,12 +14197,6 @@ diff -ruN a/kernel/sched/hmbird/hmbird_sched.h b/kernel/sched/hmbird/hmbird_sche
 +#include <linux/delay.h>
 +#include <linux/sched/hmbird.h>
 +
-+#define SCX_SCHED_CAPACITY_SHIFT 10
-+#define SCHED_ACCOUNT_WAIT_TIME 0
-+#define HMBIRD_DSQ_FLAG_BUILTIN (1ULL << 63)
-+#define HMBIRD_DSQ_GLOBAL (HMBIRD_DSQ_FLAG_BUILTIN | 1)
-+#define HMBIRD_DSQ_LOCAL (HMBIRD_DSQ_FLAG_BUILTIN | 2)
-+#define HMBIRD_DSQ_INVALID HMBIRD_DSQ_FLAG_BUILTIN
 +#define HMBIRD_SLICE_DFL (20ULL * NSEC_PER_MSEC)
 +#define HMBIRD_SLICE_ISO (8ULL * NSEC_PER_MSEC)
 +#define HMBIRD_SLICE_INF U64_MAX
@@ -14227,25 +14208,6 @@ diff -ruN a/kernel/sched/hmbird/hmbird_sched.h b/kernel/sched/hmbird/hmbird_sche
 +#define HMBIRD_TASK_DEQD_FOR_SLEEP BIT(17)
 +#define HMBIRD_TASK_CURSOR BIT(31)
 +#define HMBIRD_TASK_DSQ_ON_PRIQ BIT(0)
-+#define HMBIRD_OPSS_NONE 0
-+#define HMBIRD_OPSS_QUEUEING 1
-+#define HMBIRD_OPSS_QUEUED 2
-+#define HMBIRD_OPSS_DISPATCHING 3
-+#define HMBIRD_OPSS_QSEQ_SHIFT 2
-+#define HMBIRD_OPSS_STATE_MASK ((1ULL << HMBIRD_OPSS_QSEQ_SHIFT) - 1)
-+#define HMBIRD_OPSS_QSEQ_MASK (~HMBIRD_OPSS_STATE_MASK)
-+#define HMBIRD_ENQ_HEAD ENQUEUE_HEAD
-+#define HMBIRD_ENQ_WAKEUP ENQUEUE_WAKEUP
-+#define HMBIRD_DEQ_SLEEP DEQUEUE_SLEEP
-+#define HMBIRD_ENQ_PREEMPT BIT_ULL(32)
-+#define HMBIRD_ENQ_REENQ BIT_ULL(40)
-+#define HMBIRD_ENQ_LAST BIT_ULL(41)
-+#define HMBIRD_ENQ_LOCAL BIT_ULL(42)
-+#define HMBIRD_ENQ_CLEAR_OPSS BIT_ULL(56)
-+#define HMBIRD_ENQ_DSQ_PRIQ BIT_ULL(57)
-+#define HMBIRD_KICK_PREEMPT BIT_ULL(0)
-+#define HMBIRD_KICK_WAIT BIT_ULL(1)
-+#define HMBIRD_RQ_CAN_STOP_TICK BIT(0)
 +#define HMBIRD_OPS_ERR 0
 +
 +#define NO_CGROUP_L1 1
@@ -14261,7 +14223,8 @@ diff -ruN a/kernel/sched/hmbird/hmbird_sched.h b/kernel/sched/hmbird/hmbird_sche
 +#define TASK_UNQUED 11
 +#define DEQ_DEQING 12
 +#define HMBIRD_OPN 13
-+#define TASK_WATCHED 14
++#define HMBIRD_TASK_WATCHED 14
++#define HMBIRD_TASK_UNWATCHED 16
 +#define RQ_NO_RUNNING 15
 +#define EXTRA_FLAGS 10
 +#define HOLDING_CPU1 11
@@ -14274,7 +14237,6 @@ diff -ruN a/kernel/sched/hmbird/hmbird_sched.h b/kernel/sched/hmbird/hmbird_sche
 +#define ALLOC_RQSCX_FAIL 15
 +#define HMBIRD_EXIT_ERROR_STALL 1024
 +#define HMBIRD_EXIT_ERROR_HEARTBEAT 1025
-+#define MAX_FATAL_INFO 64
 +#define MAX_SWITCHS 16
 +#define MAX_EXCEP_ID 16
 +#define MAX_EXCEPS 5
@@ -14341,9 +14303,9 @@ diff -ruN a/kernel/sched/hmbird/hmbird_sched.h b/kernel/sched/hmbird/hmbird_sche
 +void hmbird_ops_init(struct hmbird_ops *hmbird_ops);
 +#endif /*__HMBIRD_SCHED__*/
 diff -ruN a/kernel/sched/hmbird/hmbird_sched_proc.c b/kernel/sched/hmbird/hmbird_sched_proc.c
---- a/kernel/sched/hmbird/hmbird_sched_proc.c	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird/hmbird_sched_proc.c	2026-12-10 02:52:41.198841300 +0800
-@@ -0,0 +1,640 @@
+--- /dev/null
++++ b/kernel/sched/hmbird/hmbird_sched_proc.c
+@@ -0,0 +1,655 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (C) 2024 Oplus. All rights reserved.
@@ -14551,10 +14513,25 @@ diff -ruN a/kernel/sched/hmbird/hmbird_sched_proc.c b/kernel/sched/hmbird/hmbird
 +
 +	for_each_possible_cpu(cpu) {
 +		policy = cpufreq_cpu_get(cpu);
-+		if (!policy || (cpu != policy->cpu))
++		if (!policy)
 +			continue;
-+		WARN_ON(show_scaling_governor(policy, saved_gov[cpu]) <= 0);
++		down_read(&policy->rwsem);
++		if (cpu != policy->cpu || policy_is_inactive(policy))
++			goto unlock;
++		if (policy->policy == CPUFREQ_POLICY_PERFORMANCE)
++			strscpy(saved_gov[cpu], "performance", sizeof(saved_gov[cpu]));
++		else if (policy->policy == CPUFREQ_POLICY_POWERSAVE)
++			strscpy(saved_gov[cpu], "powersave", sizeof(saved_gov[cpu]));
++		else if (policy->governor)
++			strscpy(saved_gov[cpu], policy->governor->name,
++				sizeof(saved_gov[cpu]));
++		else
++			saved_gov[cpu][0] = '\0';
++		WARN_ON(!saved_gov[cpu][0]);
 +		hmbird_info_systrace("<gov_restore>:save origin gov : %s\n", saved_gov[cpu]);
++unlock:
++		up_read(&policy->rwsem);
++		cpufreq_cpu_put(policy);
 +	}
 +	return count;
 +}
@@ -14985,8 +14962,8 @@ diff -ruN a/kernel/sched/hmbird/hmbird_sched_proc.c b/kernel/sched/hmbird/hmbird
 +
 +device_initcall(hmbird_proc_init);
 diff -ruN a/kernel/sched/hmbird/hmbird_sched_proc.h b/kernel/sched/hmbird/hmbird_sched_proc.h
---- a/kernel/sched/hmbird/hmbird_sched_proc.h	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird/hmbird_sched_proc.h	2026-12-09 21:53:14.166240100 +0800
+--- /dev/null
++++ b/kernel/sched/hmbird/hmbird_sched_proc.h
 @@ -0,0 +1,39 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef __HMBIRD_SCHED_PROC_H__
@@ -15028,8 +15005,8 @@ diff -ruN a/kernel/sched/hmbird/hmbird_sched_proc.h b/kernel/sched/hmbird/hmbird
 +
 +#endif
 diff -ruN a/kernel/sched/hmbird/hmbird_shadow_tick.c b/kernel/sched/hmbird/hmbird_shadow_tick.c
---- a/kernel/sched/hmbird/hmbird_shadow_tick.c	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird/hmbird_shadow_tick.c	2026-12-10 04:37:58.696354900 +0800
+--- /dev/null
++++ b/kernel/sched/hmbird/hmbird_shadow_tick.c
 @@ -0,0 +1,197 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
@@ -15229,8 +15206,8 @@ diff -ruN a/kernel/sched/hmbird/hmbird_shadow_tick.c b/kernel/sched/hmbird/hmbir
 +
 +device_initcall(hmbird_shadow_tick_init);
 diff -ruN a/kernel/sched/hmbird/hmbird_shadow_tick.h b/kernel/sched/hmbird/hmbird_shadow_tick.h
---- a/kernel/sched/hmbird/hmbird_shadow_tick.h	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird/hmbird_shadow_tick.h	2026-12-09 21:53:14.172239600 +0800
+--- /dev/null
++++ b/kernel/sched/hmbird/hmbird_shadow_tick.h
 @@ -0,0 +1,11 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef __HMBIRD_SHADOW_TICK_H__
@@ -15244,9 +15221,9 @@ diff -ruN a/kernel/sched/hmbird/hmbird_shadow_tick.h b/kernel/sched/hmbird/hmbir
 +		struct task_struct *next, unsigned int prev_state);
 +#endif
 diff -ruN a/kernel/sched/hmbird/hmbird_trace.h b/kernel/sched/hmbird/hmbird_trace.h
---- a/kernel/sched/hmbird/hmbird_trace.h	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird/hmbird_trace.h	2026-12-09 21:53:14.175244100 +0800
-@@ -0,0 +1,92 @@
+--- /dev/null
++++ b/kernel/sched/hmbird/hmbird_trace.h
+@@ -0,0 +1,94 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * Copyright (C) 2024 Oplus. All rights reserved.
@@ -15261,7 +15238,9 @@ diff -ruN a/kernel/sched/hmbird/hmbird_trace.h b/kernel/sched/hmbird/hmbird_trac
 +#include <linux/types.h>
 +#include <linux/tracepoint.h>
 +
-+#define MAX_FATAL_INFO (64)
++#ifndef MAX_FATAL_INFO
++#define MAX_FATAL_INFO 64
++#endif
 +
 +TRACE_EVENT(hmbird_fatal_info,
 +
@@ -15340,8 +15319,8 @@ diff -ruN a/kernel/sched/hmbird/hmbird_trace.h b/kernel/sched/hmbird/hmbird_trac
 +/* This part must be outside protection */
 +#include <trace/define_trace.h>
 diff -ruN a/kernel/sched/hmbird/hmbird_util_track.c b/kernel/sched/hmbird/hmbird_util_track.c
---- a/kernel/sched/hmbird/hmbird_util_track.c	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird/hmbird_util_track.c	2026-12-09 21:53:14.178239900 +0800
+--- /dev/null
++++ b/kernel/sched/hmbird/hmbird_util_track.c
 @@ -0,0 +1,626 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
@@ -15375,7 +15354,7 @@ diff -ruN a/kernel/sched/hmbird/hmbird_util_track.c b/kernel/sched/hmbird/hmbird
 +#define WINDOW_STATS_INVALID_POLICY	4
 +
 +
-+#define SCX_SCHED_CAPACITY_SHIFT  10
++#define HMBIRD_SCHED_CAPACITY_SHIFT  10
 +#define SCHED_ACCOUNT_WAIT_TIME 0
 +
 +atomic64_t hmbird_irq_work_lastq_ws;
@@ -15385,12 +15364,12 @@ diff -ruN a/kernel/sched/hmbird/hmbird_util_track.c b/kernel/sched/hmbird/hmbird
 +{
 +	struct hmbird_sched_rq_stats *srq = &per_cpu(hmbird_sched_rq_stats, cpu_of(rq));
 +
-+	return (delta * srq->task_exec_scale) >> SCX_SCHED_CAPACITY_SHIFT;
++	return (delta * srq->task_exec_scale) >> HMBIRD_SCHED_CAPACITY_SHIFT;
 +}
 +
 +static inline u64 scale_time_to_util(u64 d)
 +{
-+	do_div(d, hmbird_sched_ravg_window >> SCX_SCHED_CAPACITY_SHIFT);
++	do_div(d, hmbird_sched_ravg_window >> HMBIRD_SCHED_CAPACITY_SHIFT);
 +	return d;
 +}
 +
@@ -15652,7 +15631,7 @@ diff -ruN a/kernel/sched/hmbird/hmbird_util_track.c b/kernel/sched/hmbird/hmbird
 +	struct hmbird_sched_rq_stats *srq = &per_cpu(hmbird_sched_rq_stats, cpu);
 +
 +	prev_runnable_sum = srq->prev_runnable_sum;
-+	do_div(prev_runnable_sum, srq->prev_window_size >> SCX_SCHED_CAPACITY_SHIFT);
++	do_div(prev_runnable_sum, srq->prev_window_size >> HMBIRD_SCHED_CAPACITY_SHIFT);
 +
 +	return (u16)prev_runnable_sum;
 +}
@@ -15970,8 +15949,8 @@ diff -ruN a/kernel/sched/hmbird/hmbird_util_track.c b/kernel/sched/hmbird/hmbird
 +	spin_unlock_irqrestore(&new_sched_ravg_window_lock, flags);
 +}
 diff -ruN a/kernel/sched/hmbird/hmbird_util_track.h b/kernel/sched/hmbird/hmbird_util_track.h
---- a/kernel/sched/hmbird/hmbird_util_track.h	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird/hmbird_util_track.h	2026-12-09 21:53:14.180748000 +0800
+--- /dev/null
++++ b/kernel/sched/hmbird/hmbird_util_track.h
 @@ -0,0 +1,33 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
@@ -16007,8 +15986,8 @@ diff -ruN a/kernel/sched/hmbird/hmbird_util_track.h b/kernel/sched/hmbird/hmbird
 +
 +#endif /* __HMBIRD_UTIL_TRACK_H__ */
 diff -ruN a/kernel/sched/hmbird/slim.h b/kernel/sched/hmbird/slim.h
---- a/kernel/sched/hmbird/slim.h	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird/slim.h	2026-12-09 21:53:14.183746700 +0800
+--- /dev/null
++++ b/kernel/sched/hmbird/slim.h
 @@ -0,0 +1,56 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +
@@ -16067,9 +16046,9 @@ diff -ruN a/kernel/sched/hmbird/slim.h b/kernel/sched/hmbird/slim.h
 +
 +#endif
 diff -ruN a/kernel/sched/hmbird.h b/kernel/sched/hmbird.h
---- a/kernel/sched/hmbird.h	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird.h	2026-12-10 10:35:34.916901000 +0800
-@@ -0,0 +1,378 @@
+--- /dev/null
++++ b/kernel/sched/hmbird.h
+@@ -0,0 +1,370 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * HMBIRD scheduler class
@@ -16102,13 +16081,6 @@ diff -ruN a/kernel/sched/hmbird.h b/kernel/sched/hmbird.h
 +{
 +	return atomic_read(&__hmbird_ops_enabled);
 +}
-+
-+/*
-+ * Tag marking a kernel function as a kfunc. This is meant to minimize the
-+ * amount of copy-paste that kfunc authors have to include for correctness so
-+ * as to avoid issues such as the compiler inlining or eliding either a static
-+ * kfunc, or a global kfunc in an LTO build.
-+ */
 +
 +#define DEBUG_INTERNAL		(1 << 0)
 +#define	DEBUG_INFO_TRACE	(1 << 1)
@@ -16150,7 +16122,6 @@ diff -ruN a/kernel/sched/hmbird.h b/kernel/sched/hmbird.h
 +do {							\
 +	if (unlikely(cond)) {				\
 +		hmbird_deferred_err(id, #cond","fmt, ##__VA_ARGS__);	\
-+		hmbird_exceps_update(md_info, id, jiffies);	\
 +	}							\
 +} while (0)
 +
@@ -16449,8 +16420,8 @@ diff -ruN a/kernel/sched/hmbird.h b/kernel/sched/hmbird.h
 +void set_cpu_cluster(u64 cpu_cluster);
 +#endif /*_EXT_H_*/
 diff -ruN a/kernel/sched/idle.c b/kernel/sched/idle.c
---- a/kernel/sched/idle.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/sched/idle.c	2026-12-09 23:17:22.906707300 +0800
+--- a/kernel/sched/idle.c
++++ b/kernel/sched/idle.c
 @@ -453,13 +453,17 @@
  static void put_prev_task_idle(struct rq *rq, struct task_struct *prev, struct task_struct *next)
  {
@@ -16483,8 +16454,8 @@ diff -ruN a/kernel/sched/idle.c b/kernel/sched/idle.c
  }
  
 diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
---- a/kernel/sched/sched.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/sched/sched.h	2026-12-10 10:57:59.788964900 +0800
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
 @@ -222,16 +222,16 @@
  
  static inline int normal_policy(int policy)
@@ -16693,8 +16664,8 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  
  #ifdef CONFIG_RT_SOFTIRQ_AWARE_SCHED
 diff -ruN a/kernel/sched/syscalls.c b/kernel/sched/syscalls.c
---- a/kernel/sched/syscalls.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/sched/syscalls.c	2026-12-10 00:43:31.607670300 +0800
+--- a/kernel/sched/syscalls.c
++++ b/kernel/sched/syscalls.c
 @@ -637,9 +637,11 @@
  		goto unlock;
  	}
@@ -16739,8 +16710,8 @@ diff -ruN a/kernel/sched/syscalls.c b/kernel/sched/syscalls.c
  	}
  	return ret;
 diff -ruN a/kernel/time/tick-sched.c b/kernel/time/tick-sched.c
---- a/kernel/time/tick-sched.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/time/tick-sched.c	2026-12-09 21:53:14.196259300 +0800
+--- a/kernel/time/tick-sched.c
++++ b/kernel/time/tick-sched.c
 @@ -35,6 +35,10 @@
  
  #include <trace/events/timer.h>
@@ -16763,8 +16734,8 @@ diff -ruN a/kernel/time/tick-sched.c b/kernel/time/tick-sched.c
  	if (!tick_nohz_full_cpu(smp_processor_id()))
  		return;
 diff -ruN a/lib/dump_stack.c b/lib/dump_stack.c
---- a/lib/dump_stack.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/lib/dump_stack.c	2026-12-10 01:27:52.373992900 +0800
+--- a/lib/dump_stack.c
++++ b/lib/dump_stack.c
 @@ -73,7 +73,6 @@
  
  	print_worker_info(log_lvl, current);
@@ -16774,8 +16745,8 @@ diff -ruN a/lib/dump_stack.c b/lib/dump_stack.c
  
  /**
 diff -ruN a/tools/Makefile b/tools/Makefile
---- a/tools/Makefile	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/Makefile	2026-12-10 01:22:40.327213600 +0800
+--- a/tools/Makefile
++++ b/tools/Makefile
 @@ -28,7 +28,6 @@
  	@echo '  pci                    - PCI tools'
  	@echo '  perf                   - Linux performance measurement and analysis tool'
@@ -16814,8 +16785,8 @@ diff -ruN a/tools/Makefile b/tools/Makefile
  
  .PHONY: FORCE
 diff -ruN a/tools/perf/trace/beauty/include/uapi/linux/sched.h b/tools/perf/trace/beauty/include/uapi/linux/sched.h
---- a/tools/perf/trace/beauty/include/uapi/linux/sched.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/perf/trace/beauty/include/uapi/linux/sched.h	2026-12-10 01:28:08.945525200 +0800
+--- a/tools/perf/trace/beauty/include/uapi/linux/sched.h
++++ b/tools/perf/trace/beauty/include/uapi/linux/sched.h
 @@ -118,7 +118,7 @@
  /* SCHED_ISO: reserved but not implemented yet */
  #define SCHED_IDLE		5
@@ -16826,14 +16797,14 @@ diff -ruN a/tools/perf/trace/beauty/include/uapi/linux/sched.h b/tools/perf/trac
  /* Can be ORed in to make sure the process is reverted back to SCHED_NORMAL on fork */
  #define SCHED_RESET_ON_FORK     0x40000000
 diff -ruN a/tools/sched_ext/.gitignore b/tools/sched_ext/.gitignore
---- a/tools/sched_ext/.gitignore	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/.gitignore	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/.gitignore
++++ /dev/null
 @@ -1,2 +0,0 @@
 -tools/
 -build/
 diff -ruN a/tools/sched_ext/Makefile b/tools/sched_ext/Makefile
---- a/tools/sched_ext/Makefile	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/Makefile	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/Makefile
++++ /dev/null
 @@ -1,246 +0,0 @@
 -# SPDX-License-Identifier: GPL-2.0
 -# Copyright (c) 2022 Meta Platforms, Inc. and affiliates.
@@ -17082,8 +17053,8 @@ diff -ruN a/tools/sched_ext/Makefile b/tools/sched_ext/Makefile
 -# keep intermediate (.bpf.skel.h, .bpf.o, etc) targets
 -.SECONDARY:
 diff -ruN a/tools/sched_ext/README.md b/tools/sched_ext/README.md
---- a/tools/sched_ext/README.md	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/README.md	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/README.md
++++ /dev/null
 @@ -1,270 +0,0 @@
 -SCHED_EXT EXAMPLE SCHEDULERS
 -============================
@@ -17356,8 +17327,8 @@ diff -ruN a/tools/sched_ext/README.md b/tools/sched_ext/README.md
 -
 -Seeing `llvm: [ OFF ]` here is not an issue. You can safely ignore.
 diff -ruN a/tools/sched_ext/include/bpf-compat/gnu/stubs.h b/tools/sched_ext/include/bpf-compat/gnu/stubs.h
---- a/tools/sched_ext/include/bpf-compat/gnu/stubs.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/include/bpf-compat/gnu/stubs.h	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/include/bpf-compat/gnu/stubs.h
++++ /dev/null
 @@ -1,11 +0,0 @@
 -/*
 - * Dummy gnu/stubs.h. clang can end up including /usr/include/gnu/stubs.h when
@@ -17371,8 +17342,8 @@ diff -ruN a/tools/sched_ext/include/bpf-compat/gnu/stubs.h b/tools/sched_ext/inc
 - * search paths before the system one when building BPF.
 - */
 diff -ruN a/tools/sched_ext/include/scx/common.bpf.h b/tools/sched_ext/include/scx/common.bpf.h
---- a/tools/sched_ext/include/scx/common.bpf.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/include/scx/common.bpf.h	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/include/scx/common.bpf.h
++++ /dev/null
 @@ -1,446 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -17821,8 +17792,8 @@ diff -ruN a/tools/sched_ext/include/scx/common.bpf.h b/tools/sched_ext/include/s
 -
 -#endif	/* __SCX_COMMON_BPF_H */
 diff -ruN a/tools/sched_ext/include/scx/common.h b/tools/sched_ext/include/scx/common.h
---- a/tools/sched_ext/include/scx/common.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/include/scx/common.h	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/include/scx/common.h
++++ /dev/null
 @@ -1,75 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -17900,8 +17871,8 @@ diff -ruN a/tools/sched_ext/include/scx/common.h b/tools/sched_ext/include/scx/c
 -
 -#endif	/* __SCHED_EXT_COMMON_H */
 diff -ruN a/tools/sched_ext/include/scx/compat.bpf.h b/tools/sched_ext/include/scx/compat.bpf.h
---- a/tools/sched_ext/include/scx/compat.bpf.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/include/scx/compat.bpf.h	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/include/scx/compat.bpf.h
++++ /dev/null
 @@ -1,47 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -17951,8 +17922,8 @@ diff -ruN a/tools/sched_ext/include/scx/compat.bpf.h b/tools/sched_ext/include/s
 -
 -#endif	/* __SCX_COMPAT_BPF_H */
 diff -ruN a/tools/sched_ext/include/scx/compat.h b/tools/sched_ext/include/scx/compat.h
---- a/tools/sched_ext/include/scx/compat.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/include/scx/compat.h	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/include/scx/compat.h
++++ /dev/null
 @@ -1,186 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -18141,8 +18112,8 @@ diff -ruN a/tools/sched_ext/include/scx/compat.h b/tools/sched_ext/include/scx/c
 -
 -#endif	/* __SCX_COMPAT_H */
 diff -ruN a/tools/sched_ext/include/scx/user_exit_info.h b/tools/sched_ext/include/scx/user_exit_info.h
---- a/tools/sched_ext/include/scx/user_exit_info.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/include/scx/user_exit_info.h	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/include/scx/user_exit_info.h
++++ /dev/null
 @@ -1,115 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -18260,8 +18231,8 @@ diff -ruN a/tools/sched_ext/include/scx/user_exit_info.h b/tools/sched_ext/inclu
 -#endif	/* __bpf__ */
 -#endif	/* __USER_EXIT_INFO_H */
 diff -ruN a/tools/sched_ext/scx_central.bpf.c b/tools/sched_ext/scx_central.bpf.c
---- a/tools/sched_ext/scx_central.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/scx_central.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/scx_central.bpf.c
++++ /dev/null
 @@ -1,361 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -18625,8 +18596,8 @@ diff -ruN a/tools/sched_ext/scx_central.bpf.c b/tools/sched_ext/scx_central.bpf.
 -	       .exit			= (void *)central_exit,
 -	       .name			= "central");
 diff -ruN a/tools/sched_ext/scx_central.c b/tools/sched_ext/scx_central.c
---- a/tools/sched_ext/scx_central.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/scx_central.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/scx_central.c
++++ /dev/null
 @@ -1,135 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -18764,8 +18735,8 @@ diff -ruN a/tools/sched_ext/scx_central.c b/tools/sched_ext/scx_central.c
 -	return 0;
 -}
 diff -ruN a/tools/sched_ext/scx_flatcg.bpf.c b/tools/sched_ext/scx_flatcg.bpf.c
---- a/tools/sched_ext/scx_flatcg.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/scx_flatcg.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/scx_flatcg.bpf.c
++++ /dev/null
 @@ -1,957 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -19725,8 +19696,8 @@ diff -ruN a/tools/sched_ext/scx_flatcg.bpf.c b/tools/sched_ext/scx_flatcg.bpf.c
 -	       .flags			= SCX_OPS_HAS_CGROUP_WEIGHT | SCX_OPS_ENQ_EXITING,
 -	       .name			= "flatcg");
 diff -ruN a/tools/sched_ext/scx_flatcg.c b/tools/sched_ext/scx_flatcg.c
---- a/tools/sched_ext/scx_flatcg.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/scx_flatcg.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/scx_flatcg.c
++++ /dev/null
 @@ -1,233 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -19962,8 +19933,8 @@ diff -ruN a/tools/sched_ext/scx_flatcg.c b/tools/sched_ext/scx_flatcg.c
 -	return 0;
 -}
 diff -ruN a/tools/sched_ext/scx_flatcg.h b/tools/sched_ext/scx_flatcg.h
---- a/tools/sched_ext/scx_flatcg.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/scx_flatcg.h	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/scx_flatcg.h
++++ /dev/null
 @@ -1,51 +0,0 @@
 -#ifndef __SCX_EXAMPLE_FLATCG_H
 -#define __SCX_EXAMPLE_FLATCG_H
@@ -20017,8 +19988,8 @@ diff -ruN a/tools/sched_ext/scx_flatcg.h b/tools/sched_ext/scx_flatcg.h
 -
 -#endif /* __SCX_EXAMPLE_FLATCG_H */
 diff -ruN a/tools/sched_ext/scx_qmap.bpf.c b/tools/sched_ext/scx_qmap.bpf.c
---- a/tools/sched_ext/scx_qmap.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/scx_qmap.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/scx_qmap.bpf.c
++++ /dev/null
 @@ -1,843 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -20864,8 +20835,8 @@ diff -ruN a/tools/sched_ext/scx_qmap.bpf.c b/tools/sched_ext/scx_qmap.bpf.c
 -	       .timeout_ms		= 5000U,
 -	       .name			= "qmap");
 diff -ruN a/tools/sched_ext/scx_qmap.c b/tools/sched_ext/scx_qmap.c
---- a/tools/sched_ext/scx_qmap.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/scx_qmap.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/scx_qmap.c
++++ /dev/null
 @@ -1,153 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -21021,8 +20992,8 @@ diff -ruN a/tools/sched_ext/scx_qmap.c b/tools/sched_ext/scx_qmap.c
 -	return 0;
 -}
 diff -ruN a/tools/sched_ext/scx_show_state.py b/tools/sched_ext/scx_show_state.py
---- a/tools/sched_ext/scx_show_state.py	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/scx_show_state.py	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/scx_show_state.py
++++ /dev/null
 @@ -1,40 +0,0 @@
 -#!/usr/bin/env drgn
 -#
@@ -21065,8 +21036,8 @@ diff -ruN a/tools/sched_ext/scx_show_state.py b/tools/sched_ext/scx_show_state.p
 -print(f'nr_rejected   : {read_atomic("scx_nr_rejected")}')
 -print(f'enable_seq    : {read_atomic("scx_enable_seq")}')
 diff -ruN a/tools/sched_ext/scx_simple.bpf.c b/tools/sched_ext/scx_simple.bpf.c
---- a/tools/sched_ext/scx_simple.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/scx_simple.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/scx_simple.bpf.c
++++ /dev/null
 @@ -1,156 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -21225,8 +21196,8 @@ diff -ruN a/tools/sched_ext/scx_simple.bpf.c b/tools/sched_ext/scx_simple.bpf.c
 -	       .exit			= (void *)simple_exit,
 -	       .name			= "simple");
 diff -ruN a/tools/sched_ext/scx_simple.c b/tools/sched_ext/scx_simple.c
---- a/tools/sched_ext/scx_simple.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/sched_ext/scx_simple.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/sched_ext/scx_simple.c
++++ /dev/null
 @@ -1,107 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -21336,8 +21307,8 @@ diff -ruN a/tools/sched_ext/scx_simple.c b/tools/sched_ext/scx_simple.c
 -	return 0;
 -}
 diff -ruN a/tools/testing/selftests/Makefile b/tools/testing/selftests/Makefile
---- a/tools/testing/selftests/Makefile	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/Makefile	2026-12-10 01:23:06.124124100 +0800
+--- a/tools/testing/selftests/Makefile
++++ b/tools/testing/selftests/Makefile
 @@ -89,7 +89,6 @@
  TARGETS += rseq
  TARGETS += rtc
@@ -21356,8 +21327,8 @@ diff -ruN a/tools/testing/selftests/Makefile b/tools/testing/selftests/Makefile
  	TMP := $(filter-out $(SKIP_TARGETS), $(TARGETS))
  	override TARGETS := $(TMP)
 diff -ruN a/tools/testing/selftests/sched_ext/.gitignore b/tools/testing/selftests/sched_ext/.gitignore
---- a/tools/testing/selftests/sched_ext/.gitignore	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/.gitignore	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/.gitignore
++++ /dev/null
 @@ -1,6 +0,0 @@
 -*
 -!*.c
@@ -21366,8 +21337,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/.gitignore b/tools/testing/selftes
 -!.gitignore
 -!config
 diff -ruN a/tools/testing/selftests/sched_ext/Makefile b/tools/testing/selftests/sched_ext/Makefile
---- a/tools/testing/selftests/sched_ext/Makefile	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/Makefile	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/Makefile
++++ /dev/null
 @@ -1,211 +0,0 @@
 -# SPDX-License-Identifier: GPL-2.0
 -# Copyright (c) 2022 Meta Platforms, Inc. and affiliates.
@@ -21581,8 +21552,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/Makefile b/tools/testing/selftests
 -
 -.SECONDARY:
 diff -ruN a/tools/testing/selftests/sched_ext/config b/tools/testing/selftests/sched_ext/config
---- a/tools/testing/selftests/sched_ext/config	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/config	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/config
++++ /dev/null
 @@ -1,9 +0,0 @@
 -CONFIG_SCHED_DEBUG=y
 -CONFIG_SCHED_CLASS_EXT=y
@@ -21594,8 +21565,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/config b/tools/testing/selftests/s
 -CONFIG_DEBUG_INFO=y
 -CONFIG_DEBUG_INFO_BTF=y
 diff -ruN a/tools/testing/selftests/sched_ext/create_dsq.bpf.c b/tools/testing/selftests/sched_ext/create_dsq.bpf.c
---- a/tools/testing/selftests/sched_ext/create_dsq.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/create_dsq.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/create_dsq.bpf.c
++++ /dev/null
 @@ -1,58 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -21656,8 +21627,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/create_dsq.bpf.c b/tools/testing/s
 -	.name			= "create_dsq",
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/create_dsq.c b/tools/testing/selftests/sched_ext/create_dsq.c
---- a/tools/testing/selftests/sched_ext/create_dsq.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/create_dsq.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/create_dsq.c
++++ /dev/null
 @@ -1,57 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -21717,8 +21688,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/create_dsq.c b/tools/testing/selft
 -};
 -REGISTER_SCX_TEST(&create_dsq)
 diff -ruN a/tools/testing/selftests/sched_ext/ddsp_bogus_dsq_fail.bpf.c b/tools/testing/selftests/sched_ext/ddsp_bogus_dsq_fail.bpf.c
---- a/tools/testing/selftests/sched_ext/ddsp_bogus_dsq_fail.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/ddsp_bogus_dsq_fail.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/ddsp_bogus_dsq_fail.bpf.c
++++ /dev/null
 @@ -1,42 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -21763,8 +21734,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/ddsp_bogus_dsq_fail.bpf.c b/tools/
 -	.timeout_ms		= 1000U,
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/ddsp_bogus_dsq_fail.c b/tools/testing/selftests/sched_ext/ddsp_bogus_dsq_fail.c
---- a/tools/testing/selftests/sched_ext/ddsp_bogus_dsq_fail.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/ddsp_bogus_dsq_fail.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/ddsp_bogus_dsq_fail.c
++++ /dev/null
 @@ -1,57 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -21824,8 +21795,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/ddsp_bogus_dsq_fail.c b/tools/test
 -};
 -REGISTER_SCX_TEST(&ddsp_bogus_dsq_fail)
 diff -ruN a/tools/testing/selftests/sched_ext/ddsp_vtimelocal_fail.bpf.c b/tools/testing/selftests/sched_ext/ddsp_vtimelocal_fail.bpf.c
---- a/tools/testing/selftests/sched_ext/ddsp_vtimelocal_fail.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/ddsp_vtimelocal_fail.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/ddsp_vtimelocal_fail.bpf.c
++++ /dev/null
 @@ -1,39 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -21867,8 +21838,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/ddsp_vtimelocal_fail.bpf.c b/tools
 -	.timeout_ms		= 1000U,
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/ddsp_vtimelocal_fail.c b/tools/testing/selftests/sched_ext/ddsp_vtimelocal_fail.c
---- a/tools/testing/selftests/sched_ext/ddsp_vtimelocal_fail.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/ddsp_vtimelocal_fail.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/ddsp_vtimelocal_fail.c
++++ /dev/null
 @@ -1,56 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -21927,8 +21898,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/ddsp_vtimelocal_fail.c b/tools/tes
 -};
 -REGISTER_SCX_TEST(&ddsp_vtimelocal_fail)
 diff -ruN a/tools/testing/selftests/sched_ext/dsp_local_on.bpf.c b/tools/testing/selftests/sched_ext/dsp_local_on.bpf.c
---- a/tools/testing/selftests/sched_ext/dsp_local_on.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/dsp_local_on.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/dsp_local_on.bpf.c
++++ /dev/null
 @@ -1,68 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -21999,8 +21970,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/dsp_local_on.bpf.c b/tools/testing
 -	.timeout_ms		= 1000U,
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/dsp_local_on.c b/tools/testing/selftests/sched_ext/dsp_local_on.c
---- a/tools/testing/selftests/sched_ext/dsp_local_on.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/dsp_local_on.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/dsp_local_on.c
++++ /dev/null
 @@ -1,59 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22062,8 +22033,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/dsp_local_on.c b/tools/testing/sel
 -};
 -REGISTER_SCX_TEST(&dsp_local_on)
 diff -ruN a/tools/testing/selftests/sched_ext/enq_last_no_enq_fails.bpf.c b/tools/testing/selftests/sched_ext/enq_last_no_enq_fails.bpf.c
---- a/tools/testing/selftests/sched_ext/enq_last_no_enq_fails.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/enq_last_no_enq_fails.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/enq_last_no_enq_fails.bpf.c
++++ /dev/null
 @@ -1,29 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22095,8 +22066,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/enq_last_no_enq_fails.bpf.c b/tool
 -	.timeout_ms		= 1000U,
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/enq_last_no_enq_fails.c b/tools/testing/selftests/sched_ext/enq_last_no_enq_fails.c
---- a/tools/testing/selftests/sched_ext/enq_last_no_enq_fails.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/enq_last_no_enq_fails.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/enq_last_no_enq_fails.c
++++ /dev/null
 @@ -1,64 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22163,8 +22134,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/enq_last_no_enq_fails.c b/tools/te
 -};
 -REGISTER_SCX_TEST(&enq_last_no_enq_fails)
 diff -ruN a/tools/testing/selftests/sched_ext/enq_select_cpu_fails.bpf.c b/tools/testing/selftests/sched_ext/enq_select_cpu_fails.bpf.c
---- a/tools/testing/selftests/sched_ext/enq_select_cpu_fails.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/enq_select_cpu_fails.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/enq_select_cpu_fails.bpf.c
++++ /dev/null
 @@ -1,43 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22210,8 +22181,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/enq_select_cpu_fails.bpf.c b/tools
 -	.timeout_ms		= 1000U,
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/enq_select_cpu_fails.c b/tools/testing/selftests/sched_ext/enq_select_cpu_fails.c
---- a/tools/testing/selftests/sched_ext/enq_select_cpu_fails.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/enq_select_cpu_fails.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/enq_select_cpu_fails.c
++++ /dev/null
 @@ -1,61 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22275,8 +22246,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/enq_select_cpu_fails.c b/tools/tes
 -};
 -REGISTER_SCX_TEST(&enq_select_cpu_fails)
 diff -ruN a/tools/testing/selftests/sched_ext/exit.bpf.c b/tools/testing/selftests/sched_ext/exit.bpf.c
---- a/tools/testing/selftests/sched_ext/exit.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/exit.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/exit.bpf.c
++++ /dev/null
 @@ -1,86 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22365,8 +22336,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/exit.bpf.c b/tools/testing/selftes
 -	.timeout_ms		= 1000U,
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/exit.c b/tools/testing/selftests/sched_ext/exit.c
---- a/tools/testing/selftests/sched_ext/exit.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/exit.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/exit.c
++++ /dev/null
 @@ -1,63 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22432,8 +22403,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/exit.c b/tools/testing/selftests/s
 -};
 -REGISTER_SCX_TEST(&exit_test)
 diff -ruN a/tools/testing/selftests/sched_ext/exit_test.h b/tools/testing/selftests/sched_ext/exit_test.h
---- a/tools/testing/selftests/sched_ext/exit_test.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/exit_test.h	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/exit_test.h
++++ /dev/null
 @@ -1,20 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22456,8 +22427,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/exit_test.h b/tools/testing/selfte
 -
 -#endif  // # __EXIT_TEST_H__
 diff -ruN a/tools/testing/selftests/sched_ext/hotplug.bpf.c b/tools/testing/selftests/sched_ext/hotplug.bpf.c
---- a/tools/testing/selftests/sched_ext/hotplug.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/hotplug.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/hotplug.bpf.c
++++ /dev/null
 @@ -1,61 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22521,8 +22492,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/hotplug.bpf.c b/tools/testing/self
 -	.timeout_ms		= 1000U,
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/hotplug.c b/tools/testing/selftests/sched_ext/hotplug.c
---- a/tools/testing/selftests/sched_ext/hotplug.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/hotplug.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/hotplug.c
++++ /dev/null
 @@ -1,168 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22693,8 +22664,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/hotplug.c b/tools/testing/selftest
 -};
 -REGISTER_SCX_TEST(&hotplug_test)
 diff -ruN a/tools/testing/selftests/sched_ext/hotplug_test.h b/tools/testing/selftests/sched_ext/hotplug_test.h
---- a/tools/testing/selftests/sched_ext/hotplug_test.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/hotplug_test.h	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/hotplug_test.h
++++ /dev/null
 @@ -1,15 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22712,8 +22683,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/hotplug_test.h b/tools/testing/sel
 -
 -#endif  // # __HOTPLUG_TEST_H__
 diff -ruN a/tools/testing/selftests/sched_ext/init_enable_count.bpf.c b/tools/testing/selftests/sched_ext/init_enable_count.bpf.c
---- a/tools/testing/selftests/sched_ext/init_enable_count.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/init_enable_count.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/init_enable_count.bpf.c
++++ /dev/null
 @@ -1,53 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22769,8 +22740,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/init_enable_count.bpf.c b/tools/te
 -	.name		= "init_enable_count",
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/init_enable_count.c b/tools/testing/selftests/sched_ext/init_enable_count.c
---- a/tools/testing/selftests/sched_ext/init_enable_count.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/init_enable_count.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/init_enable_count.c
++++ /dev/null
 @@ -1,166 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -22939,8 +22910,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/init_enable_count.c b/tools/testin
 -};
 -REGISTER_SCX_TEST(&init_enable_count)
 diff -ruN a/tools/testing/selftests/sched_ext/maximal.bpf.c b/tools/testing/selftests/sched_ext/maximal.bpf.c
---- a/tools/testing/selftests/sched_ext/maximal.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/maximal.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/maximal.bpf.c
++++ /dev/null
 @@ -1,166 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23109,8 +23080,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/maximal.bpf.c b/tools/testing/self
 -	.name			= "maximal",
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/maximal.c b/tools/testing/selftests/sched_ext/maximal.c
---- a/tools/testing/selftests/sched_ext/maximal.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/maximal.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/maximal.c
++++ /dev/null
 @@ -1,51 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23164,8 +23135,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/maximal.c b/tools/testing/selftest
 -};
 -REGISTER_SCX_TEST(&maximal)
 diff -ruN a/tools/testing/selftests/sched_ext/maybe_null.bpf.c b/tools/testing/selftests/sched_ext/maybe_null.bpf.c
---- a/tools/testing/selftests/sched_ext/maybe_null.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/maybe_null.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/maybe_null.bpf.c
++++ /dev/null
 @@ -1,36 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23204,8 +23175,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/maybe_null.bpf.c b/tools/testing/s
 -	.name			= "minimal",
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/maybe_null.c b/tools/testing/selftests/sched_ext/maybe_null.c
---- a/tools/testing/selftests/sched_ext/maybe_null.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/maybe_null.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/maybe_null.c
++++ /dev/null
 @@ -1,49 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23257,8 +23228,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/maybe_null.c b/tools/testing/selft
 -};
 -REGISTER_SCX_TEST(&maybe_null)
 diff -ruN a/tools/testing/selftests/sched_ext/maybe_null_fail_dsp.bpf.c b/tools/testing/selftests/sched_ext/maybe_null_fail_dsp.bpf.c
---- a/tools/testing/selftests/sched_ext/maybe_null_fail_dsp.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/maybe_null_fail_dsp.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/maybe_null_fail_dsp.bpf.c
++++ /dev/null
 @@ -1,25 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23286,8 +23257,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/maybe_null_fail_dsp.bpf.c b/tools/
 -	.name			= "maybe_null_fail_dispatch",
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/maybe_null_fail_yld.bpf.c b/tools/testing/selftests/sched_ext/maybe_null_fail_yld.bpf.c
---- a/tools/testing/selftests/sched_ext/maybe_null_fail_yld.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/maybe_null_fail_yld.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/maybe_null_fail_yld.bpf.c
++++ /dev/null
 @@ -1,28 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23318,8 +23289,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/maybe_null_fail_yld.bpf.c b/tools/
 -	.name			= "maybe_null_fail_yield",
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/minimal.bpf.c b/tools/testing/selftests/sched_ext/minimal.bpf.c
---- a/tools/testing/selftests/sched_ext/minimal.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/minimal.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/minimal.bpf.c
++++ /dev/null
 @@ -1,21 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23343,8 +23314,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/minimal.bpf.c b/tools/testing/self
 -	.name			= "minimal",
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/minimal.c b/tools/testing/selftests/sched_ext/minimal.c
---- a/tools/testing/selftests/sched_ext/minimal.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/minimal.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/minimal.c
++++ /dev/null
 @@ -1,58 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23405,8 +23376,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/minimal.c b/tools/testing/selftest
 -};
 -REGISTER_SCX_TEST(&minimal)
 diff -ruN a/tools/testing/selftests/sched_ext/prog_run.bpf.c b/tools/testing/selftests/sched_ext/prog_run.bpf.c
---- a/tools/testing/selftests/sched_ext/prog_run.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/prog_run.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/prog_run.bpf.c
++++ /dev/null
 @@ -1,33 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23442,8 +23413,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/prog_run.bpf.c b/tools/testing/sel
 -	.name			= "prog_run",
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/prog_run.c b/tools/testing/selftests/sched_ext/prog_run.c
---- a/tools/testing/selftests/sched_ext/prog_run.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/prog_run.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/prog_run.c
++++ /dev/null
 @@ -1,78 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23524,8 +23495,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/prog_run.c b/tools/testing/selftes
 -};
 -REGISTER_SCX_TEST(&prog_run)
 diff -ruN a/tools/testing/selftests/sched_ext/reload_loop.c b/tools/testing/selftests/sched_ext/reload_loop.c
---- a/tools/testing/selftests/sched_ext/reload_loop.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/reload_loop.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/reload_loop.c
++++ /dev/null
 @@ -1,75 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23603,8 +23574,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/reload_loop.c b/tools/testing/self
 -};
 -REGISTER_SCX_TEST(&reload_loop)
 diff -ruN a/tools/testing/selftests/sched_ext/runner.c b/tools/testing/selftests/sched_ext/runner.c
---- a/tools/testing/selftests/sched_ext/runner.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/runner.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/runner.c
++++ /dev/null
 @@ -1,201 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23808,8 +23779,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/runner.c b/tools/testing/selftests
 -	__scx_tests[__scx_num_tests++] = *test;
 -}
 diff -ruN a/tools/testing/selftests/sched_ext/scx_test.h b/tools/testing/selftests/sched_ext/scx_test.h
---- a/tools/testing/selftests/sched_ext/scx_test.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/scx_test.h	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/scx_test.h
++++ /dev/null
 @@ -1,131 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23943,8 +23914,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/scx_test.h b/tools/testing/selftes
 -
 -#endif  // # __SCX_TEST_H__
 diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dfl.bpf.c b/tools/testing/selftests/sched_ext/select_cpu_dfl.bpf.c
---- a/tools/testing/selftests/sched_ext/select_cpu_dfl.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/select_cpu_dfl.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/select_cpu_dfl.bpf.c
++++ /dev/null
 @@ -1,40 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -23987,8 +23958,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dfl.bpf.c b/tools/testi
 -	.name			= "select_cpu_dfl",
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dfl.c b/tools/testing/selftests/sched_ext/select_cpu_dfl.c
---- a/tools/testing/selftests/sched_ext/select_cpu_dfl.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/select_cpu_dfl.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/select_cpu_dfl.c
++++ /dev/null
 @@ -1,72 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24063,8 +24034,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dfl.c b/tools/testing/s
 -};
 -REGISTER_SCX_TEST(&select_cpu_dfl)
 diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dfl_nodispatch.bpf.c b/tools/testing/selftests/sched_ext/select_cpu_dfl_nodispatch.bpf.c
---- a/tools/testing/selftests/sched_ext/select_cpu_dfl_nodispatch.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/select_cpu_dfl_nodispatch.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/select_cpu_dfl_nodispatch.bpf.c
++++ /dev/null
 @@ -1,89 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24156,8 +24127,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dfl_nodispatch.bpf.c b/
 -	.name			= "select_cpu_dfl_nodispatch",
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dfl_nodispatch.c b/tools/testing/selftests/sched_ext/select_cpu_dfl_nodispatch.c
---- a/tools/testing/selftests/sched_ext/select_cpu_dfl_nodispatch.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/select_cpu_dfl_nodispatch.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/select_cpu_dfl_nodispatch.c
++++ /dev/null
 @@ -1,72 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24232,8 +24203,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dfl_nodispatch.c b/tool
 -};
 -REGISTER_SCX_TEST(&select_cpu_dfl_nodispatch)
 diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dispatch.bpf.c b/tools/testing/selftests/sched_ext/select_cpu_dispatch.bpf.c
---- a/tools/testing/selftests/sched_ext/select_cpu_dispatch.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/select_cpu_dispatch.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/select_cpu_dispatch.bpf.c
++++ /dev/null
 @@ -1,41 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24277,8 +24248,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dispatch.bpf.c b/tools/
 -	.timeout_ms		= 1000U,
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dispatch.c b/tools/testing/selftests/sched_ext/select_cpu_dispatch.c
---- a/tools/testing/selftests/sched_ext/select_cpu_dispatch.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/select_cpu_dispatch.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/select_cpu_dispatch.c
++++ /dev/null
 @@ -1,70 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24351,8 +24322,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dispatch.c b/tools/test
 -};
 -REGISTER_SCX_TEST(&select_cpu_dispatch)
 diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dispatch_bad_dsq.bpf.c b/tools/testing/selftests/sched_ext/select_cpu_dispatch_bad_dsq.bpf.c
---- a/tools/testing/selftests/sched_ext/select_cpu_dispatch_bad_dsq.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/select_cpu_dispatch_bad_dsq.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/select_cpu_dispatch_bad_dsq.bpf.c
++++ /dev/null
 @@ -1,37 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24392,8 +24363,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dispatch_bad_dsq.bpf.c 
 -	.timeout_ms		= 1000U,
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dispatch_bad_dsq.c b/tools/testing/selftests/sched_ext/select_cpu_dispatch_bad_dsq.c
---- a/tools/testing/selftests/sched_ext/select_cpu_dispatch_bad_dsq.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/select_cpu_dispatch_bad_dsq.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/select_cpu_dispatch_bad_dsq.c
++++ /dev/null
 @@ -1,56 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24452,8 +24423,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dispatch_bad_dsq.c b/to
 -};
 -REGISTER_SCX_TEST(&select_cpu_dispatch_bad_dsq)
 diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dispatch_dbl_dsp.bpf.c b/tools/testing/selftests/sched_ext/select_cpu_dispatch_dbl_dsp.bpf.c
---- a/tools/testing/selftests/sched_ext/select_cpu_dispatch_dbl_dsp.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/select_cpu_dispatch_dbl_dsp.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/select_cpu_dispatch_dbl_dsp.bpf.c
++++ /dev/null
 @@ -1,38 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24494,8 +24465,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dispatch_dbl_dsp.bpf.c 
 -	.timeout_ms		= 1000U,
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dispatch_dbl_dsp.c b/tools/testing/selftests/sched_ext/select_cpu_dispatch_dbl_dsp.c
---- a/tools/testing/selftests/sched_ext/select_cpu_dispatch_dbl_dsp.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/select_cpu_dispatch_dbl_dsp.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/select_cpu_dispatch_dbl_dsp.c
++++ /dev/null
 @@ -1,56 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24554,8 +24525,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_dispatch_dbl_dsp.c b/to
 -};
 -REGISTER_SCX_TEST(&select_cpu_dispatch_dbl_dsp)
 diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_vtime.bpf.c b/tools/testing/selftests/sched_ext/select_cpu_vtime.bpf.c
---- a/tools/testing/selftests/sched_ext/select_cpu_vtime.bpf.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/select_cpu_vtime.bpf.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/select_cpu_vtime.bpf.c
++++ /dev/null
 @@ -1,92 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24650,8 +24621,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_vtime.bpf.c b/tools/tes
 -	.timeout_ms		= 1000U,
 -};
 diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_vtime.c b/tools/testing/selftests/sched_ext/select_cpu_vtime.c
---- a/tools/testing/selftests/sched_ext/select_cpu_vtime.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/select_cpu_vtime.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/select_cpu_vtime.c
++++ /dev/null
 @@ -1,59 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24713,8 +24684,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/select_cpu_vtime.c b/tools/testing
 -};
 -REGISTER_SCX_TEST(&select_cpu_vtime)
 diff -ruN a/tools/testing/selftests/sched_ext/test_example.c b/tools/testing/selftests/sched_ext/test_example.c
---- a/tools/testing/selftests/sched_ext/test_example.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/test_example.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/test_example.c
++++ /dev/null
 @@ -1,49 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24766,8 +24737,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/test_example.c b/tools/testing/sel
 -};
 -REGISTER_SCX_TEST(&example)
 diff -ruN a/tools/testing/selftests/sched_ext/util.c b/tools/testing/selftests/sched_ext/util.c
---- a/tools/testing/selftests/sched_ext/util.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/util.c	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/util.c
++++ /dev/null
 @@ -1,71 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24841,8 +24812,8 @@ diff -ruN a/tools/testing/selftests/sched_ext/util.c b/tools/testing/selftests/s
 -	return 0;
 -}
 diff -ruN a/tools/testing/selftests/sched_ext/util.h b/tools/testing/selftests/sched_ext/util.h
---- a/tools/testing/selftests/sched_ext/util.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/tools/testing/selftests/sched_ext/util.h	1970-01-01 08:00:00.000000000 +0800
+--- a/tools/testing/selftests/sched_ext/util.h
++++ /dev/null
 @@ -1,13 +0,0 @@
 -/* SPDX-License-Identifier: GPL-2.0 */
 -/*
@@ -24857,3 +24828,40 @@ diff -ruN a/tools/testing/selftests/sched_ext/util.h b/tools/testing/selftests/s
 -int file_write_long(const char *path, long val);
 -
 -#endif // __SCX_TEST_H__
+diff -ruN a/drivers/cpufreq/cpufreq.c b/drivers/cpufreq/cpufreq.c
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -2735,6 +2735,20 @@
+ }
+ EXPORT_TRACEPOINT_SYMBOL_GPL(cpu_frequency_limits);
+ 
++#ifdef CONFIG_HMBIRD_SCHED
++int cpufreq_set_governor(struct cpufreq_policy *policy, const char *name)
++{
++	ssize_t ret;
++
++	down_write(&policy->rwsem);
++	ret = policy_is_inactive(policy) ? -EBUSY :
++		store_scaling_governor(policy, name, strlen(name));
++	up_write(&policy->rwsem);
++
++	return ret < 0 ? ret : 0;
++}
++#endif
++
+ /**
+  * cpufreq_update_policy - Re-evaluate an existing cpufreq policy.
+  * @cpu: CPU to re-evaluate the policy for.
+diff -ruN a/include/linux/cpufreq.h b/include/linux/cpufreq.h
+--- a/include/linux/cpufreq.h
++++ b/include/linux/cpufreq.h
+@@ -235,6 +235,9 @@
+ struct cpufreq_policy *cpufreq_cpu_acquire(unsigned int cpu);
+ void cpufreq_cpu_release(struct cpufreq_policy *policy);
+ int cpufreq_get_policy(struct cpufreq_policy *policy, unsigned int cpu);
++#ifdef CONFIG_HMBIRD_SCHED
++int cpufreq_set_governor(struct cpufreq_policy *policy, const char *name);
++#endif
+ void refresh_frequency_limits(struct cpufreq_policy *policy);
+ void cpufreq_update_policy(unsigned int cpu);
+ void cpufreq_update_limits(unsigned int cpu);

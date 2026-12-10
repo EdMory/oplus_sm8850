@@ -656,8 +656,8 @@ diff -ruN a/include/linux/sched/ext.h b/include/linux/sched/ext.h
 -#endif	/* _LINUX_SCHED_EXT_H */
 diff -ruN a/include/linux/sched/hmbird.h b/include/linux/sched/hmbird.h
 --- a/include/linux/sched/hmbird.h	1970-01-01 08:00:00.000000000 +0800
-+++ b/include/linux/sched/hmbird.h	2026-12-10 03:57:41.057288800 +0800
-@@ -0,0 +1,149 @@
++++ b/include/linux/sched/hmbird.h	2026-12-10 10:29:16.399061400 +0800
+@@ -0,0 +1,153 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef _LINUX_SCHED_HMBIRD_H
 +#define _LINUX_SCHED_HMBIRD_H
@@ -672,8 +672,12 @@ diff -ruN a/include/linux/sched/hmbird.h b/include/linux/sched/hmbird.h
 +#define HMBIRD_TS_IDX 1
 +#define HMBIRD_RQ_IDX 15
 +#define HMBIRD_OPS_IDX 14
++#ifndef TOP_TASK_SHIFT
 +#define TOP_TASK_SHIFT 8
++#endif
++#ifndef TOP_TASK_BITS_MASK
 +#define TOP_TASK_BITS_MASK ((1U << TOP_TASK_SHIFT) - 1)
++#endif
 +#define RAVG_HIST_SIZE 5
 +#define MAX_GLOBAL_DSQS 10
 +#define NUMS_CGROUP_KINDS 512
@@ -1250,7 +1254,7 @@ diff -ruN a/kernel/sched/build_policy.c b/kernel/sched/build_policy.c
  #include "syscalls.c"
 diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
 --- a/kernel/sched/core.c	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/sched/core.c	2026-12-10 04:02:06.429243000 +0800
++++ b/kernel/sched/core.c	2026-12-10 10:36:09.694353300 +0800
 @@ -98,6 +98,12 @@
  #include "../smpboot.h"
  #include "../locking/mutex.h"
@@ -1351,15 +1355,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  void check_class_changing(struct rq *rq, struct task_struct *p,
  			  const struct sched_class *prev_class)
  {
-@@ -2352,6 +2386,7 @@
- 
- 	return 0;
- }
-+#endif
- 
- static __always_inline
- int task_state_match(struct task_struct *p, unsigned int state)
-@@ -4486,14 +4521,11 @@
+@@ -4486,14 +4520,11 @@
  
  static inline bool ttwu_queue_cond(struct task_struct *p, int cpu)
  {
@@ -1378,7 +1374,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  #ifdef CONFIG_SMP
  	if (p->sched_class == &stop_sched_class)
-@@ -5099,10 +5131,6 @@
+@@ -5099,10 +5130,6 @@
  	p->rt.on_rq		= 0;
  	p->rt.on_list		= 0;
  
@@ -1389,7 +1385,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  #ifdef CONFIG_PREEMPT_NOTIFIERS
  	INIT_HLIST_HEAD(&p->preempt_notifiers);
  #endif
-@@ -5305,7 +5333,9 @@
+@@ -5305,7 +5332,9 @@
   */
  int sched_fork(unsigned long clone_flags, struct task_struct *p)
  {
@@ -1400,7 +1396,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	trace_android_rvh_sched_fork(p);
  
-@@ -5349,22 +5379,28 @@
+@@ -5349,22 +5378,28 @@
  		p->sched_reset_on_fork = 0;
  	}
  
@@ -1441,7 +1437,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	init_entity_runnable_average(&p->se);
  	trace_android_rvh_finish_prio_fork(p);
-@@ -5383,6 +5419,11 @@
+@@ -5383,6 +5418,11 @@
  	RB_CLEAR_NODE(&p->pushable_dl_tasks);
  #endif
  	return 0;
@@ -1453,7 +1449,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  int sched_cgroup_fork(struct task_struct *p, struct kernel_clone_args *kargs)
-@@ -5413,18 +5454,15 @@
+@@ -5413,18 +5453,15 @@
  		p->sched_class->task_fork(p);
  	raw_spin_unlock_irqrestore(&p->pi_lock, flags);
  
@@ -1476,7 +1472,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  unsigned long to_ratio(u64 period, u64 runtime)
-@@ -6306,10 +6344,13 @@
+@@ -6306,10 +6343,13 @@
  	calc_global_load_tick(rq);
  	sched_core_tick(rq);
  	task_tick_mm_cid(rq, donor);
@@ -1492,7 +1488,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	if (sched_feat(LATENCY_WARN) && resched_latency)
  		resched_latency_warn(cpu, resched_latency);
  
-@@ -6319,11 +6360,15 @@
+@@ -6319,11 +6359,15 @@
  		wq_worker_tick(donor);
  
  #ifdef CONFIG_SMP
@@ -1509,7 +1505,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	trace_android_vh_scheduler_tick(rq);
  }
-@@ -6625,17 +6670,9 @@
+@@ -6625,17 +6669,9 @@
  	const struct sched_class *start_class = prev->sched_class;
  	const struct sched_class *class;
  
@@ -1530,7 +1526,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  #endif
  
  	/*
-@@ -6663,8 +6700,10 @@
+@@ -6663,8 +6699,10 @@
  
  	rq->dl_server = NULL;
  
@@ -1542,7 +1538,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	/*
  	 * Optimization: we know that if all tasks are in the fair class we can
-@@ -6694,8 +6733,12 @@
+@@ -6694,8 +6732,12 @@
  	for_each_active_class(class) {
  		if (class->pick_next_task) {
  			p = class->pick_next_task(rq, prev);
@@ -1556,7 +1552,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  		} else {
  			p = class->pick_task(rq);
  			if (p) {
-@@ -7775,7 +7818,11 @@
+@@ -7775,7 +7817,11 @@
  	prev_state = READ_ONCE(prev->__state);
  	if (sched_mode == SM_IDLE) {
  		/* SCX must consult the BPF scheduler to tell if rq is empty */
@@ -1569,7 +1565,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  			next = prev;
  			goto picked;
  		}
-@@ -7870,6 +7917,9 @@
+@@ -7870,6 +7916,9 @@
  					     prev->se.sched_delayed);
  
  		trace_sched_switch(preempt, prev, next, prev_state);
@@ -1579,7 +1575,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  		if (block && (prev_state & TASK_UNINTERRUPTIBLE)
  			&& trace_sched_blocked_reason_enabled()) {
-@@ -8227,27 +8277,17 @@
+@@ -8227,27 +8276,17 @@
  
  const struct sched_class *__setscheduler_class(int policy, int prio)
  {
@@ -1610,7 +1606,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	return &fair_sched_class;
  }
  
-@@ -8359,7 +8399,6 @@
+@@ -8359,7 +8398,6 @@
  	if (prev_class != next_class && p->se.sched_delayed)
  		dequeue_task(rq, p, DEQUEUE_SLEEP | DEQUEUE_DELAYED | DEQUEUE_NOCLOCK);
  
@@ -1618,7 +1614,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	queued = task_on_rq_queued(p);
  	running = task_current_donor(rq, p);
  	if (queued)
-@@ -8821,7 +8860,6 @@
+@@ -8821,7 +8859,6 @@
  
  	print_worker_info(KERN_INFO, p);
  	print_stop_info(KERN_INFO, p);
@@ -1626,7 +1622,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	trace_android_vh_sched_show_task(p);
  	show_stack(p, NULL, KERN_INFO);
  	put_task_stack(p);
-@@ -9348,7 +9386,9 @@
+@@ -9348,7 +9385,9 @@
  		cpuset_cpu_active();
  	}
  
@@ -1637,7 +1633,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	/*
  	 * Put the rq online, if not already. This happens:
-@@ -9399,7 +9439,9 @@
+@@ -9399,7 +9438,9 @@
  
  	sched_set_rq_offline(rq, cpu);
  
@@ -1648,7 +1644,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	/*
  	 * When going down, decrement the number of cores with SMT present.
-@@ -9598,9 +9640,9 @@
+@@ -9598,9 +9639,9 @@
  	BUG_ON(!sched_class_above(&dl_sched_class, &rt_sched_class));
  	BUG_ON(!sched_class_above(&rt_sched_class, &fair_sched_class));
  	BUG_ON(!sched_class_above(&fair_sched_class, &idle_sched_class));
@@ -1661,7 +1657,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  #endif
  
  	wait_bit_init();
-@@ -9624,9 +9666,6 @@
+@@ -9624,9 +9665,6 @@
  		root_task_group.shares = ROOT_TASK_GROUP_LOAD;
  		init_cfs_bandwidth(&root_task_group.cfs_bandwidth, NULL);
  #endif /* CONFIG_FAIR_GROUP_SCHED */
@@ -1671,7 +1667,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  #ifdef CONFIG_RT_GROUP_SCHED
  		root_task_group.rt_se = (struct sched_rt_entity **)ptr;
  		ptr += nr_cpu_ids * sizeof(void **);
-@@ -9779,7 +9818,9 @@
+@@ -9779,7 +9817,9 @@
  	balance_push_set(smp_processor_id(), false);
  #endif
  	init_sched_fair_class();
@@ -1682,7 +1678,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	psi_init();
  
-@@ -10067,7 +10108,6 @@
+@@ -10067,7 +10107,6 @@
  	if (!alloc_rt_sched_group(tg, parent))
  		goto err;
  
@@ -1690,7 +1686,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  	alloc_uclamp_sched_group(tg, parent);
  
  	return tg;
-@@ -10181,8 +10221,6 @@
+@@ -10181,8 +10220,6 @@
  		put_prev_task(rq, tsk);
  
  	sched_change_group(tsk);
@@ -1699,7 +1695,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	if (queued)
  		enqueue_task(rq, tsk, queue_flags);
-@@ -10225,9 +10263,11 @@
+@@ -10225,9 +10262,11 @@
  	struct task_group *parent = css_tg(css->parent);
  	int ret;
  
@@ -1712,7 +1708,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	if (parent)
  		sched_online_group(tg, parent);
-@@ -10247,7 +10287,7 @@
+@@ -10247,7 +10286,7 @@
  {
  	struct task_group *tg = css_tg(css);
  
@@ -1721,7 +1717,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  static void cpu_cgroup_css_released(struct cgroup_subsys_state *css)
-@@ -10280,25 +10320,41 @@
+@@ -10280,7 +10319,31 @@
  			return -EINVAL;
  	}
  #endif
@@ -1745,11 +1741,16 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
 +		hmbird_set_sched_prop(p, SCHED_PROP_DEADLINE_LEVEL2);
 +	else if (!strcmp(cgrp->kn->name, "multimedia"))
 +		hmbird_set_sched_prop(p, SCHED_PROP_DEADLINE_LEVEL1);
- }
++}
 +#endif
++
++static void cpu_cgroup_cancel_attach(struct cgroup_taskset *tset)
++{
++	(void)tset;
+ }
  
  static void cpu_cgroup_attach(struct cgroup_taskset *tset)
- {
+@@ -10288,17 +10351,14 @@
  	struct task_struct *task;
  	struct cgroup_subsys_state *css;
  
@@ -1772,7 +1773,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  #ifdef CONFIG_UCLAMP_TASK_GROUP
-@@ -10502,22 +10558,16 @@
+@@ -10502,22 +10562,16 @@
  #ifdef CONFIG_FAIR_GROUP_SCHED
  	return scale_load_down(tg->shares);
  #else
@@ -1797,7 +1798,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  static u64 cpu_shares_read_u64(struct cgroup_subsys_state *css,
-@@ -10908,16 +10958,53 @@
+@@ -10908,16 +10962,53 @@
  static int cpu_idle_write_s64(struct cgroup_subsys_state *css,
  				struct cftype *cft, s64 idle)
  {
@@ -1856,7 +1857,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  #ifdef CONFIG_GROUP_SCHED_WEIGHT
  	{
  		.name = "shares",
-@@ -11046,17 +11133,13 @@
+@@ -11046,17 +11137,13 @@
  				struct cftype *cft, u64 cgrp_weight)
  {
  	unsigned long weight;
@@ -1875,7 +1876,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  
  static s64 cpu_weight_nice_read_s64(struct cgroup_subsys_state *css,
-@@ -11081,7 +11164,7 @@
+@@ -11081,7 +11168,7 @@
  				     struct cftype *cft, s64 nice)
  {
  	unsigned long weight;
@@ -1884,7 +1885,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  
  	if (nice < MIN_NICE || nice > MAX_NICE)
  		return -ERANGE;
-@@ -11090,11 +11173,7 @@
+@@ -11090,11 +11177,7 @@
  	idx = array_index_nospec(idx, 40);
  	weight = sched_prio_to_weight[idx];
  
@@ -1897,7 +1898,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
  }
  #endif /* CONFIG_GROUP_SCHED_WEIGHT */
  
-@@ -11818,37 +11897,4 @@
+@@ -11818,37 +11901,4 @@
  }
  #endif
  
@@ -1906,7 +1907,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
 -			    struct sched_enq_and_set_ctx *ctx)
 -{
 -	struct rq *rq = task_rq(p);
- 
+-
 -	lockdep_assert_rq_held(rq);
 -
 -	*ctx = (struct sched_enq_and_set_ctx){
@@ -1928,7 +1929,7 @@ diff -ruN a/kernel/sched/core.c b/kernel/sched/core.c
 -	struct rq *rq = task_rq(ctx->p);
 -
 -	lockdep_assert_rq_held(rq);
--
+ 
 -	if (ctx->queued)
 -		enqueue_task(rq, ctx->p, ctx->queue_flags | ENQUEUE_NOCLOCK);
 -	if (ctx->running)
@@ -16067,8 +16068,8 @@ diff -ruN a/kernel/sched/hmbird/slim.h b/kernel/sched/hmbird/slim.h
 +#endif
 diff -ruN a/kernel/sched/hmbird.h b/kernel/sched/hmbird.h
 --- a/kernel/sched/hmbird.h	1970-01-01 08:00:00.000000000 +0800
-+++ b/kernel/sched/hmbird.h	2026-12-10 07:53:48.193289200 +0800
-@@ -0,0 +1,383 @@
++++ b/kernel/sched/hmbird.h	2026-12-10 10:35:34.916901000 +0800
+@@ -0,0 +1,378 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * HMBIRD scheduler class
@@ -16113,7 +16114,6 @@ diff -ruN a/kernel/sched/hmbird.h b/kernel/sched/hmbird.h
 +#define	DEBUG_INFO_TRACE	(1 << 1)
 +#define DEBUG_INFO_SYSTRACE	(1 << 2)
 +
-+#define NUMS_CGROUP_KINDS	(512)
 +#define SLIM_FOR_SGAME		(1 << 0)
 +#define SLIM_FOR_GENSHIN	(1 << 1)
 +
@@ -16123,11 +16123,7 @@ diff -ruN a/kernel/sched/hmbird.h b/kernel/sched/hmbird.h
 +#define MAX_KEY_THREAD_RECORD		(1 << 3)
 +#endif /* MAX_TASK_NR */
 +
-+#define TOP_TASK_SHIFT				(8)
 +#define TOP_TASK_MAX				(1 << TOP_TASK_SHIFT)
-+#ifndef TOP_TASK_BITS_MASK
-+#define	TOP_TASK_BITS_MASK			(TOP_TASK_MAX - 1)
-+#endif /* TOP_TASK_BITS_MASK */
 +
 +extern struct md_info_t *md_info;
 +void hmbird_exceps_update(struct md_info_t *info, int id, unsigned long now);
@@ -16488,7 +16484,7 @@ diff -ruN a/kernel/sched/idle.c b/kernel/sched/idle.c
  
 diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
 --- a/kernel/sched/sched.h	2026-09-17 12:21:32.000000000 +0800
-+++ b/kernel/sched/sched.h	2026-12-10 07:55:57.369557500 +0800
++++ b/kernel/sched/sched.h	2026-12-10 10:27:47.168940200 +0800
 @@ -220,18 +220,13 @@
  	return policy == SCHED_IDLE;
  }
@@ -16513,7 +16509,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  }
  
  static inline int rt_policy(int policy)
-@@ -281,25 +276,7 @@
+@@ -281,12 +276,7 @@
  #define shr_bound(val, shift)							\
  	(val >> min_t(typeof(shift), shift, BITS_PER_TYPE(typeof(val)) - 1))
  
@@ -16523,24 +16519,20 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
 - * maps pretty well onto the shares value used by scheduler and the round-trip
 - * conversions preserve the original value over the entire range.
 - */
--static inline unsigned long sched_weight_from_cgroup(unsigned long cgrp_weight)
--{
--	return DIV_ROUND_CLOSEST_ULL(cgrp_weight * 1024, CGROUP_WEIGHT_DFL);
--}
--
--static inline unsigned long sched_weight_to_cgroup(unsigned long weight)
--{
--	return clamp_t(unsigned long,
--		       DIV_ROUND_CLOSEST_ULL(weight * CGROUP_WEIGHT_DFL, 1024),
--		       CGROUP_WEIGHT_MIN, CGROUP_WEIGHT_MAX);
--}
--
++/* cgroup weight knobs use the common 1..10000 range. */
+ static inline unsigned long sched_weight_from_cgroup(unsigned long cgrp_weight)
+ {
+ 	return DIV_ROUND_CLOSEST_ULL(cgrp_weight * 1024, CGROUP_WEIGHT_DFL);
+@@ -299,7 +289,7 @@
+ 		       CGROUP_WEIGHT_MIN, CGROUP_WEIGHT_MAX);
+ }
+ 
 -/*
 +/* 
   * !! For sched_setattr_nocheck() (kernel) only !!
   *
   * This is actually gross. :(
-@@ -516,11 +493,7 @@
+@@ -516,11 +506,7 @@
  
  	struct rt_bandwidth	rt_bandwidth;
  #endif
@@ -16553,7 +16545,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  
  	struct rcu_head		rcu;
  	struct list_head	list;
-@@ -820,44 +793,7 @@
+@@ -820,44 +806,7 @@
  #endif /* CONFIG_FAIR_GROUP_SCHED */
  };
  
@@ -16599,7 +16591,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  
  static inline int rt_bandwidth_enabled(void)
  {
-@@ -1222,9 +1158,7 @@
+@@ -1222,9 +1171,7 @@
  	struct cfs_rq		cfs;
  	struct rt_rq		rt;
  	struct dl_rq		dl;
@@ -16610,7 +16602,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  
  	struct sched_dl_entity	fair_server;
  
-@@ -2644,35 +2578,9 @@
+@@ -2644,35 +2591,9 @@
  extern const struct sched_class rt_sched_class;
  extern const struct sched_class fair_sched_class;
  extern const struct sched_class idle_sched_class;
@@ -16648,7 +16640,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  
  #define for_class_range(class, _from, _to) \
  	for (class = (_from); class < (_to); class++)
-@@ -2680,11 +2588,13 @@
+@@ -2680,11 +2601,13 @@
  #define for_each_class(class) \
  	for_class_range(class, __sched_class_highest, __sched_class_lowest)
  
@@ -16665,7 +16657,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  
  #define sched_class_above(_a, _b)	((_a) < (_b))
  
-@@ -4071,8 +3981,6 @@
+@@ -4071,8 +3994,6 @@
  extern void enqueue_task(struct rq *rq, struct task_struct *p, int flags);
  extern bool dequeue_task(struct rq *rq, struct task_struct *p, int flags);
  
@@ -16674,7 +16666,7 @@ diff -ruN a/kernel/sched/sched.h b/kernel/sched/sched.h
  extern void check_class_changed(struct rq *rq, struct task_struct *p,
  				const struct sched_class *prev_class,
  				int oldprio);
-@@ -4093,25 +4001,9 @@
+@@ -4093,25 +4014,9 @@
  
  #endif
  

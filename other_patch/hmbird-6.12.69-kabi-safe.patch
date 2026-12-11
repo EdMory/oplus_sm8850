@@ -1,5 +1,5 @@
 diff --git a/kernel/Kconfig.preempt b/kernel/Kconfig.preempt
-index fe782cd..5bfe085 100644
+index fe782cd77..5bfe08505 100644
 --- a/kernel/Kconfig.preempt
 +++ b/kernel/Kconfig.preempt
 @@ -159,3 +159,12 @@ config SCHED_CLASS_EXT
@@ -16,7 +16,7 @@ index fe782cd..5bfe085 100644
 +	  It uses the standard sched_ext_ops interface. Other sched_ext policies
 +	  do not need these helpers or the HMBIRD OEM data slots.
 diff --git a/kernel/sched/Makefile b/kernel/sched/Makefile
-index 012d8c7..6fae431 100644
+index 012d8c78a..6fae4313e 100644
 --- a/kernel/sched/Makefile
 +++ b/kernel/sched/Makefile
 @@ -34,3 +34,4 @@ obj-y += build_policy.o
@@ -25,7 +25,7 @@ index 012d8c7..6fae431 100644
  obj-$(CONFIG_SCHED_RT_INVARIANT_TEST) += test_ksched_football.o
 +obj-$(CONFIG_HMBIRD_SCHED) += hmbird/state.o hmbird/governor.o hmbird/shadow.o
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index 3caa543..127fe9e 100644
+index 3caa54319..127fe9eff 100644
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
 @@ -88,6 +88,9 @@
@@ -83,7 +83,7 @@ index 3caa543..127fe9e 100644
  	{
  		.name = "shares",
 diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
-index 66f23b0..b892abd 100644
+index 66f23b059..b892abdd1 100644
 --- a/kernel/sched/cpufreq_schedutil.c
 +++ b/kernel/sched/cpufreq_schedutil.c
 @@ -58,6 +58,10 @@ struct sugov_cpu {
@@ -155,7 +155,7 @@ index 66f23b0..b892abd 100644
  	sg_cpu->last_update = time;
  
 diff --git a/kernel/sched/ext.c b/kernel/sched/ext.c
-index 57ba009..8db533d 100644
+index 57ba00910..aa18ac9ed 100644
 --- a/kernel/sched/ext.c
 +++ b/kernel/sched/ext.c
 @@ -866,9 +866,16 @@ static atomic_t scx_ops_enable_state_var = ATOMIC_INIT(SCX_OPS_DISABLED);
@@ -175,7 +175,17 @@ index 57ba009..8db533d 100644
  static struct sched_ext_ops scx_ops;
  static bool scx_warned_zero_slice;
  
-@@ -2945,6 +2952,10 @@ static void set_next_task_scx(struct rq *rq, struct task_struct *p, bool first)
+@@ -2003,6 +2010,9 @@ static void do_enqueue_task(struct rq *rq, struct task_struct *p, u64 enq_flags,
+ 	unsigned long qseq;
+ 
+ 	WARN_ON_ONCE(!(p->scx.flags & SCX_TASK_QUEUED));
++#ifdef CONFIG_HMBIRD_SCHED
++	hmbird_enqueue_adjust(rq, p);
++#endif
+ 
+ 	/* rq migration */
+ 	if (sticky_cpu == cpu_of(rq))
+@@ -2945,6 +2955,10 @@ static void set_next_task_scx(struct rq *rq, struct task_struct *p, bool first)
  	}
  
  	p->se.exec_start = rq_clock_task(rq);
@@ -186,7 +196,7 @@ index 57ba009..8db533d 100644
  
  	/* see dequeue_task_scx() on why we skip when !QUEUED */
  	if (SCX_HAS_OP(running) && (p->scx.flags & SCX_TASK_QUEUED))
-@@ -3040,6 +3051,10 @@ static void put_prev_task_scx(struct rq *rq, struct task_struct *p,
+@@ -3040,6 +3054,10 @@ static void put_prev_task_scx(struct rq *rq, struct task_struct *p,
  			      struct task_struct *next)
  {
  	update_curr_scx(rq);
@@ -197,7 +207,7 @@ index 57ba009..8db533d 100644
  
  	/* see dequeue_task_scx() on why we skip when !QUEUED */
  	if (SCX_HAS_OP(stopping) && (p->scx.flags & SCX_TASK_QUEUED))
-@@ -3579,6 +3594,10 @@ void scx_tick(struct rq *rq)
+@@ -3579,6 +3597,10 @@ void scx_tick(struct rq *rq)
  static void task_tick_scx(struct rq *rq, struct task_struct *curr, int queued)
  {
  	update_curr_scx(rq);
@@ -208,7 +218,7 @@ index 57ba009..8db533d 100644
  
  	/*
  	 * While disabling, always resched and refresh core-sched timestamp as
-@@ -3657,6 +3676,13 @@ static int scx_ops_init_task(struct task_struct *p, struct task_group *tg, bool
+@@ -3657,6 +3679,13 @@ static int scx_ops_init_task(struct task_struct *p, struct task_group *tg, bool
  {
  	int ret;
  
@@ -222,7 +232,7 @@ index 57ba009..8db533d 100644
  	p->scx.disallow = false;
  
  	if (SCX_HAS_OP(init_task)) {
-@@ -3667,6 +3693,10 @@ static int scx_ops_init_task(struct task_struct *p, struct task_group *tg, bool
+@@ -3667,6 +3696,10 @@ static int scx_ops_init_task(struct task_struct *p, struct task_group *tg, bool
  
  		ret = SCX_CALL_OP_RET(SCX_KF_UNLOCKED, init_task, p, &args);
  		if (unlikely(ret)) {
@@ -233,7 +243,7 @@ index 57ba009..8db533d 100644
  			ret = ops_sanitize_err("init_task", ret);
  			return ret;
  		}
-@@ -3765,6 +3795,10 @@ static void scx_ops_exit_task(struct task_struct *p)
+@@ -3765,6 +3798,10 @@ static void scx_ops_exit_task(struct task_struct *p)
  
  	if (SCX_HAS_OP(exit_task))
  		SCX_CALL_OP_TASK(SCX_KF_REST, exit_task, p, &args);
@@ -244,7 +254,7 @@ index 57ba009..8db533d 100644
  	scx_set_task_state(p, SCX_TASK_NONE);
  }
  
-@@ -3831,7 +3865,7 @@ void scx_post_fork(struct task_struct *p)
+@@ -3831,7 +3868,7 @@ void scx_post_fork(struct task_struct *p)
  
  void scx_cancel_fork(struct task_struct *p)
  {
@@ -253,7 +263,7 @@ index 57ba009..8db533d 100644
  		struct rq *rq;
  		struct rq_flags rf;
  
-@@ -4778,6 +4812,11 @@ repeat_iter:
+@@ -4778,6 +4815,11 @@ static void scx_ops_disable_workfn(struct kthread_work *work)
  	kobject_put(scx_root_kobj);
  	scx_root_kobj = NULL;
  
@@ -265,7 +275,7 @@ index 57ba009..8db533d 100644
  	memset(&scx_ops, 0, sizeof(scx_ops));
  
  	rhashtable_walk_enter(&dsq_hash, &rht_iter);
-@@ -5277,6 +5316,8 @@ static int scx_ops_enable(struct sched_ext_ops *ops, struct bpf_link *link)
+@@ -5277,6 +5319,8 @@ static int scx_ops_enable(struct sched_ext_ops *ops, struct bpf_link *link)
  	 * disable path. Failure triggers full disabling from here on.
  	 */
  	scx_ops = *ops;
@@ -274,7 +284,7 @@ index 57ba009..8db533d 100644
  
  	WARN_ON_ONCE(scx_ops_set_enable_state(SCX_OPS_ENABLING) !=
  		     SCX_OPS_DISABLED);
-@@ -5304,7 +5345,13 @@ static int scx_ops_enable(struct sched_ext_ops *ops, struct bpf_link *link)
+@@ -5304,7 +5348,13 @@ static int scx_ops_enable(struct sched_ext_ops *ops, struct bpf_link *link)
  	cpus_read_lock();
  
  	if (scx_ops.init) {
@@ -288,7 +298,7 @@ index 57ba009..8db533d 100644
  		if (ret) {
  			ret = ops_sanitize_err("init", ret);
  			cpus_read_unlock();
-@@ -5730,13 +5777,23 @@ static int bpf_scx_check_member(const struct btf_type *t,
+@@ -5730,13 +5780,23 @@ static int bpf_scx_check_member(const struct btf_type *t,
  
  static int bpf_scx_reg(void *kdata, struct bpf_link *link)
  {
@@ -315,7 +325,7 @@ index 57ba009..8db533d 100644
  }
  
  static int bpf_scx_init(struct btf *btf)
-@@ -7412,6 +7469,10 @@ static const struct btf_kfunc_id_set scx_kfunc_set_any = {
+@@ -7412,6 +7472,10 @@ static const struct btf_kfunc_id_set scx_kfunc_set_any = {
  	.set			= &scx_kfunc_ids_any,
  };
  
@@ -326,7 +336,7 @@ index 57ba009..8db533d 100644
  static int __init scx_init(void)
  {
  	int ret;
-@@ -7455,6 +7516,12 @@ static int __init scx_init(void)
+@@ -7455,6 +7519,12 @@ static int __init scx_init(void)
  		return ret;
  	}
  
@@ -341,7 +351,7 @@ index 57ba009..8db533d 100644
  		pr_err("sched_ext: Failed to register PM notifier (%d)\n", ret);
 diff --git a/kernel/sched/hmbird/governor.c b/kernel/sched/hmbird/governor.c
 new file mode 100644
-index 0000000..37cc7e2
+index 000000000..37cc7e277
 --- /dev/null
 +++ b/kernel/sched/hmbird/governor.c
 @@ -0,0 +1,260 @@
@@ -607,10 +617,10 @@ index 0000000..37cc7e2
 +cpufreq_governor_init(hmbird_cpufreq_gov);
 diff --git a/kernel/sched/hmbird/hmbird.h b/kernel/sched/hmbird/hmbird.h
 new file mode 100644
-index 0000000..c0c7af3
+index 000000000..97857b40d
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird.h
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,64 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef _SCHED_HMBIRD_H
 +#define _SCHED_HMBIRD_H
@@ -669,10 +679,15 @@ index 0000000..c0c7af3
 +void hmbird_account(struct rq *rq, struct task_struct *p, bool executing);
 +void hmbird_shadow_arm(struct rq *rq);
 +void hmbird_gov_update_all(void);
++/* 1 ms slice budget: the ops layer only orders, the kernel owns the budget */
++#define HMBIRD_SLICE_NS		(1ULL * NSEC_PER_MSEC)
++
++void hmbird_enqueue_adjust(struct rq *rq, struct task_struct *p);
++
 +#endif
 diff --git a/kernel/sched/hmbird/policy_ops.inc b/kernel/sched/hmbird/policy_ops.inc
 new file mode 100644
-index 0000000..99487db
+index 000000000..99487db02
 --- /dev/null
 +++ b/kernel/sched/hmbird/policy_ops.inc
 @@ -0,0 +1,65 @@
@@ -743,7 +758,7 @@ index 0000000..99487db
 +};
 diff --git a/kernel/sched/hmbird/shadow.c b/kernel/sched/hmbird/shadow.c
 new file mode 100644
-index 0000000..77b42f3
+index 000000000..77b42f311
 --- /dev/null
 +++ b/kernel/sched/hmbird/shadow.c
 @@ -0,0 +1,96 @@
@@ -845,10 +860,10 @@ index 0000000..77b42f3
 +device_initcall(hb_shadow_init);
 diff --git a/kernel/sched/hmbird/state.c b/kernel/sched/hmbird/state.c
 new file mode 100644
-index 0000000..f4e4e6d
+index 000000000..3d8754f89
 --- /dev/null
 +++ b/kernel/sched/hmbird/state.c
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,278 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/* Copyright (C) 2024 Oplus. All rights reserved. */
 +#include <linux/cgroup.h>
@@ -1089,8 +1104,46 @@ index 0000000..f4e4e6d
 +	hb->sum += after;
 +	hb->mark_start = now;
 +}
++
++static u64 hmbird_prop_level(struct task_struct *p)
++{
++	struct hmbird_entity *hb = hmbird_ts(p);
++
++	return hb ? (READ_ONCE(hb->sched_prop) & 0xff) : 0;
++}
++
++/*
++ * Enqueue-side hooks of the vendor policy.  Two behaviours observed on the
++ * shipped 6.12.77 image are reproduced here:
++ *   - the per-task slice is clamped to 1 ms regardless of what the ops layer
++ *     published (upstream default stays at 20 ms);
++ *   - a strictly higher vendor level preempts the running task right away
++ *     instead of waiting for the next tick.
++ */
++void hmbird_enqueue_adjust(struct rq *rq, struct task_struct *p)
++{
++	struct hmbird_entity *hb;
++	struct task_struct *cur;
++	u64 level, cur_level;
++
++	if (!hmbird_enabled())
++		return;
++	hb = hmbird_ts(p);
++	if (!hb)
++		return;
++	if (p->scx.slice > HMBIRD_SLICE_NS)
++		p->scx.slice = HMBIRD_SLICE_NS;
++
++	cur = rq->curr;
++	if (!cur || cur == p)
++		return;
++	level = READ_ONCE(hb->sched_prop) & 0xff;
++	cur_level = hmbird_prop_level(cur);
++	if (level && (!cur_level || level < cur_level))
++		resched_curr(rq);
++}
 diff --git a/tools/sched_ext/Makefile b/tools/sched_ext/Makefile
-index ca3815e..f5b0159 100644
+index ca3815e57..f5b0159e0 100644
 --- a/tools/sched_ext/Makefile
 +++ b/tools/sched_ext/Makefile
 @@ -189,6 +189,12 @@ $(addprefix $(BINDIR)/,$(c-sched-targets)): \
@@ -1108,7 +1161,7 @@ index ca3815e..f5b0159 100644
  	$(Q)cp $(BINDIR)/* $(DESTDIR)/usr/local/bin/
 diff --git a/tools/sched_ext/hmbird.bpf.c b/tools/sched_ext/hmbird.bpf.c
 new file mode 100644
-index 0000000..d3bb002
+index 000000000..d3bb00220
 --- /dev/null
 +++ b/tools/sched_ext/hmbird.bpf.c
 @@ -0,0 +1,144 @@
@@ -1258,7 +1311,7 @@ index 0000000..d3bb002
 +	       .name		= "hmbird");
 diff --git a/tools/sched_ext/hmbird.c b/tools/sched_ext/hmbird.c
 new file mode 100644
-index 0000000..936533c
+index 000000000..936533cb5
 --- /dev/null
 +++ b/tools/sched_ext/hmbird.c
 @@ -0,0 +1,76 @@

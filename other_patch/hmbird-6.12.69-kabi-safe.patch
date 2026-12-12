@@ -9,7 +9,7 @@ diff --git a/kernel/Kconfig.preempt b/kernel/Kconfig.preempt
 +	bool "SM8850 HMBIRD vendor BPF bridge"
 +	depends on ARM64 && SMP && NR_CPUS <= 64
 +	depends on SCHED_CLASS_EXT && BPF_EVENTS && ANDROID_VENDOR_HOOKS
-+	depends on MODULES && KALLSYMS && CFI_CLANG
++	depends on MODULES && KALLSYMS && CFI_CLANG && IRQ_WORK
 +	help
 +	  Enable the OPlus HMBIRD vendor bridge for the SM8850. The ROM
 +	  supplies the scheduler programs, raw tracepoints and kfunc bodies.
@@ -30,11 +30,82 @@ diff --git a/kernel/sched/Makefile b/kernel/sched/Makefile
  obj-y += core.o
  obj-y += fair.o
  obj-y += build_policy.o
+diff --git a/kernel/sched/ext.c b/kernel/sched/ext.c
+--- a/kernel/sched/ext.c
++++ b/kernel/sched/ext.c
+@@ -1456,6 +1456,27 @@
+ 	return p;
+ }
+ 
++/* check_class_changed() can queue callbacks which may drop the rq lock.
++ * Finish the task before dropping scx_tasks_lock; only the cursor survives.
++ */
++static void scx_task_iter_balance(struct scx_task_iter *iter)
++{
++	struct rq *rq = iter->rq;
++	struct balance_callback *head;
++
++	if (!IS_ENABLED(CONFIG_HMBIRD_SCHED))
++		return;
++
++	head = splice_balance_callbacks(rq);
++	if (unlikely(head)) {
++		preempt_disable();
++		scx_task_iter_unlock(iter);
++		balance_callbacks(rq, head);
++		scx_task_iter_relock(iter);
++		preempt_enable();
++	}
++}
++
+ static enum scx_ops_enable_state scx_ops_enable_state(void)
+ {
+ 	return atomic_read(&scx_ops_enable_state_var);
+@@ -4730,6 +4751,7 @@
+ 
+ 		check_class_changed(task_rq(p), p, old_class, p->prio);
+ 		scx_ops_exit_task(p);
++		scx_task_iter_balance(&sti);
+ 	}
+ 	scx_task_iter_stop(&sti);
+ 	if (repeat > 0) {
+@@ -4748,6 +4770,10 @@
+ 	static_branch_disable(&scx_ops_cpu_preempt);
+ 	static_branch_disable(&scx_builtin_idle_enabled);
+ 	synchronize_rcu();
++#ifdef CONFIG_HMBIRD_SCHED
++	/* All producers have observed !scx_enabled() or left their RCU section. */
++	hmbird_cpuperf_flush();
++#endif
+ 
+ 	if (ei->kind >= SCX_EXIT_ERROR) {
+ 		pr_err("sched_ext: BPF scheduler \"%s\" disabled (%s)\n",
+@@ -5465,6 +5491,7 @@
+ 		sched_enq_and_set_task(&ctx);
+ 
+ 		check_class_changed(task_rq(p), p, old_class, p->prio);
++		scx_task_iter_balance(&sti);
+ 	}
+ 	scx_task_iter_stop(&sti);
+ 	if (repeat > 0) {
+diff --git a/kernel/sched/ext.h b/kernel/sched/ext.h
+--- a/kernel/sched/ext.h
++++ b/kernel/sched/ext.h
+@@ -20,6 +20,9 @@
+ int scx_check_setscheduler(struct task_struct *p, int policy);
+ bool task_should_scx(int policy);
+ void init_sched_ext_class(void);
++#ifdef CONFIG_HMBIRD_SCHED
++void hmbird_cpuperf_flush(void);
++#endif
+ 
+ static inline u32 scx_cpuperf_target(s32 cpu)
+ {
 diff --git a/kernel/sched/hmbird_bridge.c b/kernel/sched/hmbird_bridge.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird_bridge.c
-@@ -0,0 +1,657 @@
+@@ -0,0 +1,713 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +#include <linux/sched.h>
 +#include <linux/sched/ext.h>
@@ -42,6 +113,8 @@ new file mode 100644
 +#include <linux/btf.h>
 +#include <linux/btf_ids.h>
 +#include <linux/module.h>
++
++#include "sched.h"
 +
 +/* The raw event maps and producers belong to oplus_bsp_sched_ext. Keep
 + * their typedefs in vmlinux for libbpf without shadowing the module maps.
@@ -150,6 +223,45 @@ new file mode 100644
 +static struct hb_vendor_ops hb_ops;
 +static bool hb_ready;
 +
++/* The provider calls cpufreq_update_util() on the target rq. A BPF
++ * sched_switch caller can already hold a different rq lock. Run on the
++ * target after IRQs are restored, with a fresh rq clock. Coalesce requests
++ * as a single (flags, perf) pair, never mixing values from two writers.
++ */
++struct hb_perf_request {
++	struct irq_work work;
++	atomic64_t value;
++};
++
++static DEFINE_PER_CPU(struct hb_perf_request, hb_perf);
++
++static void hb_perf_workfn(struct irq_work *work)
++{
++	struct hb_perf_request *req = container_of(work, struct hb_perf_request, work);
++	struct rq *rq = this_rq();
++	struct rq_flags rf;
++	u64 value;
++
++	rq_lock_irqsave(rq, &rf);
++	if (scx_enabled() && cpu_active(cpu_of(rq)) &&
++	    !(rq->scx.flags & SCX_RQ_BYPASSING)) {
++		update_rq_clock(rq);
++		value = atomic64_read(&req->value);
++		hb_ops.cpuperf_set(cpu_of(rq), lower_32_bits(value), upper_32_bits(value));
++	}
++	rq_unlock_irqrestore(rq, &rf);
++}
++
++void hmbird_cpuperf_flush(void)
++{
++	int cpu;
++
++	if (!smp_load_acquire(&hb_ready))
++		return;
++	for_each_possible_cpu(cpu)
++		irq_work_sync(&per_cpu(hb_perf, cpu).work);
++}
++
 +__bpf_kfunc_start_defs();
 +
 +__bpf_kfunc unsigned int hb_bpf_hmbird_bpf_log_level(void)
@@ -210,9 +322,21 @@ new file mode 100644
 +
 +__bpf_kfunc void hb_bpf_cpuperf_set(int cpu, u32 perf, unsigned int flags)
 +{
-+	if (unlikely(!smp_load_acquire(&hb_ready)))
++	struct hb_perf_request *req;
++
++	if (unlikely(!smp_load_acquire(&hb_ready) || in_nmi() ||
++		     (unsigned int)cpu >= nr_cpu_ids))
 +		return;
-+	hb_ops.cpuperf_set(cpu, perf, flags);
++
++	/* Pairs with SCX teardown and CPU deactivation before the IPI. */
++	rcu_read_lock_sched_notrace();
++	if (scx_enabled() && cpu_active(cpu) &&
++	    !(READ_ONCE(cpu_rq(cpu)->scx.flags) & SCX_RQ_BYPASSING)) {
++		req = per_cpu_ptr(&hb_perf, cpu);
++		atomic64_set(&req->value, (u64)flags << 32 | perf);
++		irq_work_queue_on(&req->work, cpu);
++	}
++	rcu_read_unlock_sched_notrace();
 +}
 +
 +__bpf_kfunc int hb_bpf_scx_enabled(void)
@@ -594,6 +718,7 @@ new file mode 100644
 +{
 +	struct module *mod = data;
 +	unsigned long addr;
++	int cpu;
 +
 +	if (state != MODULE_STATE_LIVE || strcmp(mod->name, "oplus_bsp_sched_ext"))
 +		return NOTIFY_DONE;
@@ -668,8 +793,10 @@ new file mode 100644
 +#undef HB_BIND
 +	if (!try_module_get(mod))
 +		return NOTIFY_DONE;
++	for_each_possible_cpu(cpu)
++		per_cpu(hb_perf, cpu).work = IRQ_WORK_INIT_HARD(hb_perf_workfn);
 +	smp_store_release(&hb_ready, true);
-+	pr_info("hmbird: vendor bridge ready, %u kfuncs, %u raw events\n",
++	pr_info("hmbird: vendor bridge ready, %u kfuncs, %u raw events (V4-B)\n",
 +		hmbird_kfunc_ids_any.cnt, mod->num_bpf_raw_events);
 +	return NOTIFY_OK;
 +}

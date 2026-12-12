@@ -1,0 +1,694 @@
+diff --git a/kernel/Kconfig.preempt b/kernel/Kconfig.preempt
+--- a/kernel/Kconfig.preempt
++++ b/kernel/Kconfig.preempt
+@@ -133,6 +133,17 @@
+ 	  which is the likely usage by Linux distributions, there should
+ 	  be no measurable impact on performance.
+ 
++config HMBIRD_SCHED
++	bool "SM8850 HMBIRD vendor BPF bridge"
++	depends on ARM64 && SMP && NR_CPUS <= 64
++	depends on SCHED_CLASS_EXT && BPF_EVENTS && ANDROID_VENDOR_HOOKS
++	depends on MODULES && KALLSYMS && CFI_CLANG
++	help
++	  Enable the OPlus HMBIRD vendor bridge for the SM8850. The ROM
++	  supplies the scheduler programs, raw tracepoints and kfunc bodies.
++	  A matching provider is pinned after ABI checks pass. Use the same
++	  KCFI integer normalization as the vendor module. Say N otherwise.
++
+ config SCHED_CLASS_EXT
+ 	bool "Extensible Scheduling Class"
+ 	depends on BPF_SYSCALL && BPF_JIT && DEBUG_INFO_BTF
+diff --git a/kernel/sched/Makefile b/kernel/sched/Makefile
+--- a/kernel/sched/Makefile
++++ b/kernel/sched/Makefile
+@@ -28,6 +28,7 @@
+ # These compilation units have roughly the same size and complexity - so their
+ # build parallelizes well and finishes roughly at once:
+ #
++obj-$(CONFIG_HMBIRD_SCHED) += hmbird_bridge.o
+ obj-y += core.o
+ obj-y += fair.o
+ obj-y += build_policy.o
+diff --git a/kernel/sched/hmbird_bridge.c b/kernel/sched/hmbird_bridge.c
+new file mode 100644
+--- /dev/null
++++ b/kernel/sched/hmbird_bridge.c
+@@ -0,0 +1,657 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/sched.h>
++#include <linux/sched/ext.h>
++#include <linux/bpf.h>
++#include <linux/btf.h>
++#include <linux/btf_ids.h>
++#include <linux/module.h>
++
++/* The raw event maps and producers belong to oplus_bsp_sched_ext. Keep
++ * their typedefs in vmlinux for libbpf without shadowing the module maps.
++ */
++typedef void (*btf_trace_hmbird_cfg_coefficient)(void *, int, unsigned long);
++typedef void (*btf_trace_hmbird_cfg_perf_high_ratio)(void *, int, unsigned long);
++typedef void (*btf_trace_hmbird_frame_update)(void *, unsigned int);
++typedef void (*btf_trace_hmbird_minidump_snapshot)(void *, int);
++typedef void (*btf_trace_hmbird_cfg_freq_policy)(void *, int, unsigned long);
++typedef void (*btf_trace_hmbird_update_camera_sub_scene)(void *, unsigned long);
++typedef void (*btf_trace_hmbird_config_cam_task_effect)(void *, struct task_struct *, unsigned int);
++typedef void (*btf_trace_hmbird_freq_update)(void *, int, unsigned int);
++typedef void (*btf_trace_hmbird_feature_params_update)(void *, unsigned int, unsigned int);
++typedef void (*btf_trace_hmbird_dispatch_enqueue_locked)(void *, struct scx_dispatch_q *, struct task_struct *);
++typedef void (*btf_trace_hmbird_task_can_run_on_rq)(void *, struct task_struct *, struct rq *);
++typedef void (*btf_trace_hb_sched_switch)(void *, bool, struct task_struct *, struct task_struct *, unsigned int, bool *);
++typedef void (*btf_trace_hmbird_debug_update)(void *, unsigned int);
++typedef void (*btf_trace_hmbird_busy_pct_update)(void *, unsigned int);
++typedef void (*btf_trace_hmbird_uclamp_ctrl_update)(void *, unsigned int);
++typedef void (*btf_trace_hmbird_feature_update)(void *, unsigned int);
++typedef void (*btf_trace_hmbird_bpf_log_level_update)(void *, unsigned int);
++
++static const struct {
++	btf_trace_hmbird_cfg_coefficient hmbird_cfg_coefficient;
++	btf_trace_hmbird_cfg_perf_high_ratio hmbird_cfg_perf_high_ratio;
++	btf_trace_hmbird_frame_update hmbird_frame_update;
++	btf_trace_hmbird_minidump_snapshot hmbird_minidump_snapshot;
++	btf_trace_hmbird_cfg_freq_policy hmbird_cfg_freq_policy;
++	btf_trace_hmbird_update_camera_sub_scene hmbird_update_camera_sub_scene;
++	btf_trace_hmbird_config_cam_task_effect hmbird_config_cam_task_effect;
++	btf_trace_hmbird_freq_update hmbird_freq_update;
++	btf_trace_hmbird_feature_params_update hmbird_feature_params_update;
++	btf_trace_hmbird_dispatch_enqueue_locked hmbird_dispatch_enqueue_locked;
++	btf_trace_hmbird_task_can_run_on_rq hmbird_task_can_run_on_rq;
++	btf_trace_hb_sched_switch hb_sched_switch;
++	btf_trace_hmbird_debug_update hmbird_debug_update;
++	btf_trace_hmbird_busy_pct_update hmbird_busy_pct_update;
++	btf_trace_hmbird_uclamp_ctrl_update hmbird_uclamp_ctrl_update;
++	btf_trace_hmbird_feature_update hmbird_feature_update;
++	btf_trace_hmbird_bpf_log_level_update hmbird_bpf_log_level_update;
++} hb_trace_types __used = {};
++
++struct topapp_boost_ctl {
++	u16 demand;
++	int cpu;
++	struct cpumask cpus;
++};
++
++static_assert(sizeof(struct topapp_boost_ctl) == 16);
++
++struct hb_vendor_ops {
++	unsigned int (*hmbird_bpf_log_level)(void);
++	bool (*task_inlock)(struct task_struct *p);
++	u32 (*get_tl_from_perf)(unsigned int cpu, u32 perf);
++	bool (*is_ux)(struct task_struct *p);
++	int (*get_ux_state)(struct task_struct *p);
++	bool (*is_vip_mvp)(struct task_struct *p);
++	int (*tracing_mark_write)(const char *buf);
++	unsigned int (*cfg_hmbird_debug)(void);
++	void (*cpuperf_set)(int cpu, u32 perf, unsigned int flags);
++	int (*scx_enabled)(void);
++	struct scx_dispatch_q * (*find_user_dsq)(u64 dsq_id);
++	struct task_struct * (*dsq_next_task)(struct scx_dispatch_q *dsq, struct task_struct *cur);
++	struct task_struct * (*dsq_first_task)(struct scx_dispatch_q *dsq);
++	int (*topology_cluster_id)(unsigned int cpu);
++	void (*set_prefer_cpu)(struct task_struct *p, unsigned long cpus);
++	void (*set_prefer_preempt)(struct task_struct *p);
++	void (*set_prefer_idle)(struct task_struct *p);
++	u64 (*task_sched_prop)(struct task_struct *p);
++	int (*sched_setscheduler)(struct task_struct *p, int policy, int sched_priority);
++	int (*set_cpus_allowed_ptr)(struct task_struct *p, const struct cpumask *new_mask);
++	void (*register_sched_ext_helper)(struct task_struct *p);
++	int (*cfg_frame_per_sec_get)(void);
++	unsigned long (*cfg_coefficient_get)(int cluster_id);
++	unsigned long (*cfg_perf_high_ratio_get)(int cluster_id);
++	unsigned long (*cfg_freq_policy_get)(int cluster_id);
++	void (*cfg_cpus_get)(cpumask_t *exclusive, cpumask_t *reserved);
++	void (*raw_spin_lock_irqsave)(raw_spinlock_t *lock, unsigned long *flags);
++	void (*raw_spin_unlock_irqrestore)(raw_spinlock_t *lock, unsigned long flags);
++	void (*resched_curr)(struct rq *rq);
++	void (*hmbird_II_init_deinit)(bool init);
++	void (*multimedia_init_deinit)(bool init);
++	unsigned long (*check_pipeline_delayed)(void);
++	void (*notify_gpa_exit_hmbird)(void);
++	void (*notify_manager_exit)(void);
++	int (*exceps_update)(int id);
++	int (*snap_misc_update)(int nr_dsq, int nr_aval_clus);
++	int (*snap_dsq_update)(u64 dsq_id, u64 runnable_at, u64 dsq_timeout);
++	void (*sched_hook_excuting)(int cpu);
++	unsigned int (*get_allow_mask)(struct task_struct *p, struct cpumask *mask, bool check_sub_sence);
++	void (*disallow_run_rq)(struct task_struct *p);
++	unsigned int (*get_hmbird_feature_param)(unsigned int param_idx);
++	void (*lpm_disallow_touch)(int cpu);
++	void (*kick_cpu_if_idle)(int cpu);
++	unsigned int (*cfg_hmbird_feat_get)(void);
++	void (*get_topapp_boost_tbl)(int *enable, struct topapp_boost_ctl *tbc);
++	unsigned int (*cfg_busy_pct_get)(void);
++	unsigned int (*cfg_uclamp_ctrl_get)(void);
++	int (*task_prio_type)(struct task_struct *p);
++	void (*boost_soft_min_freq)(int order);
++	void (*sched_prop_update_masked)(struct task_struct *p, unsigned long mask, unsigned long value);
++	u8 (*consume_wake_boost)(struct task_struct *p);
++	unsigned long (*cfg_camera_sub_scene)(void);
++};
++
++static struct hb_vendor_ops hb_ops;
++static bool hb_ready;
++
++__bpf_kfunc_start_defs();
++
++__bpf_kfunc unsigned int hb_bpf_hmbird_bpf_log_level(void)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.hmbird_bpf_log_level();
++}
++
++__bpf_kfunc bool hb_bpf_task_inlock(struct task_struct *p)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return false;
++	return hb_ops.task_inlock(p);
++}
++
++__bpf_kfunc u32 hb_bpf_get_tl_from_perf(unsigned int cpu, u32 perf)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.get_tl_from_perf(cpu, perf);
++}
++
++__bpf_kfunc bool hb_bpf_is_ux(struct task_struct *p)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return false;
++	return hb_ops.is_ux(p);
++}
++
++__bpf_kfunc int hb_bpf_get_ux_state(struct task_struct *p)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return -ENODEV;
++	return hb_ops.get_ux_state(p);
++}
++
++__bpf_kfunc bool hb_bpf_is_vip_mvp(struct task_struct *p)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return false;
++	return hb_ops.is_vip_mvp(p);
++}
++
++__bpf_kfunc int hb_bpf_tracing_mark_write(const char *buf)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return -ENODEV;
++	return hb_ops.tracing_mark_write(buf);
++}
++
++__bpf_kfunc unsigned int hb_bpf_cfg_hmbird_debug(void)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.cfg_hmbird_debug();
++}
++
++__bpf_kfunc void hb_bpf_cpuperf_set(int cpu, u32 perf, unsigned int flags)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.cpuperf_set(cpu, perf, flags);
++}
++
++__bpf_kfunc int hb_bpf_scx_enabled(void)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return -ENODEV;
++	return (hb_ops.scx_enabled)();
++}
++
++__bpf_kfunc struct scx_dispatch_q *hb_bpf_find_user_dsq(u64 dsq_id)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return NULL;
++	return hb_ops.find_user_dsq(dsq_id);
++}
++
++__bpf_kfunc struct task_struct *hb_bpf_dsq_next_task(struct scx_dispatch_q *dsq, struct task_struct *cur)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return NULL;
++	return hb_ops.dsq_next_task(dsq, cur);
++}
++
++__bpf_kfunc struct task_struct *hb_bpf_dsq_first_task(struct scx_dispatch_q *dsq)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return NULL;
++	return hb_ops.dsq_first_task(dsq);
++}
++
++__bpf_kfunc int hb_bpf_topology_cluster_id(unsigned int cpu)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return -ENODEV;
++	return (hb_ops.topology_cluster_id)(cpu);
++}
++
++__bpf_kfunc void hb_bpf_set_prefer_cpu(struct task_struct *p, unsigned long cpus)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.set_prefer_cpu(p, cpus);
++}
++
++__bpf_kfunc void hb_bpf_set_prefer_preempt(struct task_struct *p)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.set_prefer_preempt(p);
++}
++
++__bpf_kfunc void hb_bpf_set_prefer_idle(struct task_struct *p)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.set_prefer_idle(p);
++}
++
++__bpf_kfunc u64 hb_bpf_task_sched_prop(struct task_struct *p)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.task_sched_prop(p);
++}
++
++__bpf_kfunc int hb_bpf_sched_setscheduler(struct task_struct *p, int policy, int sched_priority)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return -ENODEV;
++	return hb_ops.sched_setscheduler(p, policy, sched_priority);
++}
++
++__bpf_kfunc int hb_bpf_set_cpus_allowed_ptr(struct task_struct *p, const struct cpumask *new_mask)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return -ENODEV;
++	return hb_ops.set_cpus_allowed_ptr(p, new_mask);
++}
++
++__bpf_kfunc void hb_bpf_register_sched_ext_helper(struct task_struct *p)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.register_sched_ext_helper(p);
++}
++
++__bpf_kfunc int hb_bpf_cfg_frame_per_sec_get(void)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return -ENODEV;
++	return hb_ops.cfg_frame_per_sec_get();
++}
++
++__bpf_kfunc unsigned long hb_bpf_cfg_coefficient_get(int cluster_id)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.cfg_coefficient_get(cluster_id);
++}
++
++__bpf_kfunc unsigned long hb_bpf_cfg_perf_high_ratio_get(int cluster_id)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.cfg_perf_high_ratio_get(cluster_id);
++}
++
++__bpf_kfunc unsigned long hb_bpf_cfg_freq_policy_get(int cluster_id)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.cfg_freq_policy_get(cluster_id);
++}
++
++__bpf_kfunc void hb_bpf_cfg_cpus_get(cpumask_t *exclusive, cpumask_t *reserved)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.cfg_cpus_get(exclusive, reserved);
++}
++
++__bpf_kfunc void hb_bpf_raw_spin_lock_irqsave(raw_spinlock_t *lock, unsigned long *flags)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	(hb_ops.raw_spin_lock_irqsave)(lock, flags);
++}
++
++__bpf_kfunc void hb_bpf_raw_spin_unlock_irqrestore(raw_spinlock_t *lock, unsigned long flags)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	(hb_ops.raw_spin_unlock_irqrestore)(lock, flags);
++}
++
++__bpf_kfunc void hb_bpf_resched_curr(struct rq *rq)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.resched_curr(rq);
++}
++
++__bpf_kfunc void hb_bpf_hmbird_II_init_deinit(bool init)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.hmbird_II_init_deinit(init);
++}
++
++__bpf_kfunc void hb_bpf_multimedia_init_deinit(bool init)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.multimedia_init_deinit(init);
++}
++
++__bpf_kfunc unsigned long hb_bpf_check_pipeline_delayed(void)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.check_pipeline_delayed();
++}
++
++__bpf_kfunc void hb_bpf_notify_gpa_exit_hmbird(void)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.notify_gpa_exit_hmbird();
++}
++
++__bpf_kfunc void hb_bpf_notify_manager_exit(void)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.notify_manager_exit();
++}
++
++__bpf_kfunc int hb_bpf_exceps_update(int id)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return -ENODEV;
++	return hb_ops.exceps_update(id);
++}
++
++__bpf_kfunc int hb_bpf_snap_misc_update(int nr_dsq, int nr_aval_clus)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return -ENODEV;
++	return hb_ops.snap_misc_update(nr_dsq, nr_aval_clus);
++}
++
++__bpf_kfunc int hb_bpf_snap_dsq_update(u64 dsq_id, u64 runnable_at, u64 dsq_timeout)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return -ENODEV;
++	return hb_ops.snap_dsq_update(dsq_id, runnable_at, dsq_timeout);
++}
++
++__bpf_kfunc void hb_bpf_sched_hook_excuting(int cpu)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.sched_hook_excuting(cpu);
++}
++
++__bpf_kfunc unsigned int hb_bpf_get_allow_mask(struct task_struct *p, struct cpumask *mask, bool check_sub_sence)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.get_allow_mask(p, mask, check_sub_sence);
++}
++
++__bpf_kfunc void hb_bpf_disallow_run_rq(struct task_struct *p)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.disallow_run_rq(p);
++}
++
++__bpf_kfunc unsigned int hb_bpf_get_hmbird_feature_param(unsigned int param_idx)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.get_hmbird_feature_param(param_idx);
++}
++
++__bpf_kfunc void hb_bpf_lpm_disallow_touch(int cpu)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.lpm_disallow_touch(cpu);
++}
++
++__bpf_kfunc void hb_bpf_kick_cpu_if_idle(int cpu)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.kick_cpu_if_idle(cpu);
++}
++
++__bpf_kfunc unsigned int hb_bpf_cfg_hmbird_feat_get(void)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.cfg_hmbird_feat_get();
++}
++
++__bpf_kfunc void hb_bpf_get_topapp_boost_tbl(int *enable, struct topapp_boost_ctl *tbc)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.get_topapp_boost_tbl(enable, tbc);
++}
++
++__bpf_kfunc unsigned int hb_bpf_cfg_busy_pct_get(void)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.cfg_busy_pct_get();
++}
++
++__bpf_kfunc unsigned int hb_bpf_cfg_uclamp_ctrl_get(void)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.cfg_uclamp_ctrl_get();
++}
++
++__bpf_kfunc int hb_bpf_task_prio_type(struct task_struct *p)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return -ENODEV;
++	return hb_ops.task_prio_type(p);
++}
++
++__bpf_kfunc void hb_bpf_boost_soft_min_freq(int order)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.boost_soft_min_freq(order);
++}
++
++__bpf_kfunc void hb_bpf_sched_prop_update_masked(struct task_struct *p, unsigned long mask, unsigned long value)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return;
++	hb_ops.sched_prop_update_masked(p, mask, value);
++}
++
++__bpf_kfunc u8 hb_bpf_consume_wake_boost(struct task_struct *p)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.consume_wake_boost(p);
++}
++
++__bpf_kfunc unsigned long hb_bpf_cfg_camera_sub_scene(void)
++{
++	if (unlikely(!smp_load_acquire(&hb_ready)))
++		return 0;
++	return hb_ops.cfg_camera_sub_scene();
++}
++
++__bpf_kfunc_end_defs();
++
++BTF_KFUNCS_START(hmbird_kfunc_ids_any)
++BTF_ID_FLAGS(func, hb_bpf_hmbird_bpf_log_level)
++BTF_ID_FLAGS(func, hb_bpf_task_inlock)
++BTF_ID_FLAGS(func, hb_bpf_get_tl_from_perf)
++BTF_ID_FLAGS(func, hb_bpf_is_ux)
++BTF_ID_FLAGS(func, hb_bpf_get_ux_state)
++BTF_ID_FLAGS(func, hb_bpf_is_vip_mvp)
++BTF_ID_FLAGS(func, hb_bpf_tracing_mark_write)
++BTF_ID_FLAGS(func, hb_bpf_cfg_hmbird_debug)
++BTF_ID_FLAGS(func, hb_bpf_cpuperf_set)
++BTF_ID_FLAGS(func, hb_bpf_scx_enabled)
++BTF_ID_FLAGS(func, hb_bpf_find_user_dsq)
++BTF_ID_FLAGS(func, hb_bpf_dsq_next_task)
++BTF_ID_FLAGS(func, hb_bpf_dsq_first_task)
++BTF_ID_FLAGS(func, hb_bpf_topology_cluster_id)
++BTF_ID_FLAGS(func, hb_bpf_set_prefer_cpu)
++BTF_ID_FLAGS(func, hb_bpf_set_prefer_preempt)
++BTF_ID_FLAGS(func, hb_bpf_set_prefer_idle)
++BTF_ID_FLAGS(func, hb_bpf_task_sched_prop)
++BTF_ID_FLAGS(func, hb_bpf_sched_setscheduler)
++BTF_ID_FLAGS(func, hb_bpf_set_cpus_allowed_ptr)
++BTF_ID_FLAGS(func, hb_bpf_register_sched_ext_helper)
++BTF_ID_FLAGS(func, hb_bpf_cfg_frame_per_sec_get)
++BTF_ID_FLAGS(func, hb_bpf_cfg_coefficient_get)
++BTF_ID_FLAGS(func, hb_bpf_cfg_perf_high_ratio_get)
++BTF_ID_FLAGS(func, hb_bpf_cfg_freq_policy_get)
++BTF_ID_FLAGS(func, hb_bpf_cfg_cpus_get)
++BTF_ID_FLAGS(func, hb_bpf_raw_spin_lock_irqsave)
++BTF_ID_FLAGS(func, hb_bpf_raw_spin_unlock_irqrestore)
++BTF_ID_FLAGS(func, hb_bpf_resched_curr)
++BTF_ID_FLAGS(func, hb_bpf_hmbird_II_init_deinit)
++BTF_ID_FLAGS(func, hb_bpf_multimedia_init_deinit)
++BTF_ID_FLAGS(func, hb_bpf_check_pipeline_delayed)
++BTF_ID_FLAGS(func, hb_bpf_notify_gpa_exit_hmbird)
++BTF_ID_FLAGS(func, hb_bpf_notify_manager_exit)
++BTF_ID_FLAGS(func, hb_bpf_exceps_update)
++BTF_ID_FLAGS(func, hb_bpf_snap_misc_update)
++BTF_ID_FLAGS(func, hb_bpf_snap_dsq_update)
++BTF_ID_FLAGS(func, hb_bpf_sched_hook_excuting)
++BTF_ID_FLAGS(func, hb_bpf_get_allow_mask)
++BTF_ID_FLAGS(func, hb_bpf_disallow_run_rq)
++BTF_ID_FLAGS(func, hb_bpf_get_hmbird_feature_param)
++BTF_ID_FLAGS(func, hb_bpf_lpm_disallow_touch)
++BTF_ID_FLAGS(func, hb_bpf_kick_cpu_if_idle)
++BTF_ID_FLAGS(func, hb_bpf_cfg_hmbird_feat_get)
++BTF_ID_FLAGS(func, hb_bpf_get_topapp_boost_tbl)
++BTF_ID_FLAGS(func, hb_bpf_cfg_busy_pct_get)
++BTF_ID_FLAGS(func, hb_bpf_cfg_uclamp_ctrl_get)
++BTF_ID_FLAGS(func, hb_bpf_task_prio_type)
++BTF_ID_FLAGS(func, hb_bpf_boost_soft_min_freq)
++BTF_ID_FLAGS(func, hb_bpf_sched_prop_update_masked)
++BTF_ID_FLAGS(func, hb_bpf_consume_wake_boost)
++BTF_ID_FLAGS(func, hb_bpf_cfg_camera_sub_scene)
++BTF_KFUNCS_END(hmbird_kfunc_ids_any)
++
++static int hb_filter(const struct bpf_prog *prog, u32 id)
++{
++	if (!btf_id_set8_contains(&hmbird_kfunc_ids_any, id))
++		return 0;
++	if (prog->type != BPF_PROG_TYPE_STRUCT_OPS && prog->type != BPF_PROG_TYPE_TRACING)
++		return -EACCES;
++	return smp_load_acquire(&hb_ready) ? 0 : -ENODEV;
++}
++
++static const struct btf_kfunc_id_set hb_set = {
++	.set = &hmbird_kfunc_ids_any,
++	.filter = hb_filter,
++};
++
++/* Only the measured SM8850 provider is supported. A permanent reference
++ * keeps every pointer valid, including across paired lock/unlock calls.
++ */
++static int hb_provider_live(struct notifier_block *nb, unsigned long state, void *data)
++{
++	struct module *mod = data;
++	unsigned long addr;
++
++	if (state != MODULE_STATE_LIVE || strcmp(mod->name, "oplus_bsp_sched_ext"))
++		return NOTIFY_DONE;
++	if (!mod->srcversion || strcmp(mod->srcversion, "C8638767C649EC87B26D67D")) {
++		pr_err("hmbird: unsupported provider srcversion %s\n", mod->srcversion);
++		return NOTIFY_DONE;
++	}
++
++#define HB_BIND(member) do {                                              \
++	addr = find_kallsyms_symbol_value(mod, "hb_bpf_" #member);      \
++	if (!within_module_mem_type(addr, mod, MOD_TEXT) ||             \
++	    !within_module_mem_type(addr - sizeof(u32), mod, MOD_TEXT) || \
++	    READ_ONCE(((u32 *)addr)[-1]) !=                              \
++	    READ_ONCE(((u32 *)hb_bpf_##member)[-1])) {                   \
++		pr_err("hmbird: missing or incompatible hb_bpf_" #member "\n"); \
++		return NOTIFY_DONE;                                      \
++	}                                                               \
++	hb_ops.member = (typeof(hb_ops.member))addr;                     \
++} while (0)
++	HB_BIND(hmbird_bpf_log_level);
++	HB_BIND(task_inlock);
++	HB_BIND(get_tl_from_perf);
++	HB_BIND(is_ux);
++	HB_BIND(get_ux_state);
++	HB_BIND(is_vip_mvp);
++	HB_BIND(tracing_mark_write);
++	HB_BIND(cfg_hmbird_debug);
++	HB_BIND(cpuperf_set);
++	HB_BIND(scx_enabled);
++	HB_BIND(find_user_dsq);
++	HB_BIND(dsq_next_task);
++	HB_BIND(dsq_first_task);
++	HB_BIND(topology_cluster_id);
++	HB_BIND(set_prefer_cpu);
++	HB_BIND(set_prefer_preempt);
++	HB_BIND(set_prefer_idle);
++	HB_BIND(task_sched_prop);
++	HB_BIND(sched_setscheduler);
++	HB_BIND(set_cpus_allowed_ptr);
++	HB_BIND(register_sched_ext_helper);
++	HB_BIND(cfg_frame_per_sec_get);
++	HB_BIND(cfg_coefficient_get);
++	HB_BIND(cfg_perf_high_ratio_get);
++	HB_BIND(cfg_freq_policy_get);
++	HB_BIND(cfg_cpus_get);
++	HB_BIND(raw_spin_lock_irqsave);
++	HB_BIND(raw_spin_unlock_irqrestore);
++	HB_BIND(resched_curr);
++	HB_BIND(hmbird_II_init_deinit);
++	HB_BIND(multimedia_init_deinit);
++	HB_BIND(check_pipeline_delayed);
++	HB_BIND(notify_gpa_exit_hmbird);
++	HB_BIND(notify_manager_exit);
++	HB_BIND(exceps_update);
++	HB_BIND(snap_misc_update);
++	HB_BIND(snap_dsq_update);
++	HB_BIND(sched_hook_excuting);
++	HB_BIND(get_allow_mask);
++	HB_BIND(disallow_run_rq);
++	HB_BIND(get_hmbird_feature_param);
++	HB_BIND(lpm_disallow_touch);
++	HB_BIND(kick_cpu_if_idle);
++	HB_BIND(cfg_hmbird_feat_get);
++	HB_BIND(get_topapp_boost_tbl);
++	HB_BIND(cfg_busy_pct_get);
++	HB_BIND(cfg_uclamp_ctrl_get);
++	HB_BIND(task_prio_type);
++	HB_BIND(boost_soft_min_freq);
++	HB_BIND(sched_prop_update_masked);
++	HB_BIND(consume_wake_boost);
++	HB_BIND(cfg_camera_sub_scene);
++#undef HB_BIND
++	if (!try_module_get(mod))
++		return NOTIFY_DONE;
++	smp_store_release(&hb_ready, true);
++	pr_info("hmbird: vendor bridge ready, %u kfuncs, %u raw events\n",
++		hmbird_kfunc_ids_any.cnt, mod->num_bpf_raw_events);
++	return NOTIFY_OK;
++}
++
++static struct notifier_block hb_provider_nb = {
++	.notifier_call = hb_provider_live,
++};
++
++static int __init hmbird_kfunc_init(void)
++{
++	int ret;
++
++	ret = register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS, &hb_set);
++	if (!ret)
++		ret = register_btf_kfunc_id_set(BPF_PROG_TYPE_TRACING, &hb_set);
++	if (!ret)
++		ret = register_module_notifier(&hb_provider_nb);
++	if (ret)
++		pr_err("hmbird: bridge initialization failed: %d\n", ret);
++	return ret;
++}
++late_initcall(hmbird_kfunc_init);

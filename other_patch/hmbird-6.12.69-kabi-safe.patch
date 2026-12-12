@@ -22,13 +22,14 @@ diff --git a/kernel/Kconfig.preempt b/kernel/Kconfig.preempt
 diff --git a/kernel/sched/Makefile b/kernel/sched/Makefile
 --- a/kernel/sched/Makefile
 +++ b/kernel/sched/Makefile
-@@ -32,5 +32,6 @@
+@@ -28,6 +28,7 @@
+ # These compilation units have roughly the same size and complexity - so their
+ # build parallelizes well and finishes roughly at once:
+ #
++obj-$(CONFIG_HMBIRD_SCHED) += hmbird_bridge.o
+ obj-y += core.o
  obj-y += fair.o
  obj-y += build_policy.o
- obj-y += build_utility.o
-+obj-$(CONFIG_HMBIRD_SCHED) += hmbird_bridge.o
- obj-$(CONFIG_ANDROID_VENDOR_HOOKS) += vendor_hooks.o
- obj-$(CONFIG_SCHED_RT_INVARIANT_TEST) += test_ksched_football.o
 diff --git a/kernel/sched/hmbird_bridge.c b/kernel/sched/hmbird_bridge.c
 new file mode 100644
 --- /dev/null

@@ -6705,7 +6705,7 @@ diff --git a/kernel/sched/hmbird/hmbird_util_track.c b/kernel/sched/hmbird/hmbir
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird/hmbird_util_track.c
-@@ -0,0 +1,645 @@
+@@ -0,0 +1,653 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (C) 2024 Oplus. All rights reserved.
@@ -6876,8 +6876,16 @@ new file mode 100644
 +	int cpu = cpu_of(rq);
 +	struct hmbird_sched_rq_stats *srq = &per_cpu(hmbird_sched_rq_stats, cpu_of(rq));
 +
-+	srq->task_exec_scale = DIV64_U64_ROUNDUP(cpu_cur_freq(cpu) *
-+					arch_scale_cpu_capacity(cpu), get_max_freq(cpu));
++	struct cpufreq_policy *policy = cpufreq_cpu_get_raw(cpu);
++	u32 max_freq = policy ? READ_ONCE(policy->cpuinfo.max_freq) : 0;
++	u32 cur_freq = policy ? READ_ONCE(policy->cur) : 0;
++
++	if (!max_freq || !cur_freq) {
++		srq->task_exec_scale = arch_scale_cpu_capacity(cpu);
++		return;
++	}
++	srq->task_exec_scale = DIV64_U64_ROUNDUP((u64)cur_freq *
++					arch_scale_cpu_capacity(cpu), max_freq);
 +}
 +
 +/*

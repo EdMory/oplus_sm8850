@@ -5286,6 +5286,333 @@ new file mode 100644
 +	panic_blk_init();
 +}
 +
+diff --git a/kernel/sched/hmbird/hmbird_kfunc.c b/kernel/sched/hmbird/hmbird_kfunc.c
+new file mode 100644
+--- /dev/null
++++ b/kernel/sched/hmbird/hmbird_kfunc.c
+@@ -0,0 +1,322 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/bpf.h>
++#include <linux/btf.h>
++#include <linux/btf_ids.h>
++#include <linux/cpufreq.h>
++#include <linux/kprobes.h>
++#include <linux/sched/ext.h>
++#include "hmbird.h"
++#include "hmbird/hmbird_sched.h"
++
++#define HB_TASK_EXT 5
++#define HB_TASK_FAIR 4
++#define HB_UX_MASK 0x7c0f
++
++static inline struct hmbird_entity *hb_entity(struct task_struct *p)
++{
++	return p ? get_hmbird_ts(p) : NULL;
++}
++
++__bpf_kfunc_start_defs();
++
++__bpf_kfunc unsigned int hb_bpf_hmbird_bpf_log_level(void)
++{
++	return hmbirdcore_debug;
++}
++
++__bpf_kfunc bool hb_bpf_task_inlock(struct task_struct *p)
++{
++	return false;
++}
++
++__bpf_kfunc void hb_bpf_locking_state_systrace_c(unsigned int cpu,
++						struct task_struct *p)
++{
++}
++
++__bpf_kfunc u32 hb_bpf_get_tl_from_perf(unsigned int cpu, u32 perf)
++{
++	return perf;
++}
++
++__bpf_kfunc bool hb_bpf_is_ux(struct task_struct *p)
++{
++	struct hmbird_entity *e = hb_entity(p);
++
++	return e && (READ_ONCE(e->ux_packed) & HB_UX_MASK);
++}
++
++__bpf_kfunc int hb_bpf_get_ux_state(struct task_struct *p)
++{
++	struct hmbird_entity *e = hb_entity(p);
++
++	return e ? READ_ONCE(e->ux_packed) : 0;
++}
++
++__bpf_kfunc bool hb_bpf_is_vip_mvp(struct task_struct *p)
++{
++	return false;
++}
++
++__bpf_kfunc int hb_bpf_tracing_mark_write(const char *buf)
++{
++	trace_printk("%s", buf);
++	return 0;
++}
++
++__bpf_kfunc unsigned int hb_bpf_cfg_hmbird_debug(void)
++{
++	return hmbirdcore_debug;
++}
++
++__bpf_kfunc void hb_bpf_cpuperf_set(int cpu, u32 perf, unsigned int flags)
++{
++	if (cpu >= 0 && cpu < nr_cpu_ids && cpu_possible(cpu))
++		cpufreq_update_util(cpu_rq(cpu), flags);
++}
++
++__bpf_kfunc int hb_bpf_task_sched_class(struct task_struct *p)
++{
++	if (!p)
++		return 0;
++	if (p->sched_class == &ext_sched_class)
++		return HB_TASK_EXT;
++	if (p->sched_class == &fair_sched_class)
++		return HB_TASK_FAIR;
++	if (is_idle_task(p))
++		return 6;
++	if (p->sched_class == &rt_sched_class)
++		return 3;
++	if (p->sched_class == &dl_sched_class)
++		return 2;
++	return 0;
++}
++
++__bpf_kfunc int hb_bpf_scx_enabled(void)
++{
++	return scx_enabled();
++}
++
++__bpf_kfunc __nocfi struct scx_dispatch_q *hb_bpf_find_user_dsq(u64 dsq_id)
++{
++	return find_user_dsq(dsq_id);
++}
++
++__bpf_kfunc struct task_struct *hb_bpf_dsq_next_task(
++		struct scx_dispatch_q *dsq, struct task_struct *cur)
++{
++	struct list_head *node;
++	struct scx_dsq_list_node *lnode;
++
++	if (!dsq)
++		return NULL;
++	node = cur ? cur->scx.dsq_list.node.next : dsq->list.next;
++	if (node == &dsq->list)
++		return NULL;
++	lnode = container_of(node, struct scx_dsq_list_node, node);
++	return container_of(lnode, struct task_struct, scx.dsq_list);
++}
++
++__bpf_kfunc struct task_struct *hb_bpf_dsq_first_task(struct scx_dispatch_q *dsq)
++{
++	return hb_bpf_dsq_next_task(dsq, NULL);
++}
++
++__bpf_kfunc int hb_bpf_topology_cluster_id(unsigned int cpu)
++{
++	return cpu < 6 ? 0 : cpu < nr_cpu_ids ? 1 : -1;
++}
++
++__bpf_kfunc void hb_bpf_set_prefer_cpu(struct task_struct *p, unsigned long cpus)
++{
++	struct hmbird_entity *e = hb_entity(p);
++
++	if (e)
++		atomic64_fetch_or(BIT_ULL(23) | ((cpus & 0xff) << 8),
++				  &e->user_sched_prop);
++}
++
++__bpf_kfunc void hb_bpf_set_prefer_preempt(struct task_struct *p)
++{
++	struct hmbird_entity *e = hb_entity(p);
++
++	if (e)
++		atomic64_or(BIT_ULL(32), &e->user_sched_prop);
++}
++
++__bpf_kfunc void hb_bpf_set_prefer_idle(struct task_struct *p)
++{
++}
++
++__bpf_kfunc u64 hb_bpf_task_sched_prop(struct task_struct *p)
++{
++	struct hmbird_entity *e = hb_entity(p);
++
++	return e ? atomic64_read(&e->user_sched_prop) : 0;
++}
++
++__bpf_kfunc int hb_bpf_sched_setscheduler(struct task_struct *p, int policy,
++						int sched_priority)
++{
++	struct sched_param param = { .sched_priority = sched_priority };
++
++	return sched_setscheduler_nocheck(p, policy, &param);
++}
++
++__bpf_kfunc int hb_bpf_set_cpus_allowed_ptr(struct task_struct *p,
++						const struct cpumask *new_mask)
++{
++	return set_cpus_allowed_ptr(p, new_mask);
++}
++
++__bpf_kfunc void hb_bpf_register_sched_ext_helper(struct task_struct *p)
++{
++}
++
++__bpf_kfunc int hb_bpf_cfg_frame_per_sec_get(void)
++{
++	return READ_ONCE(sched_ravg_window_frame_per_sec);
++}
++
++__bpf_kfunc unsigned long hb_bpf_cfg_coefficient_get(int cluster_id)
++{
++	return 100;
++}
++
++__bpf_kfunc unsigned long hb_bpf_cfg_perf_high_ratio_get(int cluster_id)
++{
++	return 75;
++}
++
++__bpf_kfunc unsigned long hb_bpf_cfg_freq_policy_get(int cluster_id)
++{
++	return 0;
++}
++
++__bpf_kfunc void hb_bpf_cfg_cpus_get(cpumask_t *exclusive,
++						cpumask_t *reserved)
++{
++	if (exclusive)
++		cpumask_clear(exclusive);
++	if (reserved)
++		cpumask_clear(reserved);
++}
++
++__bpf_kfunc void hb_bpf_raw_spin_lock_irqsave(raw_spinlock_t *lock,
++						unsigned long *flags)
++{
++		local_irq_save(*flags);
++		raw_spin_lock(lock);
++}
++
++__bpf_kfunc void hb_bpf_raw_spin_unlock_irqrestore(raw_spinlock_t *lock,
++						unsigned long flags)
++{
++	raw_spin_unlock(lock);
++		local_irq_restore(flags);
++}
++
++__bpf_kfunc void hb_bpf_resched_curr(struct rq *rq)
++{
++	if (rq)
++		resched_curr(rq);
++}
++
++__bpf_kfunc void hb_bpf_hmbird_II_init_deinit(bool init)
++{
++}
++
++__bpf_kfunc void hb_bpf_multimedia_init_deinit(bool init)
++{
++}
++
++__bpf_kfunc unsigned long hb_bpf_check_pipeline_delayed(void)
++{
++	return 0;
++}
++
++__bpf_kfunc void hb_bpf_notify_gpa_exit_hmbird(void)
++{
++}
++
++__bpf_kfunc void hb_bpf_notify_manager_exit(void)
++{
++}
++
++__bpf_kfunc int hb_bpf_exceps_update(int id)
++{
++	return 0;
++}
++
++__bpf_kfunc int hb_bpf_snap_misc_update(int nr_dsq, int nr_aval_clus)
++{
++	return 0;
++}
++
++__bpf_kfunc int hb_bpf_snap_dsq_update(u64 dsq_id, u64 runnable_at,
++						u64 dsq_timeout)
++{
++	return 0;
++}
++
++__bpf_kfunc_end_defs();
++
++BTF_KFUNCS_START(hmbird_kfunc_ids_any)
++BTF_ID_FLAGS(func, hb_bpf_hmbird_bpf_log_level)
++BTF_ID_FLAGS(func, hb_bpf_task_inlock)
++BTF_ID_FLAGS(func, hb_bpf_locking_state_systrace_c)
++BTF_ID_FLAGS(func, hb_bpf_get_tl_from_perf)
++BTF_ID_FLAGS(func, hb_bpf_is_ux)
++BTF_ID_FLAGS(func, hb_bpf_get_ux_state)
++BTF_ID_FLAGS(func, hb_bpf_is_vip_mvp)
++BTF_ID_FLAGS(func, hb_bpf_tracing_mark_write)
++BTF_ID_FLAGS(func, hb_bpf_cfg_hmbird_debug)
++BTF_ID_FLAGS(func, hb_bpf_exceps_update)
++BTF_ID_FLAGS(func, hb_bpf_snap_misc_update)
++BTF_ID_FLAGS(func, hb_bpf_snap_dsq_update)
++BTF_ID_FLAGS(func, hb_bpf_cpuperf_set)
++BTF_ID_FLAGS(func, hb_bpf_task_sched_class)
++BTF_ID_FLAGS(func, hb_bpf_scx_enabled)
++BTF_ID_FLAGS(func, hb_bpf_find_user_dsq)
++BTF_ID_FLAGS(func, hb_bpf_dsq_next_task)
++BTF_ID_FLAGS(func, hb_bpf_dsq_first_task)
++BTF_ID_FLAGS(func, hb_bpf_topology_cluster_id)
++BTF_ID_FLAGS(func, hb_bpf_task_sched_prop)
++BTF_ID_FLAGS(func, hb_bpf_sched_setscheduler)
++BTF_ID_FLAGS(func, hb_bpf_set_cpus_allowed_ptr)
++BTF_ID_FLAGS(func, hb_bpf_register_sched_ext_helper)
++BTF_ID_FLAGS(func, hb_bpf_cfg_cpus_get)
++BTF_ID_FLAGS(func, hb_bpf_cfg_frame_per_sec_get)
++BTF_ID_FLAGS(func, hb_bpf_cfg_coefficient_get)
++BTF_ID_FLAGS(func, hb_bpf_cfg_perf_high_ratio_get)
++BTF_ID_FLAGS(func, hb_bpf_cfg_freq_policy_get)
++BTF_ID_FLAGS(func, hb_bpf_set_prefer_cpu)
++BTF_ID_FLAGS(func, hb_bpf_set_prefer_preempt)
++BTF_ID_FLAGS(func, hb_bpf_set_prefer_idle)
++BTF_ID_FLAGS(func, hb_bpf_raw_spin_lock_irqsave)
++BTF_ID_FLAGS(func, hb_bpf_raw_spin_unlock_irqrestore)
++BTF_ID_FLAGS(func, hb_bpf_resched_curr)
++BTF_ID_FLAGS(func, hb_bpf_hmbird_II_init_deinit)
++BTF_ID_FLAGS(func, hb_bpf_multimedia_init_deinit)
++BTF_ID_FLAGS(func, hb_bpf_check_pipeline_delayed)
++BTF_ID_FLAGS(func, hb_bpf_notify_gpa_exit_hmbird)
++BTF_ID_FLAGS(func, hb_bpf_notify_manager_exit)
++BTF_KFUNCS_END(hmbird_kfunc_ids_any)
++
++static const struct btf_kfunc_id_set hmbird_kfunc_set_any = {
++	.owner = THIS_MODULE,
++	.set = &hmbird_kfunc_ids_any,
++};
++
++static int __init hmbird_kfunc_init(void)
++{
++	int ret;
++
++	ret = register_btf_kfunc_id_set(BPF_PROG_TYPE_STRUCT_OPS,
++					&hmbird_kfunc_set_any);
++		if (ret)
++			return ret;
++	return register_btf_kfunc_id_set(BPF_PROG_TYPE_TRACING,
++					&hmbird_kfunc_set_any);
++}
++late_initcall(hmbird_kfunc_init);
 diff --git a/kernel/sched/hmbird/hmbird_misc.c b/kernel/sched/hmbird/hmbird_misc.c
 new file mode 100644
 --- /dev/null
@@ -7789,7 +8116,7 @@ diff --git a/kernel/sched/hmbird_policy.c b/kernel/sched/hmbird_policy.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird_policy.c
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,12 @@
 +// SPDX-License-Identifier: GPL-2.0
 +#include "sched.h"
 +#include <linux/sysrq.h>
@@ -7800,6 +8127,7 @@ new file mode 100644
 +#include "hmbird/hmbird_shadow_tick.c"
 +#include "hmbird/hmbird.c"
 +#include "hmbird/hmbird_misc.c"
++#include "hmbird/hmbird_kfunc.c"
 +#include "hmbird/hmbird_props.c"
 diff --git a/kernel/sched/idle.c b/kernel/sched/idle.c
 --- a/kernel/sched/idle.c

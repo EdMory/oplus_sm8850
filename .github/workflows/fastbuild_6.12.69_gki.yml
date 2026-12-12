@@ -931,7 +931,8 @@ jobs:
             cd ..
             cp ./common/out/vmlinux.symvers ./vmlinux.symvers
             cp ./common/out/.config ./config
-            zip -r9 debug.zip ccache.log config vmlinux.symvers
+            cp ./common/out/vmlinux ./vmlinux
+            zip -r9 debug.zip ccache.log config vmlinux.symvers vmlinux
           fi
           echo "ccache状态："
           ccache -s

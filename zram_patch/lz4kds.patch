@@ -1,7 +1,8 @@
-Subject: [PATCH] drivers: Crystal Hybridswap and LZ4KDS for Android 6.12.69
+Subject: [PATCH R1.2 diagnostic] drivers: Crystal Hybridswap and LZ4KDS for Android 6.12.69
 
 Based on the supplied Wcoom-derived GKI port. Reconstruct selected SDDC
 and ZMS paths from the 6.6.118-4k-g7d06fc826375-dirty ARM64 image.
+Omit new zram parameter registrations with R1.1 runtime defaults.
 Use CONFIG_ZRAM=n and enable CRYSTAL_HYBRIDSWAP with SDDC, SDDC_LZ4KD,
 SDDC_ZMS_NATIVE and ZRAM_DEF_COMP="lz4kds" on 4K ARM64.
 
@@ -7706,7 +7707,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
-@@ -0,0 +1,4622 @@
+@@ -0,0 +1,4599 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <linux/atomic.h>
@@ -7771,9 +7772,7 @@ new file mode 100644
 +#define CRYSTAL_SDDC_OBSERVE_BUDGET	64
 +
 +static bool crystal_sddc_direct_wire = true;
-+module_param(crystal_sddc_direct_wire, bool, 0644);
 +static bool crystal_sddc_delta_dups = true;
-+module_param(crystal_sddc_delta_dups, bool, 0644);
 +static bool crystal_sddc_disable;
 +static bool crystal_sddc_ref_cells = true;
 +static bool crystal_sddc_delta_enable = true;
@@ -7784,27 +7783,6 @@ new file mode 100644
 +static unsigned int crystal_sddc_delta_min = CRYSTAL_SDDC_DELTA_MIN_SIZE;
 +static unsigned int crystal_sddc_exact_bits = 17;
 +static unsigned int crystal_sddc_exact_alloc_bits = 17;
-+module_param(crystal_sddc_disable, bool, 0644);
-+module_param(crystal_sddc_ref_cells, bool, 0644);
-+module_param(crystal_sddc_delta_enable, bool, 0644);
-+module_param(crystal_sddc_near_ties, bool, 0644);
-+module_param(crystal_sddc_memcg_ties, bool, 0644);
-+module_param(crystal_sddc_ref_rcu, bool, 0644);
-+
-+#define SDDC_RANGE_PARAM(name, low, high) \
-+static int name##_set(const char *val, const struct kernel_param *kp) \
-+{ \
-+	return param_set_uint_minmax(val, kp, low, high); \
-+} \
-+static const struct kernel_param_ops name##_ops = { \
-+	.set = name##_set, .get = param_get_uint, \
-+}; \
-+module_param_cb(name, &name##_ops, &name, 0644)
-+
-+SDDC_RANGE_PARAM(crystal_sddc_anchor, 0, 255);
-+SDDC_RANGE_PARAM(crystal_sddc_delta_min, 16, PAGE_SIZE);
-+SDDC_RANGE_PARAM(crystal_sddc_exact_bits, 17, 19);
-+SDDC_RANGE_PARAM(crystal_sddc_exact_alloc_bits, 17, 19);
 +
 +#define CRYSTAL_SDDC_CELL_ID_BITS	24
 +#define CRYSTAL_SDDC_CELL_ID_MASK	((1U << CRYSTAL_SDDC_CELL_ID_BITS) - 1)
@@ -20350,7 +20328,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c b/drivers/cr
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
-@@ -0,0 +1,6165 @@
+@@ -0,0 +1,6164 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -23599,7 +23577,6 @@ new file mode 100644
 +}
 +
 +static bool zms_read_nowait = true;
-+module_param(zms_read_nowait, bool, 0644);
 +
 +static ssize_t sddc_stat_show(struct device *dev,
 +		struct device_attribute *attr, char *buf)

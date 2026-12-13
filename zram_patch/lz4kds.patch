@@ -8,15 +8,16 @@ SDDC_ZMS_NATIVE and ZRAM_DEF_COMP="lz4kds" on 4K ARM64.
 diff --git a/drivers/Kconfig b/drivers/Kconfig
 --- a/drivers/Kconfig
 +++ b/drivers/Kconfig
-@@ -245,6 +245,8 @@
+@@ -239,7 +239,9 @@
  
- source "drivers/dpll/Kconfig"
+ source "drivers/peci/Kconfig"
  
 +source "drivers/crystalfrostwork/Kconfig"
 +
- source "drivers/rekernel/Kconfig"
+ source "drivers/hte/Kconfig"
  
- endmenu
+ source "drivers/cdx/Kconfig"
+ 
 diff --git a/drivers/Makefile b/drivers/Makefile
 --- a/drivers/Makefile
 +++ b/drivers/Makefile

@@ -1021,7 +1021,7 @@ jobs:
           echo "ADIOS: ${{ github.event.inputs.adios_enable }}" >> ./ak3.log
           echo "BORE: ${{ github.event.inputs.bore_enable }}" >> ./ak3.log
           echo "Cambyses ${{ github.event.inputs.cambyses_enable }}" >> ./ak3.log
-          echo "optprobe ${{ github.event.inputs.optproe_enable }}" >> ./ak3.log
+          echo "optprobe ${{ github.event.inputs.optprobe_enable }}" >> ./ak3.log
           echo "Perf-Patch ${{ github.event.inputs.perf_patch_enable }}" >> ./ak3.log
           zip -z ../$AK3_NAME < ./ak3.log
 

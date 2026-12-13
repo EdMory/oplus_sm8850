@@ -1,29 +1,35 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: lz4kds-port <lz4kds@crystalfrostwork>
-Date: Sat, 15 Nov 2025 00:00:00 +0800
-Subject: [PATCH] drivers: add crystalfrostwork lz4kds (lz4kd+sddc+zms) for GKI 6.12.69
+Subject: [PATCH] drivers: Crystal Hybridswap and LZ4KDS for Android 6.12.69
 
-Port lz4kds (Crystal Hybridswap with SDDC+ZMS+LZ4KD private backend) from
-Wcoom/oneplus_sm8750_kernel 6.6.118-13T to Android GKI 6.12.69 kernel tree.
+Based on the supplied Wcoom-derived GKI port. Reconstruct selected SDDC
+and ZMS paths from the 6.6.118-4k-g7d06fc826375-dirty ARM64 image.
+Use CONFIG_ZRAM=n and enable CRYSTAL_HYBRIDSWAP with SDDC, SDDC_LZ4KD,
+SDDC_ZMS_NATIVE and ZRAM_DEF_COMP="lz4kds" on 4K ARM64.
 
-Pack resident and native SDDC slot ownership into 32-byte arm64/4K zram
-entries. Use generation and object identity for snapshot validation.
-
-This module provides:
-  - lz4kds: private LZ4KD codec with per-stream delta window (lz4kd+sddc)
-  - Crystal Hybridswap: SDDC-aware zram replacement driver with ZMS writeback
-  - crystalfrostwork framework: sysfs copyright node
-
-Requires: CONFIG_ZRAM=n (conflicts), CONFIG_BLOCK, CONFIG_MEMCG
-Supports: SM8850 (GKI 6.12.69) and any arm64 4KiB-page GKI build
-
-NOTE: drivers/Kconfig and drivers/Makefile hook lines are injected by the
-build workflow (sed/echo), NOT by this patch, to avoid context mismatch.
----
-
+diff --git a/drivers/Kconfig b/drivers/Kconfig
+--- a/drivers/Kconfig
++++ b/drivers/Kconfig
+@@ -245,6 +245,8 @@
+ 
+ source "drivers/dpll/Kconfig"
+ 
++source "drivers/crystalfrostwork/Kconfig"
++
+ source "drivers/rekernel/Kconfig"
+ 
+ endmenu
+diff --git a/drivers/Makefile b/drivers/Makefile
+--- a/drivers/Makefile
++++ b/drivers/Makefile
+@@ -192,6 +192,7 @@
+ obj-$(CONFIG_HTE)		+= hte/
+ obj-$(CONFIG_DRM_ACCEL)		+= accel/
+ obj-$(CONFIG_CDX_BUS)		+= cdx/
++obj-$(CONFIG_CRYSTALFROSTWORK)	+= crystalfrostwork/
+ obj-$(CONFIG_DPLL)		+= dpll/
+ 
+ obj-$(CONFIG_S390)		+= s390/
 diff --git a/drivers/crystalfrostwork/Kconfig b/drivers/crystalfrostwork/Kconfig
 new file mode 100644
-index 000000000000..29c262e0d97e
 --- /dev/null
 +++ b/drivers/crystalfrostwork/Kconfig
 @@ -0,0 +1,15 @@
@@ -44,7 +50,6 @@ index 000000000000..29c262e0d97e
 +endif
 diff --git a/drivers/crystalfrostwork/Makefile b/drivers/crystalfrostwork/Makefile
 new file mode 100644
-index 000000000000..6ef79251e695
 --- /dev/null
 +++ b/drivers/crystalfrostwork/Makefile
 @@ -0,0 +1,6 @@
@@ -56,10 +61,9 @@ index 000000000000..6ef79251e695
 +obj-$(CONFIG_CRYSTAL_HYBRIDSWAP)	+= crystal_hybridswap/
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/Kconfig b/drivers/crystalfrostwork/crystal_hybridswap/Kconfig
 new file mode 100644
-index 000000000000..e1a4e8fcf037
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/Kconfig
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,233 @@
 +# SPDX-License-Identifier: GPL-2.0
 +
 +config CRYSTAL_HYBRIDSWAP
@@ -173,6 +177,8 @@ index 000000000000..e1a4e8fcf037
 +	  away from zram.
 +
 +config CRYSTAL_HYBRIDSWAP_SDDC
++	select CRC32
++	select CRC32
 +	bool "Huawei-style SDDC support for Crystal Hybridswap"
 +	depends on CRYSTAL_HYBRIDSWAP
 +	depends on ARM64_4K_PAGES && 64BIT
@@ -293,7 +299,6 @@ index 000000000000..e1a4e8fcf037
 +	  both when choosing a percentage.
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/Makefile b/drivers/crystalfrostwork/crystal_hybridswap/Makefile
 new file mode 100644
-index 000000000000..e8d4b84ac2fe
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/Makefile
 @@ -0,0 +1,26 @@
@@ -323,1036 +328,8 @@ index 000000000000..e8d4b84ac2fe
 +
 +zram-$(CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_KUNIT_TEST) += \
 +	sddc/crystal_sddc_codec_test.o
-diff --git a/drivers/crystalfrostwork/crystal_hybridswap/README.md b/drivers/crystalfrostwork/crystal_hybridswap/README.md
-new file mode 100644
-index 000000000000..fe9c91effeb3
---- /dev/null
-+++ b/drivers/crystalfrostwork/crystal_hybridswap/README.md
-@@ -0,0 +1,513 @@
-+# Crystal Hybridswap
-+
-+Language: English | [简体中文](README_ZH.md)
-+
-+Crystal Hybridswap is a zram-compatible hybridswap implementation. It keeps the standard zram user-space ABI while replacing the internal hybridswap data path with a Crystal-managed control plane and a private zram data plane.
-+
-+In short: user space still sees zram devices and zram sysfs nodes, while Crystal Hybridswap provides its own policy engine, writeback handling, memcg integration, pressure notification, and diagnostics.
-+
-+---
-+
-+## 1. Module Overview
-+
-+Crystal Hybridswap is designed for memory-pressure scenarios where a system wants to keep the normal zram workflow and add controlled page writeback to a backing device.
-+
-+The module provides:
-+
-+- standard zram block devices such as `/dev/zramX`;
-+- standard zram control and configuration paths such as `/sys/class/zram-control` and `/sys/block/zramX`;
-+- a private zram data path with ZMS packed compressed-object writeback and batch-in support;
-+- Crystal-specific sysfs, memcg, eventfd, and debugfs control surfaces;
-+- automatic and explicit swapout/swapin style operations;
-+- diagnostics for quota, pressure, writeback, batch-in, and recent operation snapshots.
-+
-+Crystal Hybridswap keeps the standard zram ABI as the stable external contract. Crystal-specific behavior is exposed through additional nodes instead of changing the meaning of standard zram nodes.
-+
-+---
-+
-+## Why Crystal Hybridswap Exists
-+
-+Crystal Hybridswap exists to preserve the practical user-space contract of Hybridswap while replacing a tightly coupled vendor-internal state machine with a simpler zram-slot writeback/readback design.
-+
-+The old OPPO official Hybridswap implementation has real functional value. It provides a complete Hybridswap feature set, a mature user-space API, automatic policy, per-memcg control, and an integrated writeback/readback system. For devices that use the original vendor kernel, those properties are important and should not be treated as accidental.
-+
-+The portability and maintenance problem is internal rather than functional. The old architecture combines extent allocation, reverse mapping, zram slot state, memcg ownership, backing storage, reclaim-in, batch-out, pre-out, and fault-out into one shared state machine. A page written back through that model is not only a zram slot with backing storage; it is also tied to extent lifetime, rmap entries, memcg accounting, LRU membership, and scene-specific recovery rules.
-+
-+That design makes incremental patching expensive on generic kernels. A local change in readback, writeback, delete, failure recovery, or memcg accounting can affect multiple implicit invariants at once. Error localization is difficult because the observable failure may appear in a different scene from the state transition that caused it.
-+
-+Crystal therefore keeps the user-visible parts that are useful for deployment and maintenance, but rewrites the internals. The guiding principles are:
-+
-+- preserve the standard zram ABI and common Hybridswap-style control interfaces where practical;
-+- keep compatibility nodes as external contracts, not as commitments to old internal object identity;
-+- use zram-slot writeback/readback with ZMS packed compressed-object storage instead of migrating the extent/rmap/fault-out framework;
-+- validate page-level slot snapshots before committing batch-in data;
-+- split core worker, memcg, pressure, zram bridge, and statistics responsibilities into auditable layers;
-+- make policy outcomes visible through explicit counters, operation snapshots, and diagnostic reports.
-+
-+This is not a denial of the value of OPPO official Hybridswap. It is a maintainability and auditability choice for kernel ports that need the Hybridswap user experience without inheriting the full vendor-internal extent/rmap state machine.
-+
-+---
-+
-+## 2. Architecture
-+
-+### 2.1 Build and Configuration Model
-+
-+The main configuration symbol is `CONFIG_CRYSTAL_HYBRIDSWAP`.
-+
-+Typical configuration requirements are:
-+
-+- `CONFIG_CRYSTAL_HYBRIDSWAP=y`;
-+- the normal upstream/vendor `ZRAM` implementation disabled, because Crystal provides its own zram-compatible device implementation;
-+- `MEMCG` and `CGROUPS` enabled;
-+- `ZSMALLOC` enabled or selected by the configuration;
-+- `EVENTFD` enabled or selected for pressure notification;
-+- optional `DEBUG_FS` for extended runtime diagnostics.
-+
-+Relevant optional symbols include:
-+
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_EMPTY_APIS`: exposes compatibility placeholder interfaces for old user-space probes. It is disabled by default and does not restore the old hybridswap data path.
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_SWAPD_MEMCGS_PARAM`: exposes and enables the old Hybridswap `memory.swapd_memcgs_param` memcg swapd policy control logic. It is disabled by default. The legacy tuple contains compatibility/saved-only fields and fields that can still affect Crystal automatic memcg writeback when this option is enabled.
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK`: enables the private zram writeback data path.
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_MEMORY_TRACKING`: enables more detailed memory tracking when debugfs support is available.
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_MULTI_COMP`: enables multi-stream or multi-compressor support where supported by the platform.
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_SDDC`: enables the per-device similarity index, exact aliases, and resident delta representation (default y when Crystal Hybridswap is enabled; the runtime path remains opportunistic).
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_LZ4KD`: builds the private 4 KiB LZ4KD ordinary/delta backend used by SDDC without registering a global Crypto API algorithm (default y on arm64 4 KiB-page builds).
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_ZMS_NATIVE`: keeps validated SDDC DELTA and ALIAS wire objects intact in ZMS and pins their immutable resident references. It is enabled by default; unsupported objects retain the flatten fallback.
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_KUNIT_TEST`: builds the private codec and SDDC state-machine KUnit coverage.
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_DEF_COMP`: selects the default compression algorithm.
-+
-+### 2.2 Component Layout
-+
-+| Component | Responsibility |
-+|---|---|
-+| zram driver | Provides `/dev/zramX`, `/sys/block/zramX`, compression, slot state, read/write, writeback, batch-in, and standard zram ABI compatibility. |
-+| zram bridge | Provides Crystal-specific zram sysfs controls, runtime statistics, summaries, loop-backed device binding support, and operation snapshots. |
-+| core worker | Owns asynchronous work, automatic policy decisions, quota handling, force swapout, force swapin, batch-in dispatch, and multi-zram target selection. |
-+| memcg interface | Provides cgroup-level force operations, policy parameters, pressure nodes, and per-memcg status output. |
-+| pressure interface | Provides eventfd-based pressure registration and low/medium/critical pressure notification. |
-+| debugfs stats | Provides extended statistics and diagnostic reports for development and deep troubleshooting. |
-+| compression layer | Manages compression backends and streams used by the private zram data plane. |
-+
-+The high-level data flow is:
-+
-+```text
-+user space / cgroup / eventfd
-+        -> bridge interfaces
-+        -> Crystal core worker
-+        -> private zram data plane
-+        -> backing device
-+```
-+
-+### 2.3 Private zram Data Plane
-+
-+Crystal Hybridswap uses zram slot state rather than an extent-level object model. Written-back slots point to volatile ZMS handles, and ZMS packs compressed zram objects into PAGE_SIZE backing blocks. Important slot states include:
-+
-+| State | Meaning |
-+|---|---|
-+| `ZRAM_WB` | The page has been written back to the backing device. |
-+| `ZRAM_UNDER_WB` | The page is under writeback or batch-in processing and must not be concurrently taken by another operation. |
-+| `ZRAM_IDLE` | The page is marked idle and may be selected by writeback policy. |
-+| `ZRAM_HUGE` | The page is treated as a huge or poorly-compressible candidate. |
-+| `ZRAM_INCOMPRESSIBLE` | The active compressor could not compress the page efficiently. |
-+
-+All page state transitions are protected by slot-level locking. Writeback and batch-in use explicit ownership rules so that concurrent read, write, reclaim, reset, and device teardown paths do not corrupt slot state.
-+
-+When SDDC is enabled with a delta-capable primary compressor, ordinary zram
-+objects are observed asynchronously. Exact streams can share one immutable
-+reference as handle-less aliases, while similar streams can be stored as an
-+LZ4KD delta against that reference. SDDC validates slot mutation and reference
-+generation at commit, read, and writeback boundaries. Native ZMS writeback
-+keeps a tagged reference pin for each alias or delta. The fallback flattens
-+the object to an ordinary zram stream. See
-+[sddc/DESIGN.md](sddc/DESIGN.md) for the representation, wire format,
-+ownership, locking, accounting, and recovery invariants.
-+
-+### 2.4 Control Plane
-+
-+The control plane coordinates:
-+
-+- automatic writeback policy;
-+- force swapout requests;
-+- force swapin and batch-in requests;
-+- daily writeback quota;
-+- device lifetime related controls;
-+- zram pressure based target selection;
-+- multi-zram target selection;
-+- pause/resume behavior during reconfiguration or teardown;
-+- last-operation snapshots and counters.
-+
-+Automatic policy is best-effort. It evaluates memory pressure, swap availability, zram state, quota, backoff windows, and memcg candidates before dispatching writeback work. By default, the old Hybridswap memcg score policy from `memory.swapd_memcgs_param` is disabled, so automatic memcg writeback is not selected or weighted by that legacy parameter set unless `CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_SWAPD_MEMCGS_PARAM` is enabled.
-+
-+### 2.5 Key Operation Paths
-+
-+#### Normal zram I/O
-+
-+User-space reads and writes still go through the zram block device. Pages may stay compressed in memory or be served from the backing device if they were previously written back.
-+
-+#### Writeback
-+
-+Writeback scans zram slots according to the requested mode, such as idle pages, huge pages, huge idle pages, incompressible pages, or a selected page index. Eligible compressed objects are marked under writeback, packed by ZMS into backing-device blocks, and then have their slot state updated.
-+
-+#### Batch-in
-+
-+Batch-in reads pages back from the backing device and restores them into zram. It validates slot snapshots before committing data so that a page changed during the operation is not overwritten with stale contents.
-+
-+#### Force swapout
-+
-+Force swapout is a memcg or global best-effort operation that writes eligible pages to the backing device. It can partially succeed and can stop early because of no matching pages, quota exhaustion, pressure checks, target filtering, or writeback failures.
-+
-+#### Force swapin
-+
-+Force swapin is a best-effort batch-in operation. It selects target devices and pages, reads back written-out pages, and validates slot state before replacing in-memory zram entries.
-+
-+---
-+
-+## 3. Main Features
-+
-+| Feature | Description |
-+|---|---|
-+| Standard zram ABI | Keeps `/dev/zramX`, `/sys/class/zram-control`, and standard `/sys/block/zramX` nodes such as `disksize`, `reset`, `compact`, `comp_algorithm`, `writeback`, `writeback_limit`, and `bd_stat`. |
-+| Backing device support | Supports a backing block device for page writeback. Crystal also provides a loop-device bridge for deployments that need late binding or clearer diagnostics. |
-+| Automatic writeback policy | Uses pressure, zram state, quota, device lifetime controls, and throttling windows to decide when to write back pages. |
-+| Force swapout | Allows explicit best-effort page writeback from memcg or global control paths. |
-+| Force swapin / batch-in | Allows written-back pages to be read back into zram with snapshot validation. |
-+| Force shrink | Provides memcg-level anonymous and file page shrink controls where available. |
-+| Per-memcg policy and statistics | Exposes cgroup-level pressure, parameters, operation results, and per-application summaries. |
-+| Multi-zram handling | Selects appropriate zram targets when multiple zram devices are present. |
-+| SDDC and LZ4KD delta | Optionally deduplicates exact resident streams and stores similar streams as validated deltas while preserving normal zram and ZMS behavior. |
-+| Pressure notification | Reports low, medium, and critical memory pressure through eventfd notification. |
-+| Diagnostics | Provides lightweight sysfs statistics, detailed Crystal statistics, operation snapshots, debugfs reports, and kernel logs. |
-+
-+---
-+
-+## 4. User Guide
-+
-+### 4.1 Enabling the Module
-+
-+A typical configuration enables:
-+
-+```text
-+CONFIG_CRYSTAL_HYBRIDSWAP=y
-+CONFIG_MEMCG=y
-+CONFIG_CGROUPS=y
-+CONFIG_ZSMALLOC=y
-+CONFIG_EVENTFD=y
-+```
-+
-+The normal `ZRAM` implementation should not be enabled at the same time. Enable `DEBUG_FS` if detailed debugfs diagnostics are required.
-+
-+### 4.2 Recommended Initialization Sequence
-+
-+The following sequence is generic. Replace `<zramX>`, `<backing_dev>`, `<loop_dev>`, and `<cg_path>` with platform-specific values.
-+
-+```bash
-+# 1. Create a zram device. Some platforms do this from init scripts.
-+echo 1 > /sys/class/zram-control/hot_add
-+
-+# 2. Select compression and size.
-+echo lz4 > /sys/block/<zramX>/comp_algorithm
-+echo 4G  > /sys/block/<zramX>/disksize
-+
-+# 3. Bind a backing device.
-+echo /dev/<backing_dev> > /sys/block/<zramX>/backing_dev
-+
-+# Optional: use Crystal loop-device bridge when the deployment requires it.
-+echo /dev/<loop_dev> > /sys/block/<zramX>/hybridswap_loop_device
-+
-+# 4. Use the device as swap.
-+mkswap /dev/<zramX>
-+swapon /dev/<zramX>
-+
-+# 5. Enable Crystal controls.
-+echo 1 > /sys/block/<zramX>/hybridswap_enable
-+echo 1 > /sys/block/<zramX>/hybridswap_core_enable
-+echo 0 > /sys/block/<zramX>/hybridswap_swapd_pause
-+
-+# 6. Optional: tune automatic policy.
-+echo 1          > /sys/block/<zramX>/hybridswap_dev_life
-+echo 1000000000 > /sys/block/<zramX>/hybridswap_quota_day
-+echo 75         > /sys/block/<zramX>/hybridswap_zram_increase
-+
-+# 7. Optional: configure legacy memcg swapd policy when
-+# CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_SWAPD_MEMCGS_PARAM is enabled.
-+# Read the parameter nodes first and follow the format reported by the kernel.
-+echo '...' > /sys/fs/cgroup/memory/<cg_path>/memory.swapd_memcgs_param
-+echo '...' > /sys/fs/cgroup/memory/<cg_path>/memory.swapd_single_memcg_param
-+```
-+
-+### 4.3 Common zram sysfs Nodes
-+
-+| Node | Purpose |
-+|---|---|
-+| `disksize` | Sets zram device capacity. |
-+| `reset` | Resets the zram device. |
-+| `compact` | Requests zsmalloc compaction. |
-+| `comp_algorithm` | Selects the compression algorithm. |
-+| `backing_dev` | Binds a backing block device for writeback. |
-+| `writeback` | Triggers page writeback. |
-+| `writeback_limit` | Sets writeback limit. |
-+| `writeback_limit_enable` | Enables or disables writeback limit enforcement. |
-+| `sddc_stat` | Shows SDDC manager state, candidate activity, resident references/aliases/deltas, byte savings, and failure counters. It reports zero values when SDDC is unavailable. |
-+| `bd_stat` | Three-field data-path backing-device statistics using physical ZMS 4K-block units. |
-+| `zms_stat` | Shows Crystal ZMS backing-store state, packing, block allocation, dirty data, and read-merge diagnostics. |
-+| `writeback_cold_stat` | Shows age/cold-page selection counters used by automatic writeback when entry access-time tracking is enabled. |
-+
-+### 4.4 Crystal zram Bridge Nodes
-+
-+| Node | Purpose |
-+|---|---|
-+| `hybridswap_enable` | Main Crystal Hybridswap switch. |
-+| `hybridswap_core_enable` | Enables or disables core policy while preserving the main switch state. |
-+| `hybridswap_swapd_pause` | Pauses or resumes automatic swapd-style policy. |
-+| `hybridswap_loglevel` | Controls module log verbosity. |
-+| `hybridswap_vmstat` | Shows lightweight runtime state and recent operation information. |
-+| `hybridswap_crystal_stat` | Shows detailed zram I/O, quota, multi-zram, and pressure statistics. |
-+| `hybridswap_report` | Shows module capability and diagnostic summary. |
-+| `hybridswap_stat_snap` | Shows last swapout, swapin, writeback, and batch-in snapshots. |
-+| `hybridswap_meminfo` | Shows zram and memcg related memory summary. |
-+| `hybridswap_loop_device` | Records or binds a loop-backed device path where supported. |
-+| `hybridswap_dev_life` | Controls device-lifetime related policy behavior. |
-+| `hybridswap_quota_day` | Controls daily writeback quota. |
-+| `hybridswap_zram_increase` | Controls zram pressure or growth threshold. |
-+
-+### 4.5 memcg Nodes
-+
-+Common memcg nodes include:
-+
-+- `memory.force_swapout`
-+- `memory.force_swapin`
-+- `memory.force_shrink_anon_percent`
-+- `memory.force_shrink_anon`
-+- `memory.force_shrink_file`
-+- `memory.swapd_pressure`
-+- `memory.avail_buffers`
-+- `memory.erm_avail_buffer_enable`
-+- `memory.erm_avail_buffer`
-+- `memory.swapd_policy_stat`
-+- `memory.total_info_per_app`
-+- `memory.app_uid`
-+
-+`memory.force_shrink_anon_percent` accepts a percentage from 1 to 100
-+and requests enough anonymous reclaim to make zram/writeback pages reach
-+that percentage of the memcg's local anonymous working set. The existing
-+`memory.force_shrink_file` path keeps a global inactive-file reserve and
-+stops early when the reserve would fall below 768 MiB.
-+
-+`memory.erm_avail_buffer_enable` controls whether OSvelte/ERM available
-+memory watermark overrides participate in the automatic policy. Its default
-+value comes from `CONFIG_CRYSTAL_HYBRIDSWAP_ERM_AVAIL_BUFFER_DEFAULT_ON`,
-+which defaults to enabled. `memory.erm_avail_buffer` accepts two MiB values:
-+`min_avail high_avail`, and requires `high_avail - min_avail >= 64`.
-+When enabled and valid, Crystal uses them only as the effective
-+`min_avail_buffers` and `high_avail_buffers` for automatic policy decisions.
-+The base `memory.avail_buffers` tuple, `free_swap_threshold`,
-+`zram_wm_ratio`, quota, dev_life, zram gate, backoff/window throttle, and
-+`force_*` interfaces are not overridden by ERM. `memory.swapd_policy_stat`
-+shows the base, ERM override, and effective condition source.
-+
-+`memory.app_uid` is writable for compatibility, but Crystal ignores the
-+written value and derives the reported value from the tasks currently attached
-+to the memcg. `-1` means unknown or empty, `-2` means mixed UIDs, and
-+non-negative values are real Linux UIDs.
-+
-+When `CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_SWAPD_MEMCGS_PARAM` is enabled, Crystal also exposes the legacy `memory.swapd_memcgs_param` root cgroup node and `memory.swapd_single_memcg_param` per-memcg node. When that option is disabled, these nodes are hidden and automatic memcg writeback is not controlled by the old score/ratio policy.
-+
-+When `CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_EMPTY_APIS` is enabled, additional placeholder nodes may appear for compatibility with old user-space probes. These placeholders do not restore old internal hybridswap behavior.
-+
-+### 4.6 Diagnostics
-+
-+Recommended diagnostic order:
-+
-+```bash
-+cat /sys/block/<zramX>/hybridswap_vmstat
-+cat /sys/block/<zramX>/hybridswap_crystal_stat
-+cat /sys/block/<zramX>/hybridswap_stat_snap
-+cat /sys/block/<zramX>/sddc_stat
-+cat /sys/kernel/debug/crystal_hybridswap/stats
-+cat /sys/kernel/debug/crystal_hybridswap/report
-+dmesg | grep -i hybridswap
-+```
-+
-+To confirm whether writeback or batch-in happened, check:
-+
-+- `last_writeback_*` fields;
-+- `force_swapout_*` fields;
-+- `force_swapin_*` fields;
-+- `zram_bd_*` fields;
-+- `batchin_*` fields;
-+- pressure reason fields;
-+- debugfs counters;
-+- relevant kernel log messages.
-+
-+---
-+
-+## 5. API and ABI
-+
-+### 5.1 Standard zram ABI
-+
-+Crystal Hybridswap keeps the standard zram-facing ABI:
-+
-+- `/dev/zramX` block devices;
-+- `/sys/class/zram-control` hot-add and management interface;
-+- standard `/sys/block/zramX` configuration nodes;
-+- standard writeback-facing nodes such as `backing_dev`, `writeback`, `writeback_limit`, `writeback_limit_enable`, and `bd_stat`.
-+
-+`bd_stat` intentionally keeps the three-field output, but Crystal/ZMS reports
-+data-path physical 4K backing-block units there: current written-back blocks,
-+cumulative physical readback blocks, and cumulative physical writeback blocks.
-+ZMS internal maintenance I/O such as compaction is not included in `bd_stat`;
-+full ZMS physical I/O counters stay in `zms_stat`.
-+
-+### 5.2 Crystal Extension Groups
-+
-+Crystal-specific interfaces are grouped as:
-+
-+1. zram bridge nodes: `hybridswap_vmstat`, `hybridswap_crystal_stat`, `hybridswap_report`, `hybridswap_stat_snap`, and related controls.
-+2. zram data-path diagnostics: the read-only `sddc_stat`, `zms_stat`, and `writeback_cold_stat` nodes.
-+3. memcg bridge nodes: `memory.force_swapout`, `memory.force_swapin`, `memory.force_shrink_*`, `memory.swapd_*`, and per-application summary nodes.
-+4. pressure eventfd interface: registration and notification for low, medium, and critical pressure levels.
-+5. debugfs interface: detailed counters, snapshots, and diagnostic reports.
-+
-+### 5.3 Compatibility Placeholder APIs
-+
-+`CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_EMPTY_APIS` is intended only for user-space compatibility when old scripts probe for legacy node names. The option is disabled by default. When enabled, those nodes are placeholders or saved-state views and do not imply old internal data-path compatibility.
-+
-+### 5.4 Legacy memcg swapd Policy ABI
-+
-+`CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_SWAPD_MEMCGS_PARAM` controls the old Hybridswap `memory.swapd_memcgs_param` policy interface as a separate compatibility feature. It is disabled by default. When disabled, `memory.swapd_memcgs_param` and `memory.swapd_single_memcg_param` are not exposed, and Crystal automatic memcg writeback does not use the old score and ratio policy for candidate selection or weighting. `memory.app_score` remains available as a basic per-memcg value used by other compatibility and diagnostic paths; without the legacy policy option it does not by itself enable the old automatic memcg writeback policy.
-+
-+When the option is enabled, `memory.swapd_memcgs_param` accepts the old level-based format: level count followed by per-level `min_score`, `max_score`, `ub_mem2zram_ratio`, `ub_zram2ufs_ratio`, and `refault_threshold` values. The fields that affect Crystal automatic memcg zram-to-UFS writeback are the score interval and `ub_zram2ufs_ratio`; the score interval selects matching memcgs and `ub_zram2ufs_ratio` contributes to candidate weighting and budget distribution. `ub_mem2zram_ratio` and `refault_threshold` are kept mainly as old ABI compatibility and display fields.
-+
-+---
-+
-+## 6. Differences from OPPO Official Hybridswap
-+
-+This section explains design differences for Crystal Hybridswap users. The main distinction is scope: OPPO official Hybridswap is a complete vendor implementation with its own internal object model, while Crystal Hybridswap is a zram-compatible re-architecture that keeps useful external behavior and replaces the internal data path.
-+
-+| Area | Crystal Hybridswap | OPPO official Hybridswap |
-+|---|---|---|
-+| Functional value | Keeps the practical Hybridswap user experience while simplifying internals for generic kernel maintenance. | Provides a complete and mature Hybridswap feature set with automatic policy, per-memcg controls, and integrated writeback/readback. |
-+| External contract | Keeps standard zram ABI and adds Crystal extension nodes. | Uses OPPO-specific Hybridswap behavior and private interfaces. |
-+| Internal state model | Uses zram slot state, ZMS compressed-object packing, and explicit writeback/batch-in ownership. | Uses an extent/rmap/object-style model with reclaim-in, batch-out, pre-out, and fault-out scenes. |
-+| Coupling model | Separates zram data path, core worker, memcg policy, pressure notification, and statistics. | Strongly couples zram slot state, backing storage, memcg mapping, rmap entries, and extent lifetime. |
-+| Writeback/readback model | Writes back selected compressed zram objects and restores pages through slot snapshot validation. | Uses the original vendor reclaim and recovery paths built around extent objects and scene-specific state transitions. |
-+| Policy engine | Uses Crystal core policy with pressure, quota, throttling, and multi-zram selection. | Uses the official vendor policy model coupled to its internal state. |
-+| Maintenance model | Favors explicit ownership, smaller layers, auditable counters, and localized failure reporting. | Requires many readback, writeback, recovery, and memcg changes to preserve shared implicit invariants. |
-+| Diagnostics | Separates standard zram ABI, Crystal sysfs stats, operation snapshots, debugfs reports, and kernel logs. | Uses the official vendor diagnostics model. |
-+| Compatibility stance | Preserves zram usability and selected user-space node compatibility without preserving old internal implementation identity. | Preserves the official OPPO implementation semantics. |
-+
-+The practical result is that Crystal Hybridswap behaves like a zram-compatible system with an additional Crystal control plane. It is not an implementation of the OPPO internal extent/rmap/fault-out model. Developers should treat the two as externally related but internally different designs.
-+
-+---
-+
-+## 7. Security and Limitations
-+
-+- The backing device must be selected carefully. Crystal Hybridswap does not make an unsuitable storage device safe for swap workloads.
-+- Force swapout and force swapin are best-effort operations. Partial success, no matching pages, quota exhaustion, pressure filtering, snapshot mismatch, and I/O failure are expected outcomes.
-+- Standard zram ABI compatibility takes priority for standard nodes. Crystal-specific information belongs in Crystal extension nodes or debugfs.
-+- debugfs is intended for development and deep diagnostics, not as a stable production ABI.
-+- Compatibility placeholder APIs are disabled by default and should only be enabled when required by user space.
-+- The legacy `memory.swapd_memcgs_param` policy ABI is disabled by default; enable it only when old user space needs that control surface and its score/`ub_zram2ufs_ratio` automatic memcg writeback behavior.
-+- SDDC is enabled by default when its Kconfig dependencies are met, requires 4 KiB pages and a delta-capable primary compressor, and keeps its delta wire format resident-only. `sddc_stat` reports whether a manager is active; allocation or runtime resource failures fall back to ordinary compression.
-+- The module does not provide the OPPO official internal extent/rmap/fault-out data path.
-+- Automatic policy decisions depend on runtime pressure, quota, memcg state, and backing-device availability; they should be treated as adaptive rather than deterministic.
-+
-+---
-+
-+## 8. Troubleshooting FAQ
-+
-+### 8.1 Why does `backing_dev` show `none`?
-+
-+Check the following:
-+
-+1. The supplied path is a valid block device.
-+2. The zram device has been initialized and has a non-zero `disksize`.
-+3. The device is in a state that allows backing-device binding.
-+4. There are no stale written-back slots preventing late binding.
-+5. Kernel logs do not report backing-device validation or binding errors.
-+
-+### 8.2 Why does `bd_stat` have only three fields?
-+
-+Because `bd_stat` keeps the three-field ABI shape. Under Crystal/ZMS, those
-+fields use data-path physical 4K-block units and exclude internal ZMS
-+maintenance I/O. Use `zms_stat` for full ZMS physical read/write I/O, and
-+`hybridswap_crystal_stat`, `hybridswap_stat_snap`, and debugfs for other
-+Crystal-specific detailed counters.
-+
-+### 8.3 Why are `hybridswap_vmstat` and `hybridswap_crystal_stat` separate?
-+
-+`hybridswap_vmstat` is a lightweight view for current state and recent operations. `hybridswap_crystal_stat` is a broader diagnostic view covering zram I/O, quota, multi-zram behavior, and pressure state.
-+
-+### 8.4 Why are force swapout and force swapin not exact megabyte operations?
-+
-+Requests are converted to pages and then filtered by slot state, target cgroup, pressure conditions, writeback limits, snapshot state, and I/O results. Page-level best-effort execution is not an exact byte-for-byte transaction.
-+
-+### 8.5 Why was automatic writeback skipped?
-+
-+Common reasons include:
-+
-+- `hybridswap_enable` is disabled;
-+- `hybridswap_core_enable` is disabled;
-+- `hybridswap_swapd_pause` is enabled;
-+- no backing device is available;
-+- zram pressure is below the configured threshold;
-+- the policy is in an empty-result backoff window;
-+- daily quota or window throttling blocks the operation;
-+- no memcg candidate is available;
-+- the selected device has no eligible pages.
-+
-+### 8.6 How can I confirm that writeback or batch-in happened?
-+
-+Use multiple evidence sources:
-+
-+- `hybridswap_vmstat` for the latest operation summary;
-+- `hybridswap_crystal_stat` for accumulated counters;
-+- `hybridswap_stat_snap` for last-operation snapshots;
-+- debugfs stats for detailed counters;
-+- kernel logs for operation results and pressure messages.
-+
-+---
-+
-+## 9. Developer Maintenance Guide
-+
-+### 9.1 Responsibility Map
-+
-+| Area | Maintenance focus |
-+|---|---|
-+| Kconfig | Keep feature symbols, dependencies, defaults, and compatibility options explicit. |
-+| Makefile | Keep module object composition aligned with enabled features. |
-+| zram driver | Preserve standard zram ABI, slot-state correctness, compression behavior, writeback, batch-in, and device lifetime safety. |
-+| zram bridge | Keep Crystal sysfs controls, statistics, reports, and operation snapshots accurate and user-readable. |
-+| core worker | Maintain asynchronous work ordering, automatic policy, quota accounting, force operations, and multi-zram selection. |
-+| memcg interface | Maintain cgroup control semantics, parameter parsing, force operations, and per-memcg statistics. |
-+| pressure interface | Maintain eventfd registration, notification levels, and pressure reason reporting. |
-+| debugfs stats | Maintain detailed counters and diagnostic reports without treating debugfs as stable ABI. |
-+| compression layer | Maintain compressor selection, stream handling, and compatibility with zram data-plane expectations. |
-+| SDDC layer | Maintain immutable-reference ownership, slot and cookie ABA protection, resident decode/flatten behavior, and exact payload-byte accounting. |
-+
-+### 9.2 Core Invariants
-+
-+When changing the module, preserve these invariants:
-+
-+1. zram device lifetime must remain safe across reset, removal, and asynchronous work.
-+2. Page-level slot state must be changed only while holding the proper slot protection.
-+3. `ZRAM_UNDER_WB` ownership must be explicit; the owner of writeback or batch-in work is responsible for clearing it.
-+4. Batch-in must validate slot snapshots before committing restored data.
-+5. Automatic policy must respect pause, disable, teardown, and reconfiguration states.
-+6. Pending asynchronous work should keep snapshot-style semantics unless the queueing model is intentionally redesigned.
-+7. Statistics should use clear units such as pages, bytes, nanoseconds, milliseconds, counts, or ratios.
-+8. Standard zram nodes must remain compatible; Crystal-specific data should stay in Crystal extension nodes or debugfs.
-+9. Compatibility placeholder APIs must not silently acquire real old-data-path semantics.
-+10. Legacy `memory.swapd_memcgs_param` policy behavior must remain behind `CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_SWAPD_MEMCGS_PARAM`; when that option is disabled it must not influence automatic memcg writeback.
-+11. SDDC source/target work must validate the complete captured identity before commit, and writeback must validate both zram and SDDC snapshots.
-+12. SDDC references must be released through slot ownership; teardown must not force-drain a live reference.
-+
-+### 9.3 Maintenance Recommendations
-+
-+- Add new user-visible behavior through Crystal extension nodes when it is not part of the standard zram ABI.
-+- Keep `bd_stat` compatible with standard zram expectations.
-+- Keep debugfs output useful for diagnosis, but do not document it as a stable ABI.
-+- Keep automatic policy decisions observable through statistics and last-operation reasons.
-+- Keep memcg parameter parsing strict enough to reject malformed input but readable enough for platform scripts.
-+- Keep multi-zram selection deterministic for the same runtime state.
-+- Keep documentation focused on current module behavior, supported interfaces, and maintenance invariants.
-diff --git a/drivers/crystalfrostwork/crystal_hybridswap/README_ZH.md b/drivers/crystalfrostwork/crystal_hybridswap/README_ZH.md
-new file mode 100644
-index 000000000000..a85e4a1ac322
---- /dev/null
-+++ b/drivers/crystalfrostwork/crystal_hybridswap/README_ZH.md
-@@ -0,0 +1,502 @@
-+# Crystal Hybridswap 模块说明
-+
-+语言：[English](README.md) | 简体中文
-+
-+Crystal Hybridswap 是一个兼容 zram 用户态 ABI 的 Hybridswap 实现。它保留标准 zram 的用户态入口，同时使用 Crystal 自己的控制面和私有 zram 数据面来实现写回、批量读回、memcg 策略、压力通知和诊断能力。
-+
-+一句话概括：用户态仍然看到 zram 设备和 zram sysfs 节点，内部则由 Crystal Hybridswap 管理策略、写回和诊断。
-+
-+---
-+
-+## 1. 模块简介
-+
-+Crystal Hybridswap 面向内存压力场景，适合希望继续使用标准 zram 工作流，同时增加受控页写回能力的系统。
-+
-+模块提供：
-+
-+- 标准 zram 块设备，例如 `/dev/zramX`；
-+- 标准 zram 控制和配置路径，例如 `/sys/class/zram-control` 和 `/sys/block/zramX`；
-+- 带 ZMS 压缩对象打包写回和 batch-in 能力的私有 zram 数据面；
-+- Crystal 扩展的 sysfs、memcg、eventfd 和 debugfs 控制接口；
-+- 自动和显式的 swapout / swapin 风格操作；
-+- quota、压力、写回、batch-in 和最近操作快照等诊断信息。
-+
-+Crystal Hybridswap 将标准 zram ABI 作为稳定外部契约。Crystal 专属行为通过新增节点暴露，而不是改变标准 zram 节点语义。
-+
-+---
-+
-+## 为什么需要 Crystal Hybridswap
-+
-+Crystal Hybridswap 的目标，是保留 Hybridswap 对用户态有价值的外部使用契约，同时把强耦合的 vendor 内部状态机改写为更容易审计和维护的 zram slot 写回/读回设计。
-+
-+OPPO 官方 Hybridswap 本身具有明确的功能价值。它提供了完整功能、成熟用户态 API、自动策略、per-memcg 控制，以及成体系的写回/读回能力。对于使用原始 vendor 内核的设备，这些能力是重要的，不应被简单否定。
-+
-+问题主要在内部架构，而不是功能目标。旧架构把 extent 分配、反向映射、zram slot 状态、memcg 归属、backing storage、reclaim-in、batch-out、pre-out 和 fault-out 放在同一套共享状态机里。一个被写出的页面不只是带 backing storage 的 zram slot，同时还关联 extent 生命周期、rmap 条目、memcg 记账、LRU 关系以及不同场景的恢复规则。
-+
-+在通用内核移植和长期维护场景下，继续局部修补这套模型成本很高。readback、writeback、delete、失败恢复或 memcg 记账中的局部改动，都可能同时影响多个隐式不变量。错误定位也会变得困难，因为可见问题可能出现在与触发状态迁移不同的场景中。
-+
-+Crystal 因此保留有利于部署和维护的用户可见部分，但重写内部实现。设计原则包括：
-+
-+- 尽量保留标准 zram ABI 和常见 Hybridswap 风格控制接口；
-+- 将兼容节点视为外部契约，而不是旧内部对象身份的承诺；
-+- 使用 zram slot writeback/readback，并通过 ZMS 将压缩对象打包到 backing device，不迁移旧 extent/rmap/fault-out 框架；
-+- batch-in 提交前进行页级 slot 快照校验；
-+- 将 core worker、memcg、pressure、zram bridge 和 stats 职责拆成可审计层；
-+- 通过明确计数器、操作快照和诊断报告暴露策略结果。
-+
-+这不是否定 OPPO 官方 Hybridswap 的功能价值，而是面向通用内核移植和长期维护时，对可维护性与可审计性的取舍：保留 Hybridswap 使用体验，避免继承完整 vendor 内部 extent/rmap 状态机。
-+
-+---
-+
-+## 2. 架构设计
-+
-+### 2.1 构建与配置模型
-+
-+主配置符号是 `CONFIG_CRYSTAL_HYBRIDSWAP`。
-+
-+典型配置要求包括：
-+
-+- `CONFIG_CRYSTAL_HYBRIDSWAP=y`；
-+- 关闭普通 upstream/vendor `ZRAM` 实现，因为 Crystal 提供自己的 zram 兼容设备实现；
-+- 启用 `MEMCG` 和 `CGROUPS`；
-+- 启用或由配置自动选择 `ZSMALLOC`；
-+- 启用或由配置自动选择 `EVENTFD`，用于压力通知；
-+- 如需更完整诊断信息，启用 `DEBUG_FS`。
-+
-+相关可选配置包括：
-+
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_EMPTY_APIS`：为旧用户态探测保留兼容占位接口。默认关闭，且不会恢复旧 Hybridswap 数据路径。
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_SWAPD_MEMCGS_PARAM`：暴露并启用旧 Hybridswap `memory.swapd_memcgs_param` memcg swapd 策略控制逻辑。该选项默认关闭。这套旧参数同时包含兼容/保存展示字段，以及启用后仍可能影响 Crystal 自动 memcg 写回的字段。
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK`：启用私有 zram 写回数据面。
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_MEMORY_TRACKING`：在具备 debugfs 支持时启用更详细的内存跟踪。
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_MULTI_COMP`：在平台支持时启用多压缩流或多压缩器能力。
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_SDDC`：启用按设备的相似性索引、精确 alias 和驻留 delta 表示；Crystal Hybridswap 开启时默认启用，运行时仍采用 best-effort 策略。
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_LZ4KD`：构建 SDDC 使用的私有 4 KiB LZ4KD 普通/delta 后端，不向全局 Crypto API 注册算法；arm64 4 KiB page 构建默认启用。
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_ZMS_NATIVE`：将经过校验的 SDDC DELTA 与 ALIAS wire 对象原样写入 ZMS，并 pin 驻留的不可变 reference；该选项默认开启，不支持的对象继续走 flatten 回退。
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_KUNIT_TEST`：构建私有 codec 和 SDDC 状态机 KUnit 测试。
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_DEF_COMP`：选择默认压缩算法。
-+
-+### 2.2 组件分层
-+
-+| 组件 | 职责 |
-+|---|---|
-+| zram driver | 提供 `/dev/zramX`、`/sys/block/zramX`、压缩、slot 状态、读写、写回、batch-in 和标准 zram ABI 兼容性。 |
-+| zram bridge | 提供 Crystal 专属 zram sysfs 控制、运行统计、摘要报告、loop-backed 设备绑定支持和操作快照。 |
-+| core worker | 管理异步工作、自动策略、quota、force swapout、force swapin、batch-in 调度和多 zram 目标选择。 |
-+| memcg interface | 提供 cgroup 级 force 操作、策略参数、压力节点和 per-memcg 状态输出。 |
-+| pressure interface | 提供基于 eventfd 的压力注册和 low / medium / critical 压力通知。 |
-+| debugfs stats | 提供面向开发和深度排障的扩展统计与诊断报告。 |
-+| compression layer | 管理私有 zram 数据面使用的压缩后端和压缩流。 |
-+
-+高层数据流如下：
-+
-+```text
-+user space / cgroup / eventfd
-+        -> bridge interfaces
-+        -> Crystal core worker
-+        -> private zram data plane
-+        -> backing device
-+```
-+
-+### 2.3 私有 zram 数据面
-+
-+Crystal Hybridswap 使用 zram slot 状态，而不是 extent 级对象模型。写回 slot 指向内存中的 ZMS handle，ZMS 将压缩后的 zram 对象打包进 PAGE_SIZE backing block。重要状态包括：
-+
-+| 状态 | 含义 |
-+|---|---|
-+| `ZRAM_WB` | 页面压缩对象已经由 ZMS 写回到 backing device。 |
-+| `ZRAM_UNDER_WB` | 页面正在写回或 batch-in，不能被其他操作并发接管。 |
-+| `ZRAM_IDLE` | 页面被标记为 idle，可被写回策略选中。 |
-+| `ZRAM_HUGE` | 页面被视为 huge 或难压缩候选。 |
-+| `ZRAM_INCOMPRESSIBLE` | 当前压缩器无法有效压缩该页面。 |
-+
-+所有页状态迁移都受 slot 级锁保护。写回和 batch-in 使用显式所有权规则，避免读、写、回收、reset 和设备移除路径并发破坏 slot 状态。
-+
-+启用 SDDC 且 primary compressor 支持 delta 时，普通 zram 对象会被异步观察。完全相同的 stream 可以作为无 handle alias 共享一个 immutable reference，相似 stream 则可以保存为相对该 reference 的 LZ4KD delta。SDDC 在 commit、read 和 writeback 边界同时校验 slot mutation 与 reference generation。原生 ZMS 写回通过表项的标记指针持有 alias/delta 所需的引用，回退路径将其还原为普通 zram stream。representation、wire format、所有权、锁序、记账和失败恢复不变量详见 [sddc/DESIGN.md](sddc/DESIGN.md)。
-+
-+### 2.4 控制面
-+
-+控制面负责协调：
-+
-+- 自动写回策略；
-+- force swapout 请求；
-+- force swapin 和 batch-in 请求；
-+- 日写回 quota；
-+- 设备寿命相关控制；
-+- 基于 zram 压力的目标选择；
-+- 多 zram 目标选择；
-+- 重配置或 teardown 期间的暂停/恢复行为；
-+- 最近操作快照和计数器。
-+
-+自动策略是 best-effort。它会结合内存压力、swap 可用性、zram 状态、quota、退避窗口和 memcg 候选情况，再决定是否派发写回工作。默认情况下，来自 `memory.swapd_memcgs_param` 的旧 Hybridswap memcg score 策略处于关闭状态，因此自动 memcg 写回不会被这套旧参数选择或加权；只有启用 `CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_SWAPD_MEMCGS_PARAM` 后才会使用。
-+
-+### 2.5 关键操作路径
-+
-+#### 普通 zram I/O
-+
-+用户态读写仍然通过 zram 块设备进行。页面可以继续压缩保存在内存中，也可以在已经写回时从 backing device 读取。
-+
-+#### writeback
-+
-+writeback 会按请求模式扫描 zram slot，例如 idle pages、huge pages、huge idle pages、incompressible pages 或指定 page index。符合条件的压缩对象会被标记为写回中，由 ZMS 打包写入 backing device，然后更新 slot 状态。
-+
-+#### batch-in
-+
-+batch-in 会从 backing device 读回页面并恢复到 zram。提交前会校验 slot 快照，避免操作期间已经变化的页面被旧数据覆盖。
-+
-+#### force swapout
-+
-+force swapout 是 memcg 或全局 best-effort 操作，用于将符合条件的页面写回 backing device。它可能部分成功，也可能因为无匹配页面、quota 用尽、压力检查、目标过滤或写回失败而提前结束。
-+
-+#### force swapin
-+
-+force swapin 是 best-effort batch-in 操作。它选择目标设备和页面，读回已写出的页面，并在替换 zram 条目前验证 slot 状态。
-+
-+---
-+
-+## 3. 主要功能
-+
-+| 功能 | 说明 |
-+|---|---|
-+| 标准 zram ABI | 保留 `/dev/zramX`、`/sys/class/zram-control` 以及 `disksize`、`reset`、`compact`、`comp_algorithm`、`writeback`、`writeback_limit`、`bd_stat` 等标准 `/sys/block/zramX` 节点。 |
-+| backing device 支持 | 支持用于页面写回的后端块设备。Crystal 还提供 loop-device bridge，供需要晚绑定或更清晰诊断的部署使用。 |
-+| 自动写回策略 | 根据压力、zram 状态、quota、设备寿命控制和节流窗口决定是否写回页面。 |
-+| force swapout | 允许从 memcg 或全局控制路径显式触发 best-effort 页面写回。 |
-+| force swapin / batch-in | 允许将已写回页面通过快照校验读回 zram。 |
-+| force shrink | 在平台支持时提供 memcg 级匿名页和文件页收缩控制。 |
-+| per-memcg 策略与统计 | 暴露 cgroup 级压力、参数、操作结果和 per-app 摘要。 |
-+| multi-zram 处理 | 多个 zram 设备同时存在时选择合适目标。 |
-+| SDDC 与 LZ4KD delta | 可选地去重完全相同的驻留 stream，并将相似 stream 保存为经过校验的 delta，同时保持普通 zram 和 ZMS 行为。 |
-+| 压力通知 | 通过 eventfd 报告 low、medium、critical 三档内存压力。 |
-+| 诊断能力 | 提供轻量 sysfs 统计、详细 Crystal 统计、操作快照、debugfs 报告和内核日志。 |
-+
-+---
-+
-+## 4. 用户使用说明
-+
-+### 4.1 启用模块
-+
-+典型配置如下：
-+
-+```text
-+CONFIG_CRYSTAL_HYBRIDSWAP=y
-+CONFIG_MEMCG=y
-+CONFIG_CGROUPS=y
-+CONFIG_ZSMALLOC=y
-+CONFIG_EVENTFD=y
-+```
-+
-+普通 `ZRAM` 实现不应同时启用。如需详细 debugfs 诊断，请启用 `DEBUG_FS`。
-+
-+### 4.2 推荐初始化顺序
-+
-+下面是通用顺序。请将 `<zramX>`、`<backing_dev>`、`<loop_dev>` 和 `<cg_path>` 替换成具体平台值。
-+
-+```bash
-+# 1. 创建 zram 设备。部分平台会通过 init 脚本完成。
-+echo 1 > /sys/class/zram-control/hot_add
-+
-+# 2. 选择压缩算法并设置容量。
-+echo lz4 > /sys/block/<zramX>/comp_algorithm
-+echo 4G  > /sys/block/<zramX>/disksize
-+
-+# 3. 绑定 backing device。
-+echo /dev/<backing_dev> > /sys/block/<zramX>/backing_dev
-+
-+# 可选：部署需要时使用 Crystal loop-device bridge。
-+echo /dev/<loop_dev> > /sys/block/<zramX>/hybridswap_loop_device
-+
-+# 4. 作为 swap 使用。
-+mkswap /dev/<zramX>
-+swapon /dev/<zramX>
-+
-+# 5. 启用 Crystal 控制。
-+echo 1 > /sys/block/<zramX>/hybridswap_enable
-+echo 1 > /sys/block/<zramX>/hybridswap_core_enable
-+echo 0 > /sys/block/<zramX>/hybridswap_swapd_pause
-+
-+# 6. 可选：调整自动策略。
-+echo 1          > /sys/block/<zramX>/hybridswap_dev_life
-+echo 1000000000 > /sys/block/<zramX>/hybridswap_quota_day
-+echo 75         > /sys/block/<zramX>/hybridswap_zram_increase
-+
-+# 7. 可选：在启用 CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_SWAPD_MEMCGS_PARAM 时，
-+# 配置旧 memcg swapd 策略。
-+# 请先读取参数节点，并按内核返回的格式写入。
-+echo '...' > /sys/fs/cgroup/memory/<cg_path>/memory.swapd_memcgs_param
-+echo '...' > /sys/fs/cgroup/memory/<cg_path>/memory.swapd_single_memcg_param
-+```
-+
-+### 4.3 常用 zram sysfs 节点
-+
-+| 节点 | 用途 |
-+|---|---|
-+| `disksize` | 设置 zram 设备容量。 |
-+| `reset` | 重置 zram 设备。 |
-+| `compact` | 请求 zsmalloc compact。 |
-+| `comp_algorithm` | 选择压缩算法。 |
-+| `backing_dev` | 绑定用于写回的后端块设备。 |
-+| `writeback` | 触发页面写回。 |
-+| `writeback_limit` | 设置写回限制。 |
-+| `writeback_limit_enable` | 启用或关闭写回限制。 |
-+| `sddc_stat` | 显示 SDDC manager 状态、候选活动、驻留 reference/alias/delta、节省字节和失败计数；SDDC 不可用时报告全零。 |
-+| `bd_stat` | 三字段 data-path backing-device 统计，使用 ZMS 物理 4K block 口径。 |
-+| `zms_stat` | 显示 Crystal ZMS backing-store 状态、打包情况、block 分配、dirty 数据和 read-merge 诊断。 |
-+| `writeback_cold_stat` | 显示启用 entry access-time tracking 时自动写回使用的 age/cold-page 选择计数。 |
-+
-+### 4.4 Crystal zram bridge 节点
-+
-+| 节点 | 用途 |
-+|---|---|
-+| `hybridswap_enable` | Crystal Hybridswap 总开关。 |
-+| `hybridswap_core_enable` | 启用或关闭核心策略，不改变总开关状态。 |
-+| `hybridswap_swapd_pause` | 暂停或恢复自动 swapd 风格策略。 |
-+| `hybridswap_loglevel` | 控制模块日志详细程度。 |
-+| `hybridswap_vmstat` | 显示轻量运行状态和最近操作信息。 |
-+| `hybridswap_crystal_stat` | 显示详细 zram I/O、quota、multi-zram 和压力统计。 |
-+| `hybridswap_report` | 显示模块能力和诊断摘要。 |
-+| `hybridswap_stat_snap` | 显示最近 swapout、swapin、writeback 和 batch-in 快照。 |
-+| `hybridswap_meminfo` | 显示 zram 与 memcg 相关内存摘要。 |
-+| `hybridswap_loop_device` | 在支持时记录或绑定 loop-backed 设备路径。 |
-+| `hybridswap_dev_life` | 控制设备寿命相关策略行为。 |
-+| `hybridswap_quota_day` | 控制每日写回 quota。 |
-+| `hybridswap_zram_increase` | 控制 zram 压力或增长阈值。 |
-+
-+### 4.5 memcg 节点
-+
-+常见 memcg 节点包括：
-+
-+- `memory.force_swapout`
-+- `memory.force_swapin`
-+- `memory.force_shrink_anon_percent`
-+- `memory.force_shrink_anon`
-+- `memory.force_shrink_file`
-+- `memory.swapd_pressure`
-+- `memory.avail_buffers`
-+- `memory.erm_avail_buffer_enable`
-+- `memory.erm_avail_buffer`
-+- `memory.swapd_policy_stat`
-+- `memory.total_info_per_app`
-+- `memory.app_uid`
-+
-+`memory.force_shrink_anon_percent` 接受 1 到 100 的百分比，
-+按当前 memcg 本地匿名页加 zram/writeback 页计算目标换出比例，
-+只对尚未达到目标的差额发起匿名页回收。现有
-+`memory.force_shrink_file` 路径会保留全局 inactive file 低水位，
-+当继续回收可能低于 768 MiB 时拒绝或提前停止。
-+
-+`memory.erm_avail_buffer_enable` 控制 OSvelte/ERM 可用内存水位覆盖
-+是否参与自动策略，默认值由
-+`CONFIG_CRYSTAL_HYBRIDSWAP_ERM_AVAIL_BUFFER_DEFAULT_ON` 决定，该选项
-+默认启用。`memory.erm_avail_buffer` 接受两个 MiB 值：
-+`min_avail high_avail`，并要求 `high_avail - min_avail >= 64`。
-+启用且写入有效值后，Crystal 只用它们替换自动策略中的 effective
-+`min_avail_buffers` 和 `high_avail_buffers`；`memory.avail_buffers`
-+保存的 base 四元组、`free_swap_threshold`、`zram_wm_ratio`、quota、
-+dev_life、zram gate、backoff/window throttle 和 `force_*` 接口均不被
-+ERM 覆盖。`memory.swapd_policy_stat` 会显示 base、ERM override 和
-+effective 条件来源。
-+
-+`memory.app_uid` 为兼容旧用户态保留可写权限，但 Crystal 会忽略写入值，
-+显示值仍根据当前挂在该 memcg 下的 task 自动推导：`-1` 表示未知或空
-+memcg，`-2` 表示存在多个 UID，非负数表示真实 Linux UID。
-+
-+启用 `CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_SWAPD_MEMCGS_PARAM` 时，Crystal 还会暴露旧 `memory.swapd_memcgs_param` 根 cgroup 节点和 `memory.swapd_single_memcg_param` per-memcg 节点。关闭该选项时，这些节点不暴露，自动 memcg 写回也不受旧 score/ratio 策略控制。
-+
-+启用 `CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_EMPTY_APIS` 时，可能额外出现面向旧用户态探测的占位节点。这些占位节点不会恢复旧内部 Hybridswap 行为。
-+
-+### 4.6 诊断方法
-+
-+建议排查顺序：
-+
-+```bash
-+cat /sys/block/<zramX>/hybridswap_vmstat
-+cat /sys/block/<zramX>/hybridswap_crystal_stat
-+cat /sys/block/<zramX>/hybridswap_stat_snap
-+cat /sys/block/<zramX>/sddc_stat
-+cat /sys/kernel/debug/crystal_hybridswap/stats
-+cat /sys/kernel/debug/crystal_hybridswap/report
-+dmesg | grep -i hybridswap
-+```
-+
-+确认是否发生写回或 batch-in 时，可检查：
-+
-+- `last_writeback_*` 字段；
-+- `force_swapout_*` 字段；
-+- `force_swapin_*` 字段；
-+- `zram_bd_*` 字段；
-+- `batchin_*` 字段；
-+- 压力原因字段；
-+- debugfs 计数器；
-+- 相关内核日志。
-+
-+---
-+
-+## 5. API / ABI
-+
-+### 5.1 标准 zram ABI
-+
-+Crystal Hybridswap 保留标准 zram 对外 ABI：
-+
-+- `/dev/zramX` 块设备；
-+- `/sys/class/zram-control` hot-add 和管理接口；
-+- 标准 `/sys/block/zramX` 配置节点；
-+- `backing_dev`、`writeback`、`writeback_limit`、`writeback_limit_enable`、`bd_stat` 等标准写回相关节点。
-+
-+`bd_stat` 有意保持三字段输出，但 Crystal/ZMS 下字段使用 data-path
-+物理 4K backing block 口径：当前已回写 block、累计物理回读 block、
-+累计物理回写 block。ZMS compact 等内部维护 I/O 不计入 `bd_stat`；
-+完整 ZMS 物理 I/O 计数保留在 `zms_stat`。
-+
-+### 5.2 Crystal 扩展接口分组
-+
-+Crystal 专属接口分为：
-+
-+1. zram bridge 节点：`hybridswap_vmstat`、`hybridswap_crystal_stat`、`hybridswap_report`、`hybridswap_stat_snap` 及相关控制节点。
-+2. zram 数据面诊断节点：只读的 `sddc_stat`、`zms_stat` 和 `writeback_cold_stat`。
-+3. memcg bridge 节点：`memory.force_swapout`、`memory.force_swapin`、`memory.force_shrink_*`、`memory.swapd_*` 和 per-app 摘要节点。
-+4. pressure eventfd 接口：注册并通知 low、medium、critical 压力等级。
-+5. debugfs 接口：详细计数、快照和诊断报告。
-+
-+### 5.3 兼容占位 API 边界
-+
-+`CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_EMPTY_APIS` 只用于旧脚本探测 legacy 节点名时的用户态兼容。该选项默认关闭。启用后，这些节点仍是占位或保存态视图，不代表兼容旧内部数据路径。
-+
-+### 5.4 旧 memcg swapd 策略 ABI
-+
-+`CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_SWAPD_MEMCGS_PARAM` 将旧 Hybridswap `memory.swapd_memcgs_param` 策略接口作为独立兼容功能控制。该选项默认关闭。关闭时，`memory.swapd_memcgs_param` 和 `memory.swapd_single_memcg_param` 不暴露，Crystal 自动 memcg 写回不会使用旧 score 和 ratio 策略进行候选选择或权重计算。`memory.app_score` 仍作为基础 per-memcg 数值保留给其他兼容和诊断路径；不启用旧策略选项时，它本身不会开启旧式自动 memcg 写回策略。
-+
-+启用该选项时，`memory.swapd_memcgs_param` 接受旧 level 格式：level 数量后跟每个 level 的 `min_score`、`max_score`、`ub_mem2zram_ratio`、`ub_zram2ufs_ratio` 和 `refault_threshold`。真正影响 Crystal 自动 memcg zram-to-UFS 写回的是 score 区间和 `ub_zram2ufs_ratio`：score 区间用于匹配 memcg，`ub_zram2ufs_ratio` 参与候选权重和预算分配。`ub_mem2zram_ratio` 和 `refault_threshold` 主要作为旧 ABI 兼容/展示字段保留。
-+
-+---
-+
-+## 6. 与 OPPO 官方 Hybridswap 的区别
-+
-+本节面向 Crystal Hybridswap 用户解释设计差异。核心区别在于范围：OPPO 官方 Hybridswap 是带有完整内部对象模型的 vendor 实现；Crystal Hybridswap 是 zram 兼容的重构实现，保留有用的外部行为，同时替换内部数据路径。
-+
-+| 维度 | Crystal Hybridswap | OPPO 官方 Hybridswap |
-+|---|---|---|
-+| 功能价值 | 保留实用 Hybridswap 用户体验，同时简化内部结构以适配通用内核维护。 | 提供完整且成熟的 Hybridswap 功能，包括自动策略、per-memcg 控制和成体系的写回/读回。 |
-+| 外部契约 | 保留标准 zram ABI，并增加 Crystal 扩展节点。 | 使用 OPPO 专属 Hybridswap 行为和私有接口。 |
-+| 内部状态模型 | 使用 zram slot 状态、ZMS 压缩对象打包存储和明确的 writeback/batch-in 所有权。 | 使用 extent / rmap / object 风格模型，并包含 reclaim-in、batch-out、pre-out 和 fault-out 场景。 |
-+| 耦合关系 | 拆分 zram 数据面、core worker、memcg 策略、pressure 通知和 stats。 | 强耦合 zram slot 状态、backing storage、memcg 映射、rmap 条目和 extent 生命周期。 |
-+| 写回/读回模型 | 写回选中的 zram 压缩对象，读回时通过 slot 快照校验恢复到 zram。 | 使用围绕 extent 对象和场景状态迁移构建的官方 vendor reclaim 与恢复路径。 |
-+| 策略引擎 | 使用 Crystal core policy，关注压力、quota、节流和 multi-zram 选择。 | 使用与其内部状态耦合的官方 vendor 策略模型。 |
-+| 维护模型 | 倾向显式所有权、更小分层、可审计计数器和局部化失败报告。 | 许多 readback、writeback、恢复和 memcg 变更都必须维护共享隐式不变量。 |
-+| 诊断方式 | 区分标准 zram ABI、Crystal sysfs 统计、操作快照、debugfs 报告和内核日志。 | 使用官方 vendor 诊断模型。 |
-+| 兼容立场 | 保持 zram 可用性和部分用户态节点兼容，但不保持旧内部实现身份。 | 保持 OPPO 官方实现语义。 |
-+
-+实际结果是：Crystal Hybridswap 表现为带 Crystal 控制面的 zram 兼容系统，而不是 OPPO 内部 extent / rmap / fault-out 模型的实现。开发者应将二者视为外部目标相关、内部设计不同的实现。
-+
-+---
-+
-+## 7. 安全性与限制
-+
-+- backing device 需要谨慎选择。Crystal Hybridswap 不会让不适合 swap 工作负载的存储设备变得安全。
-+- force swapout 和 force swapin 都是 best-effort 操作。部分成功、无匹配页面、quota 用尽、压力过滤、快照不匹配和 I/O 失败都属于可能结果。
-+- 标准 zram ABI 兼容性优先于标准节点扩展。Crystal 专属信息应放在 Crystal 扩展节点或 debugfs。
-+- debugfs 面向开发和深度诊断，不应视为稳定生产 ABI。
-+- 兼容占位 API 默认关闭，只应在用户态确实需要时启用。
-+- 旧 `memory.swapd_memcgs_param` 策略 ABI 默认关闭；只有旧用户态需要该控制面及其 score/`ub_zram2ufs_ratio` 自动 memcg 写回行为时才应启用。
-+- SDDC 在满足 Kconfig 依赖时默认启用，需要 4 KiB page 和支持 delta 的 primary compressor，其 delta wire format 只在内存中驻留；可通过 `sddc_stat` 确认 manager 是否运行。初始化或运行时资源不足时会回退到普通压缩。
-+- 模块不提供 OPPO 官方内部 extent / rmap / fault-out 数据路径。
-+- 自动策略依赖运行时压力、quota、memcg 状态和 backing-device 可用性，应视为自适应策略而非确定性事务。
-+
-+---
-+
-+## 8. 故障排查 FAQ
-+
-+### 8.1 为什么 `backing_dev` 显示 `none`？
-+
-+请检查：
-+
-+1. 写入路径是否为有效块设备。
-+2. zram 设备是否已经初始化并设置非零 `disksize`。
-+3. 当前设备状态是否允许绑定 backing device。
-+4. 是否存在阻止晚绑定的旧写回 slot。
-+5. 内核日志是否报告 backing-device 校验或绑定错误。
-+
-+### 8.2 为什么 `bd_stat` 只有三字段？
-+
-+因为 `bd_stat` 保持三字段 ABI 形态。Crystal/ZMS 下这些字段使用
-+data-path 物理 4K block 口径，并排除 ZMS 内部维护 I/O。完整 ZMS
-+物理读写 I/O 请查看 `zms_stat`，其他 Crystal 专属详细计数请查看
-+`hybridswap_crystal_stat`、`hybridswap_stat_snap` 和 debugfs。
-+
-+### 8.3 为什么 `hybridswap_vmstat` 和 `hybridswap_crystal_stat` 分开？
-+
-+`hybridswap_vmstat` 是轻量视图，用于查看当前状态和最近操作；`hybridswap_crystal_stat` 是更完整诊断视图，覆盖 zram I/O、quota、multi-zram 行为和压力状态。
-+
-+### 8.4 为什么 force swapout / force swapin 不是精确 MB？
-+
-+请求会先转换为页面，再按 slot 状态、目标 cgroup、压力条件、写回限制、快照状态和 I/O 结果过滤。页级 best-effort 执行不是精确字节事务。
-+
-+### 8.5 自动写回为什么被跳过？
-+
-+常见原因包括：
-+
-+- `hybridswap_enable` 关闭；
-+- `hybridswap_core_enable` 关闭；
-+- `hybridswap_swapd_pause` 开启；
-+- 没有可用 backing device；
-+- zram 压力低于配置阈值；
-+- 策略处于空结果退避窗口；
-+- daily quota 或窗口节流阻止操作；
-+- 没有可用 memcg 候选；
-+- 选中的设备没有符合条件的页面。
-+
-+### 8.6 如何确认确实发生了写回或 batch-in？
-+
-+建议结合多类证据：
-+
-+- `hybridswap_vmstat` 查看最近操作摘要；
-+- `hybridswap_crystal_stat` 查看累计计数；
-+- `hybridswap_stat_snap` 查看最近操作快照；
-+- debugfs stats 查看详细计数；
-+- 内核日志查看操作结果和压力消息。
-+
-+---
-+
-+## 9. 开发者维护指南
-+
-+### 9.1 职责地图
-+
-+| 区域 | 维护重点 |
-+|---|---|
-+| Kconfig | 保持功能符号、依赖、默认值和兼容选项清晰。 |
-+| Makefile | 保持模块对象组成与启用功能一致。 |
-+| zram driver | 保持标准 zram ABI、slot 状态正确性、压缩行为、写回、batch-in 和设备生命周期安全。 |
-+| zram bridge | 保持 Crystal sysfs 控制、统计、报告和操作快照准确且便于阅读。 |
-+| core worker | 维护异步工作顺序、自动策略、quota 记账、force 操作和 multi-zram 选择。 |
-+| memcg interface | 维护 cgroup 控制语义、参数解析、force 操作和 per-memcg 统计。 |
-+| pressure interface | 维护 eventfd 注册、通知等级和压力原因报告。 |
-+| debugfs stats | 维护详细计数和诊断报告，但不要将 debugfs 当作稳定 ABI。 |
-+| compression layer | 维护压缩器选择、压缩流处理和 zram 数据面预期兼容性。 |
-+| SDDC layer | 维护 immutable reference 所有权、slot/cookie ABA 防护、驻留 decode/flatten 行为和精确 payload 字节记账。 |
-+
-+### 9.2 核心不变量
-+
-+修改模块时应保护这些不变量：
-+
-+1. zram 设备生命周期在 reset、移除和异步工作并发时必须安全。
-+2. 页级 slot 状态只能在正确保护下修改。
-+3. `ZRAM_UNDER_WB` 所有权必须清晰；writeback 或 batch-in 工作的所有者负责清理它。
-+4. batch-in 提交恢复数据前必须校验 slot 快照。
-+5. 自动策略必须遵守 pause、disable、teardown 和 reconfiguration 状态。
-+6. 除非有意重设计队列模型，pending async work 应保持快照式语义。
-+7. 统计字段应使用清晰单位，例如 pages、bytes、ns、ms、count 或 ratio。
-+8. 标准 zram 节点必须保持兼容；Crystal 专属数据应放在 Crystal 扩展节点或 debugfs。
-+9. 兼容占位 API 不应悄悄获得真实旧数据路径语义。
-+10. 旧 `memory.swapd_memcgs_param` 策略行为必须始终受 `CONFIG_CRYSTAL_HYBRIDSWAP_LEGACY_SWAPD_MEMCGS_PARAM` 控制；关闭该选项时不得影响自动 memcg 写回。
-+11. SDDC source/target 工作在 commit 前必须校验完整捕获身份，writeback 必须同时校验 zram 与 SDDC snapshot。
-+12. SDDC reference 必须通过 slot ownership 释放，teardown 不得强制清空仍有 owner 的 reference。
-+
-+### 9.3 维护建议
-+
-+- 非标准 zram ABI 的新增用户可见行为，应优先放入 Crystal 扩展节点。
-+- 保持 `bd_stat` 符合标准 zram 预期。
-+- debugfs 输出应便于诊断，但不要文档化为稳定 ABI。
-+- 自动策略决策应可通过统计和最近操作原因观测。
-+- memcg 参数解析应既能拒绝非法输入，又便于平台脚本读取和写入。
-+- multi-zram 选择在相同运行状态下应保持可预期。
-+- 文档应聚焦当前模块行为、受支持接口和维护不变量。
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/core.c b/drivers/crystalfrostwork/crystal_hybridswap/core.c
 new file mode 100644
-index 000000000000..29e4664994fa
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/core.c
 @@ -0,0 +1,3439 @@
@@ -4797,7 +3774,6 @@ index 000000000000..29e4664994fa
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/crystal_hybridswap_internal.h b/drivers/crystalfrostwork/crystal_hybridswap/crystal_hybridswap_internal.h
 new file mode 100644
-index 000000000000..e5733d9f6bd5
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/crystal_hybridswap_internal.h
 @@ -0,0 +1,853 @@
@@ -5656,7 +4632,6 @@ index 000000000000..e5733d9f6bd5
 +#endif /* _CRYSTAL_HYBRIDSWAP_INTERNAL_H */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/memcg.c b/drivers/crystalfrostwork/crystal_hybridswap/memcg.c
 new file mode 100644
-index 000000000000..58e6d6a07164
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/memcg.c
 @@ -0,0 +1,2684 @@
@@ -8346,7 +7321,6 @@ index 000000000000..58e6d6a07164
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/param.c b/drivers/crystalfrostwork/crystal_hybridswap/param.c
 new file mode 100644
-index 000000000000..a2d7f5b8a6ba
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/param.c
 @@ -0,0 +1,148 @@
@@ -8500,7 +7474,6 @@ index 000000000000..a2d7f5b8a6ba
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/pressure.c b/drivers/crystalfrostwork/crystal_hybridswap/pressure.c
 new file mode 100644
-index 000000000000..95c392713b56
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/pressure.c
 @@ -0,0 +1,224 @@
@@ -8728,536 +7701,11 @@ index 000000000000..95c392713b56
 +		}
 +	}
 +}
-diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/DESIGN.md b/drivers/crystalfrostwork/crystal_hybridswap/sddc/DESIGN.md
-new file mode 100644
-index 000000000000..a9c9bcf80f1e
---- /dev/null
-+++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/DESIGN.md
-@@ -0,0 +1,518 @@
-+# Crystal SDDC Design
-+
-+## 1. Scope
-+
-+Crystal SDDC is the resident similarity-deduplication and delta-compression
-+layer in Crystal Hybridswap's private zram driver. It applies Huawei's LZ4KD
-+delta codec to the byte stream that zram would normally store, while keeping
-+the normal zram read, free, recompress, memcg, reset, and ZMS writeback paths
-+coherent.
-+
-+The implementation is deliberately per-zram-device. It does not register
-+LZ4KD in the global Crypto API, share references between devices, or persist
-+an SDDC reference graph on the backing device. SDDC is enabled only when all
-+of the following are true:
-+
-+- `CONFIG_CRYSTAL_HYBRIDSWAP_SDDC` is enabled;
-+- the kernel uses 4 KiB pages;
-+- the primary zram compressor implements the zcomp delta operations; and
-+- the zram device has been initialized with a non-zero `disksize`.
-+
-+The private LZ4KD backend and its 8 KiB reference/current window are selected
-+with `CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_LZ4KD`. If the runtime preconditions are
-+not met, zram continues to use its ordinary representation and the SDDC
-+manager is not created.
-+
-+## 2. Stored Representations
-+
-+Each zram slot has one SDDC kind in addition to the normal zram table entry:
-+
-+| Kind | zram handle and size | SDDC reference | Meaning |
-+|---|---|---|---|
-+| `NONE` | Ordinary zsmalloc handle and exact stream size | None | A normal zram object that can be observed as a candidate. |
-+| `REF` | Handle `0`, size `0` | Required | The source slot for one immutable reference object. |
-+| `ALIAS` | Handle `0`, size `0` | Required | An exact duplicate whose bytes come entirely from the reference. |
-+| `DELTA` | zsmalloc handle and delta-wire size | Required | A target represented by a delta against the immutable reference. |
-+
-+An "ordinary stream" means the representation zram would have stored without
-+SDDC. It is either a compressed stream shorter than `PAGE_SIZE`, or the raw
-+4 KiB page when ordinary compression did not reduce its size. SDDC compares
-+and delta-compresses these ordinary streams, not decompressed page contents.
-+
-+On arm64 with 4 KiB pages the 32-byte zram entry holds a handle/element,
-+flags, a tagged `sddc_object` word and a 24-bit device-local memcg key
-+alongside a 40-bit timestamp. The key resolves to an existing statistics
-+entry containing the full 64-bit cgroup ID until reset. While PREFETCHED is
-+set, the timestamp counts jiffies for TTL. Otherwise it records last access
-+in boot milliseconds. Clear PREFETCHED before recording an access.
-+
-+Flags bits 0..12 hold object size, 13..22 hold page flags and priority,
-+23..35 hold target size, and 36..63 hold the generation. Each free or
-+replacement advances the generation once, skipping zero. It repeats after
-+2^28 - 1 advances. Source promotion and target conversion retain it. The
-+object word stores an aligned ref pointer, kind in bits 0..1 and native
-+writeback in bit 2. Zero is empty. The isolated value 4 (null pointer,
-+NONE) reserves an ordinary slot under its bit lock. A reservation is hidden
-+from reads and writeback snapshots. No allocation is needed to reserve.
-+Snapshots compare the generation and object word before checking the live
-+reference cookie and sizes. Never dereference a saved word after unlocking.
-+The immutable reference carries the REF/ALIAS page hash. DELTA carries its
-+own hash. Resident accounting uses the low size bits and derives savings as
-+target minus resident size for ALIAS and DELTA.
-+
-+The reservation owner also retains the target/source mutation sequence for its
-+abort path. A concurrent free/store leaves the reservation in place and bumps
-+that sequence, so abort releases the reservation and schedules one latest-state
-+observation afterward. An ordinary no-gain, same-class, or resource miss keeps
-+the sequence unchanged and is not requeued; this prevents a permanent retry
-+loop on data that cannot benefit from SDDC.
-+
-+### 2.1 Immutable references
-+
-+A reference object owns the original zsmalloc handle moved out of a source
-+slot. It records the stream size, compressor priority, source memcg ID, and a
-+cookie `{id, generation}`. References are stored in a per-device XArray and
-+have an explicit refcount.
-+
-+The IDA can reuse an ID after a reference is released. The generation value
-+makes the cookie unique across such reuse, so a stale slot or delta header
-+cannot pin a different reference that later acquired the same ID. Reference
-+bytes are immutable after publication, allowing readers to pin and copy them
-+without retaining the source slot lock.
-+
-+The first promotion initializes two owners: one for the source `REF` slot and
-+one temporary owner held by the conversion. A successful target commit
-+transfers the temporary owner to the new `ALIAS` or `DELTA` slot. A failed
-+commit drops it. When an existing `REF` is selected, the candidate snapshot
-+pins an equivalent temporary owner and follows the same transfer rule.
-+
-+The last put removes the object from the XArray before queueing physical
-+zsmalloc release on the high-priority free workqueue. No teardown path forces
-+the release of a still-owned reference.
-+
-+The ownership graph is always one level deep. Only an ordinary `NONE` source
-+or an existing `REF` source can back a new target; `ALIAS` and `DELTA` slots
-+are never promoted or indexed as references. There are consequently no
-+reference chains, delta-on-delta decode, or cycles. The immutable reference
-+can outlive its original `REF` slot while aliases or deltas still own it.
-+
-+## 3. Delta Wire Format
-+
-+DELTA v2 has a 24-byte header for resident and native ZMS objects. All
-+integer fields are little-endian:
-+
-+| Offset | Size | Field | Validation |
-+|---:|---:|---|---|
-+| 0 | 4 | `magic` | `0x43444453` (`SDDC` in memory on little-endian systems) |
-+| 4 | 2 | `version` | `2` |
-+| 6 | 2 | `header_size` | Current header size, 24 bytes |
-+| 8 | 4 | `ref_id` | Must match the pinned reference cookie |
-+| 12 | 4 | `ref_generation` | Must match the pinned reference cookie |
-+| 16 | 2 | `ref_size` | Must equal the immutable reference stream size |
-+| 18 | 2 | `target_size` | Restored ordinary stream size, in `16..PAGE_SIZE` |
-+| 20 | 4 | `page_hash` | Restored page diagnostic hash, zero when unavailable |
-+| 24 | variable | LZ4KD delta payload | Occupies the remainder and must pass codec validation |
-+
-+The complete wire object must be larger than the header and no larger than a
-+page. Decode rejects an unknown magic or version, a changed header size, a
-+cookie or reference-size mismatch, an invalid target size, a codec error, or
-+a restored length different from `target_size`.
-+
-+This is an internal kernel format, not a stable on-disk or user-space ABI.
-+Without native SDDC writeback, the slot is flattened back to its ordinary
-+compressed stream or raw page before entering ZMS. With native writeback, a
-+validated `DELTA` wire object is stored unchanged, while `ALIAS` is represented
-+by a compact 16-byte header. The tagged native slot pins the same
-+resident reference for the lifetime of either native object. The reference
-+graph is not persisted across device reset or reinitialization.
-+
-+## 4. Candidate Discovery
-+
-+An ordinary store captures a job key under the slot lock. A valid key contains
-+the slot index, mutation sequence, zsmalloc handle, exact object size, and
-+compressor priority. The object must:
-+
-+- be larger than 256 bytes and no larger than `PAGE_SIZE`;
-+- use the primary compressor;
-+- use a compressor with delta support; and
-+- not be `SAME`, `WB`, `UNDER_WB`, or already SDDC-managed.
-+
-+The key is used as an admission hint, then only its slot index is enqueued. A
-+device owns one pending bit per slot in an `nr_slots`-sized bitmap and two
-+embedded, reclaim-capable observation work items. The workqueue itself is
-+ordered, so only one callback drains the bitmap at a time; the second item
-+closes the hand-off window while a callback is returning. Under `state_lock`,
-+the producer sets the bit and increments `pending` only when it was previously
-+clear. Repeated stores for the same slot therefore increment `coalesced`
-+instead of allocating another work item; the queue has latest-state semantics,
-+not a backlog of stale keys. `queued` counts these unique bit insertions.
-+
-+Only the producer that changes `observe_worker_active` from false to true queues
-+a work item and transfers one zram reference and one SDDC `active_ops` token to
-+the drain. Producers that find an active drain only set their previously clear
-+bit and release their own references. The worker drains bits in round-robin
-+order, clears a bit and decrements `pending` under `state_lock`, then reacquires
-+the slot lock to read the current handle, size, flags, and mutation sequence. A
-+store that raced with enqueue is consequently observed using its newest
-+representation. An empty check changes the drain back to inactive under the
-+same lock, so a later producer either joins the existing drain or queues exactly
-+one successor. Each callback has a bounded slot budget and transfers the drain's
-+lifetime references to the alternate embedded work item; if that handoff is
-+already busy, the current callback continues draining. Thus a continuously
-+rewritten device cannot keep freezer or reset waiting indefinitely.
-+There is no fixed 1024-entry allocation; the observation buffers come from the
-+single workspace allocated with the manager rather than from each store event.
-+Both embedded items run on the same ordered workqueue, so they cannot use that
-+workspace concurrently. Pending work is discarded only once stop has closed
-+admission.
-+
-+The worker holds `init_lock` for read while it validates the latest job key and
-+copies the target stream under the slot lock. Hashing, codec calls, and
-+allocations happen after releasing the slot lock. Three hashes are calculated:
-+
-+- an exact hash over the complete ordinary stream;
-+- a hash over the first 16 bytes; and
-+- a hash over the last 16 bytes.
-+
-+If no conversion commits, the worker validates the same job key once more
-+under the slot lock before publishing any exact or sample index cell. A store
-+or free that raced with hashing therefore cannot leave a candidate cell for a
-+different object. The mutation sequence and complete identity remain the
-+authoritative check at every later candidate lookup.
-+
-+There are 131072 exact buckets and 131072 sample buckets, each with eight
-+ways. Observation admission starts above 256 bytes. Such streams, including
-+raw `PAGE_SIZE` streams, enter both the exact index and the head/tail sample
-+buckets; shorter streams are kept out of the asynchronous index path.
-+An index cell stores a slot or reference ID, a sample side, type and hash tag.
-+It owns neither the slot nor the reference. Cells are
-+not synchronously removed when a slot changes. Every later use revalidates the
-+mutation sequence and complete slot identity, making stale cells harmless.
-+The replacement score follows Huawei's high-yield heuristic: lower-reference
-+and smaller objects are evicted first, while a highly shared reference survives
-+an equal-size tie. Replacement scoring only tries a candidate slot lock while
-+holding the index lock; a busy cell is protected for that insertion instead of
-+reversing the publication lock order. Source promotion intentionally retains
-+its mutation sequence so an existing candidate cell can resolve the new `REF`;
-+the kind and cookie then identify that in-place representation transition.
-+
-+Candidate lookup first returns up to eight exact candidates. If none commits,
-+it combines and de-duplicates up to sixteen head/tail sample candidates. A slot
-+present in both buckets retains both sample bits and is ranked by its better
-+head/tail score. Tail scoring anchors before the terminal 16-byte sample, so a
-+score never exceeds the shorter input. The candidate arrays are bounded stack
-+storage, so duplicate head/tail index cells cannot multiply codec work for one
-+target. Ranking maps each validated candidate directly while its slot or pinned
-+reference protects the handle; only a candidate selected for a conversion
-+attempt is copied into the observation workspace.
-+
-+## 5. Conversion Transaction
-+
-+Conversion is split into snapshot, compute, source promotion, and target
-+commit stages. Source and target slot locks are never held together.
-+
-+### 5.1 Exact alias
-+
-+For an exact candidate, SDDC first compares the directly mapped stream, then
-+snapshots and copies candidates in ranked order before the transactional check.
-+A hash match alone is never sufficient. The source is promoted to or pinned as
-+an immutable reference, and the target commits as `ALIAS` with no zsmalloc
-+handle.
-+
-+### 5.2 Delta
-+
-+For a sample candidate, source and target must both be raw-page streams or
-+both be compressed streams. LZ4KD receives the source ordinary stream as its
-+reference and the target ordinary stream as its current data.
-+
-+A delta is eligible only when all of these checks pass:
-+
-+- the target is larger than `PAGE_SIZE / 8` and can accommodate the 24-byte
-+  header plus at least an 8-byte logical gain;
-+- the codec output fits the resulting limit;
-+- the complete wire object maps to a strictly smaller zsmalloc size class
-+  than the old target object;
-+- the proof decodes to exactly the original target bytes and length;
-+- zsmalloc allocation succeeds; and
-+- the device memory limit remains satisfied after allocation.
-+
-+The size-class check is important: a smaller byte count that occupies the same
-+zsmalloc class is not a physical allocator improvement and is rejected.
-+
-+On ARM64, ordinary and delta LZ4KD encoding share a NEON long-match scanner.
-+It is entered only after a 128-byte scalar prefix and with at least 128 bytes
-+left;
-+unsupported or unsuitable contexts retain the scalar scanner. The FPSIMD
-+context is entered lazily and at most once per encode. A vector mismatch is
-+resolved with the same 8-byte XOR and bit scan as the scalar path, preserving
-+the encoded bytes and compression ratio.
-+
-+### 5.3 Commit rules
-+
-+Reference allocation and delta encoding happen outside slot locks. Source
-+promotion reacquires the source slot lock and verifies mutation sequence,
-+kind, handle, size, compressor priority, and conflicting zram flags before it
-+moves ownership of the existing zsmalloc handle into the reference object.
-+
-+Target commit independently reacquires the target slot lock and validates the
-+entire original job key. Only then does it remove the old accounting, free the
-+old target handle, install the alias or delta representation, transfer the
-+reference owner, and apply the new accounting.
-+
-+If target validation fails, the stale result is discarded. A source already
-+promoted during the attempt may remain a valid `REF`; promotion itself does
-+not allocate duplicate payload bytes or lose data. The unchanged target stays
-+ordinary and can be observed again later.
-+
-+If neither alias nor delta conversion succeeds, the worker indexes the target
-+as a future candidate. All conversion paths are opportunistic: allocation,
-+codec, benefit, limit, or stale-snapshot failures must never make an ordinary
-+store fail.
-+
-+## 6. Read and Writeback Paths
-+
-+### 6.1 Resident reads
-+
-+A managed read obtains a manager token and maps its destination page. Under the
-+slot lock it validates the current kind, pins the reference, and copies any
-+delta wire bytes into that page as temporary staging. It then releases the slot
-+lock and restores from the immutable reference:
-+
-+- `REF` and `ALIAS` copy the reference stream directly;
-+- `DELTA` validates its header and invokes LZ4KD delta decode.
-+
-+Delta restore first writes the ordinary stream into the existing per-CPU zcomp
-+buffer, then either copies a raw `PAGE_SIZE` stream or decompresses a shorter
-+stream over the staging bytes. `REF` and `ALIAS` map the pinned reference
-+directly into the final copy/decompression. A pinned reference and copied wire
-+make concurrent slot replacement safe after capture.
-+
-+`-EAGAIN` denotes a transient identity or lifecycle conflict and lets the zram
-+read path retry. Corrupt metadata, a missing reference, or codec failure
-+returns an I/O error and increments decode diagnostics.
-+
-+### 6.2 ZMS writeback
-+
-+Writeback snapshots both normal zram identity and SDDC identity
-+`{gen, object, ref cookie, sizes}` while claiming `ZRAM_UNDER_WB`. When native
-+writeback is unavailable, a managed slot is flattened outside the slot lock
-+to its ordinary stream; writeback does not decompress that stream to the
-+original page.  When
-+`CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_ZMS_NATIVE` is enabled, a `DELTA` or `ALIAS`
-+slot instead copies its validated wire object to ZMS unchanged.  The immutable
-+reference stays resident. Capture owns a temporary pin until a successful
-+commit transfers it to the native tagged slot, or abort drops it.
-+
-+Before replacing the resident slot with a ZMS handle, writeback rechecks the
-+normal handle, size, flags, memcg ID, and the complete SDDC snapshot. A
-+mismatch discards the stale ZMS object and leaves the current slot intact. On
-+success, normal slot free drops the resident SDDC owner.  Native commit then
-+installs the tagged reference and target size under the same lock. The
-+ZMS entry's size is the native wire size. Flattened entries record the
-+ordinary size and compressor priority.  A `PAGE_SIZE` ordinary stream restores
-+the normal `ZRAM_HUGE` state.
-+
-+Writeback allocation, store, flatten, and snapshot failures clear
-+`ZRAM_UNDER_WB` and ask the still-resident slot to be observed again when it
-+is eligible. Native ZMS objects are still opaque bytes: only their resident
-+reference dependency is tracked by SDDC, so ZMS GC and compaction need no
-+SDDC-specific object graph.
-+
-+### 6.3 Batch-in, prefetch, rewrite, and recompress
-+
-+ZMS batch-in decodes flattened ordinary streams as before.  Native `DELTA`
-+objects first restore through the resident reference and then decode the
-+resulting ordinary stream to a page; native `ALIAS` objects restore the
-+reference stream directly.  The normal zram compressor creates the new
-+resident object.  Native SDDC neighbors are excluded from the current prefetch
-+promotion path until a wire-aware prefetch buffer is available.  The restored
-+slot receives a new mutation identity and observation job. Readback failure or
-+snapshot mismatch clears `ZRAM_UNDER_WB` and re-observes any eligible resident
-+object.
-+
-+A normal write first frees the old SDDC representation and its reference
-+owner, then commits an ordinary object and queues a new observation. Ordinary
-+recompression skips managed slots. When a recompressed ordinary object is
-+committed, it receives a new SDDC mutation and can be observed again.
-+
-+## 7. Locking and Lifetime
-+
-+The teardown protocol is ordered as follows:
-+
-+```text
-+sddc_lifecycle_lock
-+  -> close admission under sddc_lock (set stopping)
-+  -> clear pending bitmap under state_lock and account shutdown discards
-+  -> flush observation work items and wait for active_ops == 0
-+  -> acquire init_lock for write
-+  -> free slots and their reference owners
-+  -> detach the quiesced manager under sddc_lock
-+  -> destroy workqueues, pools, indexes, XArray, and IDA
-+```
-+
-+`disksize` initialization also holds `sddc_lifecycle_lock` and `init_lock` for
-+write while publishing a new manager. Publication and final detachment are
-+allowed to take `sddc_lock` inside `init_lock` only because no old manager can
-+admit active operations at those points. Normal teardown never waits for work
-+while holding `init_lock` or `sddc_lock`.
-+
-+The individual locks have narrow ownership:
-+
-+| Protection | State protected | Ordering rule |
-+|---|---|---|
-+| `sddc_lifecycle_lock` | Create, quiesce, reset, and destroy serialization | Outermost lifecycle serialization. |
-+| `sddc_lock` | Manager pointer, admission, and `stopping` transition | Held only briefly; never held while flushing or waiting. |
-+| `init_lock` | zram table, compressors, and initialized-device lifetime | Observation work holds read; reset takes write only after admission drains. |
-+| slot bit lock | zram fields and tagged reference owner | Required for reservation, snapshot, validation, commit and free. |
-+| reference XArray lock | Cookie lookup, publication, pin, erase, and refcount-to-zero | May be taken below a slot lock; no path takes a slot lock while holding it. |
-+| `memcg_stats_lock` | Per-memcg cached accounting | May be taken below a slot lock during representation accounting. |
-+| `index_lock` | Exact/sample bucket cells | Candidate lookup releases it before blocking on a slot; final index publication may take it below the validated target slot lock. Replacement scoring uses only a non-blocking slot trylock. |
-+| `state_lock` | Pending bitmap, round-robin cursor, worker admission, and queue counters | Never held across slot or index processing. |
-+| `active_lock` | `active_ops` decrement/wakeup and teardown idle confirmation | The final put and the idle check are serialized so teardown cannot free the manager while a put is still waking its waitqueue. |
-+
-+Every operation that can retain a manager pointer beyond the caller's
-+`init_lock`/slot critical section obtains an `active_ops` token through
-+`sddc_lock`. A native writeback capture keeps that token and one reference
-+pin until ZMS store commit or abort. Release drops any untransferred pin
-+and the manager token. The short slot-locked integration
-+helpers instead rely on that caller-owned device lifetime protection. Setting
-+`stopping` prevents new tokens. Observation submission keeps separate producer
-+and worker tokens so completion of one cannot expose manager or statistics
-+memory to use-after-free by the other. The final `active_ops` put performs its
-+wakeup while holding `active_lock`; teardown takes that lock after the wait
-+condition becomes true, which closes the last-put versus manager-free window.
-+
-+Slot `gen`, full job-key validation, writeback SDDC snapshots, and
-+reference generations address different ABA domains and must all remain in
-+place:
-+
-+- mutation sequences invalidate reused slot indexes in candidate jobs;
-+- handle, size, priority, kind, and flags reject partial identity matches;
-+- reference generations invalidate reused XArray/IDA IDs; and
-+- writeback snapshots prevent a flattened old representation from replacing
-+  a newly mutated slot.
-+
-+## 8. Accounting
-+
-+SDDC preserves the distinction between logical pages and physical resident
-+payload bytes:
-+
-+- `pages_stored` still counts every allocated logical zram slot, including
-+  `REF`, `ALIAS`, and `DELTA` slots;
-+- zram `compr_data_size` counts each immutable reference stream once and each
-+  resident delta wire once; aliases add no payload bytes;
-+- promoting an ordinary source moves ownership of its existing zsmalloc
-+  object and therefore does not itself increase physical payload bytes;
-+- `ref_bytes` and `delta_bytes` count exact object byte lengths, not zsmalloc
-+  class size, allocator metadata, fragmentation, indexes, or workspaces; and
-+- allocator page usage and `mem_limit` continue to come from zsmalloc itself.
-+
-+For memcg reporting, the immutable reference bytes remain charged once to the
-+memcg that owned the promoted source. An alias contributes zero resident
-+payload bytes to its target memcg. A delta contributes its wire size to the
-+target slot's memcg. This avoids charging one shared reference once per owner,
-+but means cross-memcg aliases do not move the reference charge away from its
-+origin.
-+
-+`saved_bytes` is the current sum of `old_target_size - new_target_size` for
-+live aliases and deltas. An alias has `new_target_size == 0`; a delta uses its
-+complete wire size. `saved_bytes_total` accumulates the same value at each
-+successful target commit and is not decremented when a slot is freed. Source
-+promotion has zero saved size because it only changes ownership of existing
-+bytes. Neither value estimates allocator fragmentation or includes SDDC
-+metadata overhead.
-+
-+## 9. Failure Recovery
-+
-+The data path follows these recovery rules:
-+
-+- requests that cannot acquire manager admission or a zram lifetime reference
-+  are dropped while their slots remain ordinary; those early failures cannot
-+  be attributed to a manager that may already be gone. A request whose
-+  pending bit is already set is coalesced instead of dropped;
-+- a consumed bit whose latest slot is empty, raw-ineligible, writeback-owned,
-+  or already managed is counted as ineligible and leaves the slot ordinary;
-+- a stale job, source candidate, or target commit is rejected by identity
-+  validation;
-+- codec no-gain results and same-class results are normal misses, not data
-+  errors;
-+- delta allocation or memory-limit rejection frees all temporary objects;
-+- target commit failure drops the temporary reference owner and any new delta
-+  handle;
-+- slot free clears its kind and cookie exactly once, updates current counters,
-+  and drops exactly one reference owner;
-+- resident decode corruption returns an error rather than guessing or using a
-+  mismatched reference;
-+- non-stale flatten failures leave the resident slot intact, clear writeback
-+  ownership in the caller, and are visible in diagnostics; and
-+- reset first closes admission, clears unconsumed bitmap bits (accounting them
-+  as shutdown discards), and drains the observation workers and active
-+  operations;
-+  it then frees every slot so reference teardown follows normal ownership
-+  rules. A worker-owned bit is allowed to finish before teardown.
-+
-+One fixed three-page workspace serves observation on the ordered worker.
-+Resident reads stage wire bytes in the destination page, while flatten stages
-+them in its caller-provided page and uses the existing per-CPU zcomp buffer for
-+delta restore. Reference payload release uses a dedicated reclaim-capable,
-+unbound, high-priority workqueue so zsmalloc release is not performed inside a
-+slot lock.
-+
-+## 10. Diagnostics
-+
-+`/sys/block/zram<id>/sddc_stat` is read-only and emits one decimal
-+`name: value` pair per line. The fields are:
-+
-+| Field | Unit | Meaning |
-+|---|---|---|
-+| `enabled` | boolean | A running SDDC manager admitted the snapshot. |
-+| `queued` | count | Observation requests that set a previously clear per-slot pending bit. |
-+| `coalesced` | count | Repeated requests merged into an already-set slot bit. |
-+| `dropped` | count | Requests rejected after an active manager was found (for example, an invalid slot index or a stop race). Requests rejected before a manager can own the statistic are not attributed here. |
-+| `ineligible` | count | Bits consumed after the latest slot state was no longer a valid observation target. |
-+| `shutdown_discarded` | count | Pending bits cleared during stop/reset without being consumed. |
-+| `worker_runs` | count | Executions of either embedded observation work item. |
-+| `pending` | count | Set bitmap bits not yet taken by the worker. |
-+| `pending_max` | count | Maximum observed number of set pending bits. |
-+| `observed` | count | Jobs that completed candidate processing. |
-+| `stale` | count | Target observations whose identity changed before final index publication. |
-+| `indexed` | count | Observations inserted as future candidates after no conversion committed. |
-+| `refs` | count | Current immutable reference objects. |
-+| `ref_bytes` | bytes | Current immutable reference payload bytes. |
-+| `wb_deltas` | count | Native DELTA objects currently owned by ZMS-backed slots. |
-+| `wb_delta_bytes` | bytes | Native DELTA wire bytes currently owned by those slots. |
-+| `aliases` | count | Current `ALIAS` slots. |
-+| `deltas` | count | Current `DELTA` slots. |
-+| `delta_bytes` | bytes | Current complete delta-wire bytes. |
-+| `alias_attempts` | count | Exact-index candidates examined; stale candidates can be rejected before byte comparison. |
-+| `alias_hits` | count | Exact candidates successfully committed as aliases. |
-+| `delta_attempts` | count | Head/tail sample candidates examined for delta conversion. |
-+| `delta_hits` | count | Delta candidates successfully committed. |
-+| `delta_matches` | count | Ranked candidates that passed the 16-byte similarity floor. |
-+| `delta_small_rejects` | count | Targets rejected from sample/delta processing because they were at or below the `PAGE_SIZE / 8` delta admission floor. |
-+| `delta_no_gain` | count | Candidates whose codec output or zsmalloc size class did not produce a physical gain. |
-+| `delta_match_bytes_max` | bytes | Largest byte-match score seen by delta candidate ranking, bounded by the shorter ordinary stream. |
-+| `saved_bytes` | bytes | Current logical resident payload bytes avoided by live targets. |
-+| `saved_bytes_total` | bytes | Cumulative bytes avoided at successful target commits. |
-+| `conversion_failures` | count | Resource, promotion, allocation, limit, or stale-commit failures after a conversion path had actionable output. |
-+| `decode_failures` | count | Resident read or flatten restoration failures. |
-+| `flatten_failures` | count | Non-`EAGAIN` failures while preparing an ordinary stream for writeback. |
-+| `limit_rejects` | count | Delta allocations rejected by zram's memory limit. |
-+| `integrity_checks` | count | Full pages compared with the stored diagnostic hash. |
-+| `integrity_failures` | count | Mismatches after decompression. |
-+| `integrity_skipped` | count | Restores without a usable page hash. |
-+| `integrity_hash_failures` | count | Page hash preparation failures. |
-+
-+Attempts, hits, cumulative totals, and failures reset when the zram device is
-+reset and its manager is destroyed. Current gauges fall as slots and
-+references are freed. If SDDC is not built, cannot run for the selected
-+compressor, or is quiescing, the node reports `enabled: 0` and zero values.
-+The queue counters are diagnostic rather than a success ratio: a high
-+`coalesced` count is expected when a hot slot is rewritten repeatedly, while
-+`ineligible` and `shutdown_discarded` identify work that did not reach
-+candidate discovery.
-+
-+Codec and state-machine KUnit coverage is selected by
-+`CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_KUNIT_TEST`. Tests should preserve the wire
-+validation, cookie generation, slot mutation, owner transfer, admission, and
-+writeback snapshot invariants described above.
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
 new file mode 100644
-index 000000000000..8c4f95475c1d
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
-@@ -0,0 +1,4317 @@
+@@ -0,0 +1,4622 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <linux/atomic.h>
@@ -9268,6 +7716,8 @@ index 000000000000..8c4f95475c1d
 +#include <linux/highmem.h>
 +#include <linux/idr.h>
 +#include <linux/jhash.h>
++#include <linux/crc32.h>
++#include <linux/module.h>
 +#include <linux/limits.h>
 +#include <linux/mm.h>
 +#include <linux/refcount.h>
@@ -9289,6 +7739,7 @@ index 000000000000..8c4f95475c1d
 +#include "../crystal_hybridswap_internal.h"
 +#include "../zram_drv.h"
 +#include "crystal_sddc.h"
++#include "crystal_sddc_codec.h"
 +
 +/*
 + * 17-bit buckets keep the Huawei-style 8-way table effective on large zram
@@ -9304,7 +7755,7 @@ index 000000000000..8c4f95475c1d
 +#define CRYSTAL_SDDC_OBSERVE_WORKS	2
 +#define CRYSTAL_SDDC_HASH_SEED		0x1e35a7bdU
 +#define CRYSTAL_SDDC_DELTA_GAIN_MIN	8
-+#define CRYSTAL_SDDC_DELTA_MIN_SIZE	(PAGE_SIZE / 8)
++#define CRYSTAL_SDDC_DELTA_MIN_SIZE	256U
 +#define CRYSTAL_SDDC_SIMILARITY_MIN	16
 +#define CRYSTAL_SDDC_DELTA_MAGIC	0x43444453U
 +#define CRYSTAL_SDDC_ALIAS_MAGIC	0x41444453U
@@ -9317,6 +7768,42 @@ index 000000000000..8c4f95475c1d
 +#define CRYSTAL_SDDC_ALIAS_TARGET_SHIFT	CRYSTAL_SDDC_ALIAS_SIZE_BITS
 +#define CRYSTAL_SDDC_ALIAS_VERSION_SHIFT	(CRYSTAL_SDDC_ALIAS_SIZE_BITS * 2)
 +#define CRYSTAL_SDDC_OBSERVE_BUDGET	64
++
++static bool crystal_sddc_direct_wire = true;
++module_param(crystal_sddc_direct_wire, bool, 0644);
++static bool crystal_sddc_delta_dups = true;
++module_param(crystal_sddc_delta_dups, bool, 0644);
++static bool crystal_sddc_disable;
++static bool crystal_sddc_ref_cells = true;
++static bool crystal_sddc_delta_enable = true;
++static bool crystal_sddc_near_ties = true;
++static bool crystal_sddc_memcg_ties = true;
++static bool crystal_sddc_ref_rcu = true;
++static unsigned int crystal_sddc_anchor = 128;
++static unsigned int crystal_sddc_delta_min = CRYSTAL_SDDC_DELTA_MIN_SIZE;
++static unsigned int crystal_sddc_exact_bits = 17;
++static unsigned int crystal_sddc_exact_alloc_bits = 17;
++module_param(crystal_sddc_disable, bool, 0644);
++module_param(crystal_sddc_ref_cells, bool, 0644);
++module_param(crystal_sddc_delta_enable, bool, 0644);
++module_param(crystal_sddc_near_ties, bool, 0644);
++module_param(crystal_sddc_memcg_ties, bool, 0644);
++module_param(crystal_sddc_ref_rcu, bool, 0644);
++
++#define SDDC_RANGE_PARAM(name, low, high) \
++static int name##_set(const char *val, const struct kernel_param *kp) \
++{ \
++	return param_set_uint_minmax(val, kp, low, high); \
++} \
++static const struct kernel_param_ops name##_ops = { \
++	.set = name##_set, .get = param_get_uint, \
++}; \
++module_param_cb(name, &name##_ops, &name, 0644)
++
++SDDC_RANGE_PARAM(crystal_sddc_anchor, 0, 255);
++SDDC_RANGE_PARAM(crystal_sddc_delta_min, 16, PAGE_SIZE);
++SDDC_RANGE_PARAM(crystal_sddc_exact_bits, 17, 19);
++SDDC_RANGE_PARAM(crystal_sddc_exact_alloc_bits, 17, 19);
 +
 +#define CRYSTAL_SDDC_CELL_ID_BITS	24
 +#define CRYSTAL_SDDC_CELL_ID_MASK	((1U << CRYSTAL_SDDC_CELL_ID_BITS) - 1)
@@ -9372,7 +7859,16 @@ index 000000000000..8c4f95475c1d
 +
 +static_assert(sizeof(struct crystal_sddc_alias_header_v2) == 16);
 +
++struct crystal_sddc_features {
++	u64 window[4];
++	u32 hash[4];
++	u8 kind[4];
++	u8 count;
++	u8 anchor;
++};
++
 +struct crystal_sddc_workspace {
++	struct crystal_sddc_features features;
 +	void *ordinary;
 +	void *ref_data;
 +	void *wire;
@@ -9401,6 +7897,8 @@ index 000000000000..8c4f95475c1d
 +	u32 match_bytes;
 +	u32 ref_count;
 +	u32 source_size;
++	u32 ref_id;
++	u32 memcg_id;
 +};
 +
 +struct crystal_sddc;
@@ -9434,6 +7932,9 @@ index 000000000000..8c4f95475c1d
 +	atomic64_t deltas;
 +	atomic64_t delta_bytes;
 +	atomic64_t alias_attempts;
++	atomic64_t dup_tries;
++	atomic64_t dup_equal;
++	atomic64_t dup_deltas;
 +	atomic64_t alias_hits;
 +	atomic64_t delta_attempts;
 +	atomic64_t delta_hits;
@@ -9467,6 +7968,7 @@ index 000000000000..8c4f95475c1d
 +
 +struct crystal_sddc_ref {
 +	struct work_struct free_work;
++	struct rcu_head rcu;
 +	struct crystal_sddc *sddc;
 +	refcount_t refs;
 +	struct crystal_sddc_cookie cookie;
@@ -9480,6 +7982,8 @@ index 000000000000..8c4f95475c1d
 +static_assert(__alignof__(struct crystal_sddc_ref) >= 8);
 +struct crystal_sddc {
 +	struct zram *zram;
++	u8 exact_hash_bits_max;
++	u8 sample_hash_bits;
 +	struct crystal_sddc_bucket *exact_index;
 +	struct crystal_sddc_bucket *sample_index;
 +	struct workqueue_struct *workqueue;
@@ -9963,7 +8467,7 @@ index 000000000000..8c4f95475c1d
 +	ida_free(&sddc->ref_ids, ref->cookie.id);
 +	atomic64_dec(&sddc->stats.refs);
 +	atomic64_sub(ref->size, &sddc->stats.ref_bytes);
-+	kfree(ref);
++	kfree_rcu(ref, rcu);
 +}
 +
 +static void crystal_sddc_ref_free_workfn(struct work_struct *work)
@@ -10055,19 +8559,26 @@ index 000000000000..8c4f95475c1d
 +crystal_sddc_ref_pin_id(struct crystal_sddc *sddc, u32 id)
 +{
 +	struct crystal_sddc_ref *ref;
-+	unsigned long flags;
++	unsigned long flags = 0;
++	bool rcu = READ_ONCE(crystal_sddc_ref_rcu);
 +
 +	if (!sddc || !id || id > CRYSTAL_SDDC_CELL_ID_MASK)
 +		return NULL;
 +
-+	xa_lock_irqsave(&sddc->refs, flags);
++	if (rcu)
++		rcu_read_lock();
++	else
++		xa_lock_irqsave(&sddc->refs, flags);
 +	ref = xa_load(&sddc->refs, id);
 +	if (!ref || xa_is_err(ref) || xa_is_zero(ref) || ref->sddc != sddc ||
 +	    ref->cookie.id != id ||
 +	    !crystal_sddc_ref_cookie_valid(&ref->cookie) || !ref->handle ||
 +	    !refcount_inc_not_zero(&ref->refs))
 +		ref = NULL;
-+	xa_unlock_irqrestore(&sddc->refs, flags);
++	if (rcu)
++		rcu_read_unlock();
++	else
++		xa_unlock_irqrestore(&sddc->refs, flags);
 +	return ref;
 +}
 +
@@ -10076,18 +8587,25 @@ index 000000000000..8c4f95475c1d
 +		const struct crystal_sddc_cookie *cookie)
 +{
 +	struct crystal_sddc_ref *ref;
-+	unsigned long flags;
++	unsigned long flags = 0;
++	bool rcu = READ_ONCE(crystal_sddc_ref_rcu);
 +
 +	if (!sddc || !crystal_sddc_ref_cookie_valid(cookie))
 +		return NULL;
 +
-+	xa_lock_irqsave(&sddc->refs, flags);
++	if (rcu)
++		rcu_read_lock();
++	else
++		xa_lock_irqsave(&sddc->refs, flags);
 +	ref = xa_load(&sddc->refs, cookie->id);
 +	if (!ref || xa_is_err(ref) || xa_is_zero(ref) || ref->sddc != sddc ||
 +	    !crystal_sddc_cookie_equal(&ref->cookie, cookie) || !ref->handle ||
 +	    !refcount_inc_not_zero(&ref->refs))
 +		ref = NULL;
-+	xa_unlock_irqrestore(&sddc->refs, flags);
++	if (rcu)
++		rcu_read_unlock();
++	else
++		xa_unlock_irqrestore(&sddc->refs, flags);
 +	return ref;
 +}
 +
@@ -10166,7 +8684,7 @@ index 000000000000..8c4f95475c1d
 +
 +static u32 crystal_sddc_index_hash_tag(u32 hash)
 +{
-+	return (hash >> CRYSTAL_SDDC_HASH_BITS) &
++	return (hash >> 19) &
 +		(CRYSTAL_SDDC_CELL_TAG_MASK >> CRYSTAL_SDDC_CELL_TAG_SHIFT);
 +}
 +
@@ -10318,6 +8836,15 @@ index 000000000000..8c4f95475c1d
 +	return incumbent_ref <= 2;
 +}
 +
++static unsigned int crystal_sddc_bits(struct crystal_sddc *sddc,
++		struct crystal_sddc_bucket *index)
++{
++	if (index == sddc->sample_index)
++		return sddc->sample_hash_bits;
++	return min_t(unsigned int, READ_ONCE(crystal_sddc_exact_bits),
++		     sddc->exact_hash_bits_max);
++}
++
 +static void crystal_sddc_index_insert(struct crystal_sddc *sddc,
 +		struct crystal_sddc_bucket *index, u32 hash, u8 sample_kind,
 +		u32 slot_index)
@@ -10335,7 +8862,7 @@ index 000000000000..8c4f95475c1d
 +	if (!cell)
 +		return;
 +
-+	bucket = &index[hash & (CRYSTAL_SDDC_HASH_BUCKETS - 1)];
++	bucket = &index[hash & ((1U << crystal_sddc_bits(sddc, index)) - 1)];
 +	for (i = 0; i < CRYSTAL_SDDC_BUCKET_WAYS; i++) {
 +		u32 ref_count;
 +		u32 size;
@@ -10365,7 +8892,7 @@ index 000000000000..8c4f95475c1d
 +	bucket->cells[replacement] = cell;
 +}
 +
-+static unsigned int crystal_sddc_index_candidates(
++static unsigned int crystal_sddc_index_candidates(struct crystal_sddc *sddc,
 +		struct crystal_sddc_bucket *index, u32 hash, u8 sample_kind,
 +		struct crystal_sddc_candidate *candidates, unsigned int count,
 +		unsigned int max)
@@ -10374,7 +8901,7 @@ index 000000000000..8c4f95475c1d
 +	unsigned int i;
 +	unsigned int j;
 +
-+	bucket = &index[hash & (CRYSTAL_SDDC_HASH_BUCKETS - 1)];
++	bucket = &index[hash & ((1U << crystal_sddc_bits(sddc, index)) - 1)];
 +	for (i = 0; i < CRYSTAL_SDDC_BUCKET_WAYS && count < max; i++) {
 +		u32 cell = bucket->cells[i];
 +		bool duplicate = false;
@@ -10384,8 +8911,9 @@ index 000000000000..8c4f95475c1d
 +		if (crystal_sddc_index_cell_tag(cell) !=
 +		    crystal_sddc_index_hash_tag(hash))
 +			continue;
-+		if (sample_kind &&
-+		    crystal_sddc_index_cell_sample(cell) != sample_kind)
++		if (sample_kind && crystal_sddc_index_cell_sample(cell) !=
++		    ((hash & BIT(31)) ? CRYSTAL_SDDC_SAMPLE_TAIL :
++		     CRYSTAL_SDDC_SAMPLE_HEAD))
 +			continue;
 +		for (j = 0; j < count; j++) {
 +			if (crystal_sddc_candidate_same_source(&candidates[j],
@@ -10467,6 +8995,100 @@ index 000000000000..8c4f95475c1d
 +	return score;
 +}
 +
++static u32 crystal_sddc_mix(u32 crc)
++{
++	crc = (crc ^ (crc >> 16)) * 0x85ebca6bU;
++	return crc ^ (crc >> 13);
++}
++
++static u32 crystal_sddc_hash_stream(const u8 *data, u32 len)
++{
++	u32 seed = CRYSTAL_SDDC_HASH_SEED ^ len;
++	u32 lane[4] = { seed, seed, seed, seed };
++	u32 i, j;
++
++	for (i = 0; i + 32 <= len; i += 32)
++		for (j = 0; j < 4; j++)
++			lane[j] = crc32_le(lane[j], data + i + j * 8, 8);
++	lane[0] = crc32_le(lane[0], data + i, len - i);
++	return crystal_sddc_mix(crc32_le(lane[0], (u8 *)&lane[1], 12));
++}
++
++static void crystal_sddc_scan(const u8 *data, u32 len, u8 anchor,
++		struct crystal_sddc_features *f)
++{
++	u64 best[4] = { U64_MAX, U64_MAX, U64_MAX, U64_MAX };
++	u32 i, j, end = len - CRYSTAL_SDDC_SAMPLE_SIZE;
++
++	f->count = 0;
++	f->anchor = anchor;
++	if (!anchor) {
++		u32 off[] = { 0, end / 3, end - end / 3, end };
++
++		for (i = 0; i < 4; i++) {
++			f->hash[i] = crystal_sddc_mix(crc32_le(CRYSTAL_SDDC_HASH_SEED,
++					data + off[i], CRYSTAL_SDDC_SAMPLE_SIZE));
++			f->kind[i] = BIT(i);
++		}
++		f->count = 4;
++		return;
++	}
++	for (i = len < PAGE_SIZE; i + 8 <= len; i++) {
++		u64 key;
++
++		if (data[i] != anchor)
++			continue;
++		key = get_unaligned_le64(data + i);
++		if (key == anchor * 0x0101010101010101ULL)
++			continue;
++		key *= 0x9e3779b97f4a7c15ULL;
++		for (j = 0; j < 4; j++) {
++			if (key == best[j])
++				break;
++			if (key < best[j])
++				swap(key, best[j]);
++		}
++	}
++	for (i = 0; i < 4 && best[i] != U64_MAX; i++) {
++		u64 h = (best[i] ^ (best[i] >> 29)) * 0xbf58476d1ce4e5b9ULL;
++
++		f->window[i] = best[i] * 0xf1de83e19937733dULL;
++		f->hash[i] = h >> 32;
++		f->kind[i] = BIT(i);
++		f->count++;
++	}
++}
++
++static u32 crystal_sddc_score(const struct crystal_sddc_features *f,
++		const u8 *src, u32 size, const u8 *dst, u32 len, u8 kinds)
++{
++	u32 i, j, score = 0;
++	u8 found = 0;
++
++	if (!f->anchor) {
++		u32 a = size - 16, b = len - 16;
++		u32 x[] = { 0, a / 3, a - a / 3, a };
++		u32 y[] = { 0, b / 3, b - b / 3, b };
++
++		for (i = 0; i < 4; i++)
++			if ((kinds & BIT(i)) && !memcmp(src + x[i], dst + y[i], 16))
++				score += 16;
++		return max(score, crystal_sddc_match_bytes(dst, len, src, size,
++			(kinds & 1) | ((kinds & 8) >> 2)));
++	}
++	for (i = 0; i + 8 <= size; i++) {
++		u64 window;
++
++		if (src[i] != f->anchor)
++			continue;
++		window = get_unaligned_le64(src + i);
++		for (j = 0; j < f->count; j++)
++			if (window == f->window[j])
++				found |= BIT(j);
++	}
++	return hweight8(found) * 16;
++}
++
 +static bool crystal_sddc_sample_eligible(u32 size)
 +{
 +	return size > CRYSTAL_SDDC_INDEX_MIN_SIZE && size <= PAGE_SIZE;
@@ -10477,7 +9099,8 @@ index 000000000000..8c4f95475c1d
 +		       const void *target_data,
 +		       const struct crystal_sddc_candidate *candidate,
 +		       const void *source_data, u32 source_size, u32 ref_count,
-+		       struct crystal_sddc_ranked_candidate *ranked)
++		       struct crystal_sddc_ranked_candidate *ranked,
++		const struct crystal_sddc_features *features)
 +{
 +	u32 match_bytes = 0;
 +
@@ -10486,10 +9109,8 @@ index 000000000000..8c4f95475c1d
 +	    !memcmp(source_data, target_data, target->size))
 +		match_bytes = target->size;
 +	else if ((source_size == PAGE_SIZE) == (target->size == PAGE_SIZE))
-+		match_bytes = crystal_sddc_match_bytes(target_data,
-+						       target->size,
-+						       source_data, source_size,
-+						       candidate->sample_kind);
++		match_bytes = crystal_sddc_score(features, source_data, source_size,
++			target_data, target->size, candidate->sample_kind);
 +
 +	ranked->candidate = *candidate;
 +	ranked->match_bytes = match_bytes;
@@ -10502,7 +9123,8 @@ index 000000000000..8c4f95475c1d
 +			    const struct crystal_sddc_job_key *target,
 +			    const void *target_data,
 +			    const struct crystal_sddc_candidate *candidate,
-+			    struct crystal_sddc_ranked_candidate *ranked)
++			    struct crystal_sddc_ranked_candidate *ranked,
++		const struct crystal_sddc_features *features)
 +{
 +	struct crystal_sddc_ref *ref;
 +	struct zram *zram = sddc->zram;
@@ -10528,7 +9150,9 @@ index 000000000000..8c4f95475c1d
 +		crystal_sddc_rank_data(target, target_data, candidate,
 +				       source_data, ref->size,
 +				       crystal_sddc_ref_count_without_pin(ref),
-+				       ranked);
++				       ranked, features);
++		ranked->ref_id = ref->cookie.id;
++		ranked->memcg_id = ref->memcg_id;
 +		zs_unmap_object(zram->mem_pool, ref->handle);
 +		crystal_sddc_ref_put(ref);
 +		return true;
@@ -10563,7 +9187,9 @@ index 000000000000..8c4f95475c1d
 +		crystal_sddc_rank_data(target, target_data, candidate,
 +				       source_data, ref->size,
 +				       crystal_sddc_ref_count_without_pin(ref),
-+				       ranked);
++				       ranked, features);
++		ranked->ref_id = ref->cookie.id;
++		ranked->memcg_id = ref->memcg_id;
 +		zs_unmap_object(zram->mem_pool, ref->handle);
 +		crystal_sddc_ref_put(ref);
 +		return true;
@@ -10580,7 +9206,9 @@ index 000000000000..8c4f95475c1d
 +
 +	source_data = zs_map_object(zram->mem_pool, handle, ZS_MM_RO);
 +	crystal_sddc_rank_data(target, target_data, candidate, source_data,
-+			       source_size, 0, ranked);
++			       source_size, 0, ranked, features);
++	ranked->ref_id = 0;
++	ranked->memcg_id = zram_slot_memcg_id(zram, candidate->index);
 +	zs_unmap_object(zram->mem_pool, handle);
 +	crystal_sddc_slot_unlock(zram, candidate->index);
 +	return true;
@@ -10590,14 +9218,34 @@ index 000000000000..8c4f95475c1d
 +	return false;
 +}
 +
++struct crystal_sddc_rank_policy {
++	u32 size;
++	u32 memcg;
++	bool near;
++	bool local;
++};
++
 +static int crystal_sddc_ranked_candidate_cmp(const void *left,
-+		const void *right)
++		const void *right, const void *priv)
 +{
++	const struct crystal_sddc_rank_policy *policy = priv;
 +	const struct crystal_sddc_ranked_candidate *a = left;
 +	const struct crystal_sddc_ranked_candidate *b = right;
 +
 +	if (a->match_bytes != b->match_bytes)
 +		return a->match_bytes < b->match_bytes ? 1 : -1;
++	if (policy->near && !!a->ref_id != !!b->ref_id)
++		return a->ref_id ? -1 : 1;
++	if (policy->local && policy->memcg &&
++	    (a->memcg_id == policy->memcg) != (b->memcg_id == policy->memcg))
++		return a->memcg_id == policy->memcg ? -1 : 1;
++	if (policy->near) {
++		int da = abs((int)a->source_size - (int)policy->size);
++		int db = abs((int)b->source_size - (int)policy->size);
++
++		if (da != db)
++			return da < db ? -1 : 1;
++	}
 +	if (a->ref_count != b->ref_count)
 +		return a->ref_count < b->ref_count ? 1 : -1;
 +	if (a->source_size != b->source_size)
@@ -10608,24 +9256,37 @@ index 000000000000..8c4f95475c1d
 +static unsigned int crystal_sddc_rank_candidates(struct crystal_sddc *sddc,
 +		const struct crystal_sddc_job_key *target, const void *target_data,
 +		struct crystal_sddc_candidate *candidates, unsigned int count,
-+		struct crystal_sddc_ranked_candidate *ranked)
++		struct crystal_sddc_ranked_candidate *ranked,
++		const struct crystal_sddc_features *features)
 +{
 +	unsigned int i;
 +	unsigned int ranked_count = 0;
++	struct crystal_sddc_rank_policy policy = {
++		.size = target->size,
++		.near = READ_ONCE(crystal_sddc_near_ties),
++		.local = READ_ONCE(crystal_sddc_memcg_ties),
++	};
++
++	if (policy.local) {
++		crystal_sddc_slot_lock(sddc->zram, target->index);
++		policy.memcg = zram_slot_memcg_id(sddc->zram, target->index);
++		crystal_sddc_slot_unlock(sddc->zram, target->index);
++	}
 +
 +	for (i = 0; i < count; i++) {
 +		if (crystal_sddc_rank_candidate(sddc, target, target_data,
-+				&candidates[i], &ranked[ranked_count]))
++				&candidates[i], &ranked[ranked_count], features))
 +			ranked_count++;
 +	}
-+	sort(ranked, ranked_count, sizeof(*ranked),
-+		crystal_sddc_ranked_candidate_cmp, NULL);
++	sort_r(ranked, ranked_count, sizeof(*ranked),
++		crystal_sddc_ranked_candidate_cmp, NULL, &policy);
 +	return ranked_count;
 +}
 +
 +static bool crystal_sddc_delta_target_eligible(u32 size)
 +{
-+	return size > CRYSTAL_SDDC_DELTA_MIN_SIZE &&
++	return READ_ONCE(crystal_sddc_delta_enable) &&
++		size > READ_ONCE(crystal_sddc_delta_min) &&
 +		size > sizeof(struct crystal_sddc_delta_header) +
 +		CRYSTAL_SDDC_DELTA_GAIN_MIN;
 +}
@@ -10780,7 +9441,8 @@ index 000000000000..8c4f95475c1d
 +{
 +	u32 cell;
 +
-+	if (!candidate || !source || !ref || !candidate->bucket ||
++	if (!READ_ONCE(crystal_sddc_ref_cells) ||
++	    !candidate || !source || !ref || !candidate->bucket ||
 +	    candidate->way >= CRYSTAL_SDDC_BUCKET_WAYS ||
 +	    crystal_sddc_index_cell_ref(candidate->cell) ||
 +	    source->key.index == CRYSTAL_SDDC_NO_SLOT ||
@@ -11130,9 +9792,55 @@ index 000000000000..8c4f95475c1d
 +	return converted;
 +}
 +
++static bool crystal_sddc_try_dup(struct crystal_sddc *sddc,
++		const struct crystal_sddc_job_key *target, const void *data,
++		const struct crystal_sddc_candidate *candidate,
++		struct crystal_sddc_workspace *ws)
++{
++	struct crystal_sddc_source source = {};
++	struct crystal_sddc_snapshot snap;
++	struct zram *zram = sddc->zram;
++	u32 index = candidate->index;
++	size_t len = 0;
++	bool hit;
++
++	if (index == target->index || index >= sddc->nr_slots)
++		return false;
++	crystal_sddc_slot_lock(zram, index);
++	crystal_sddc_snapshot_locked(zram, index, &snap);
++	crystal_sddc_slot_unlock(zram, index);
++	if (snap.kind != CRYSTAL_SDDC_DELTA || snap.target_size != target->size)
++		return false;
++	atomic64_inc(&sddc->stats.dup_tries);
++	if (crystal_sddc_flatten(zram, index, &snap, ws->proof, &len) ||
++	    len != target->size || memcmp(ws->proof, data, len))
++		return false;
++	atomic64_inc(&sddc->stats.dup_equal);
++	source.ref = crystal_sddc_ref_pin(sddc, &snap.ref);
++	if (!source.ref)
++		return false;
++	source.key.index = CRYSTAL_SDDC_NO_SLOT;
++	source.key.size = source.ref->size;
++	source.key.prio = source.ref->prio;
++	if (source.key.prio != target->prio) {
++		crystal_sddc_ref_put(source.ref);
++		return false;
++	}
++	crystal_sddc_copy_ref(source.ref, ws->ref_data);
++	atomic64_inc(&sddc->stats.delta_attempts);
++	hit = crystal_sddc_try_delta_from_source(sddc, target, data, candidate,
++			&source, ws);
++	crystal_sddc_ref_put(source.ref);
++	if (hit) {
++		atomic64_inc(&sddc->stats.delta_hits);
++		atomic64_inc(&sddc->stats.dup_deltas);
++	}
++	return hit;
++}
++
 +static bool crystal_sddc_try_convert(struct crystal_sddc *sddc,
 +		const struct crystal_sddc_job_key *target, const void *target_data,
-+		u32 exact_hash, u32 head_hash, u32 tail_hash,
++		u32 exact_hash,
 +		struct crystal_sddc_workspace *workspace)
 +{
 +	struct crystal_sddc_candidate candidates[CRYSTAL_SDDC_BUCKET_WAYS * 2];
@@ -11142,7 +9850,7 @@ index 000000000000..8c4f95475c1d
 +	bool converted = false;
 +
 +	spin_lock(&sddc->index_lock);
-+	count = crystal_sddc_index_candidates(sddc->exact_index, exact_hash,
++	count = crystal_sddc_index_candidates(sddc, sddc->exact_index, exact_hash,
 +			0, candidates, count,
 +				ARRAY_SIZE(candidates));
 +	spin_unlock(&sddc->index_lock);
@@ -11160,17 +9868,21 @@ index 000000000000..8c4f95475c1d
 +		goto out;
 +	}
 +
++	if (READ_ONCE(crystal_sddc_delta_dups))
++		for (i = 0; i < count; i++)
++			if (crystal_sddc_try_dup(sddc, target, target_data,
++					&candidates[i], workspace))
++				return true;
++
 +	count = 0;
 +	spin_lock(&sddc->index_lock);
-+	count = crystal_sddc_index_candidates(sddc->sample_index, head_hash,
-+			CRYSTAL_SDDC_SAMPLE_HEAD, candidates, count,
-+			ARRAY_SIZE(candidates));
-+	count = crystal_sddc_index_candidates(sddc->sample_index, tail_hash,
-+				CRYSTAL_SDDC_SAMPLE_TAIL, candidates, count,
-+			ARRAY_SIZE(candidates));
++	for (i = 0; i < workspace->features.count; i++)
++		count = crystal_sddc_index_candidates(sddc, sddc->sample_index,
++			workspace->features.hash[i], workspace->features.kind[i],
++			candidates, count, ARRAY_SIZE(candidates));
 +	spin_unlock(&sddc->index_lock);
 +	count = crystal_sddc_rank_candidates(sddc, target, target_data,
-+			candidates, count, ranked);
++			candidates, count, ranked, &workspace->features);
 +	for (i = 0; i < count; i++) {
 +		bool delta_tried;
 +		bool delta_hit;
@@ -11286,8 +9998,8 @@ index 000000000000..8c4f95475c1d
 +	struct crystal_sddc_job_key key;
 +	struct zram *zram = sddc->zram;
 +	u32 exact_hash;
-+	u32 head_hash;
-+	u32 tail_hash;
++	struct crystal_sddc_features *features = &workspace->features;
++	unsigned int i;
 +	void *payload = workspace->ordinary;
 +	void *src;
 +	bool converted;
@@ -11311,15 +10023,25 @@ index 000000000000..8c4f95475c1d
 +	zs_unmap_object(zram->mem_pool, key.handle);
 +	crystal_sddc_slot_unlock(zram, index);
 +
-+	exact_hash = jhash(payload, key.size,
-+			CRYSTAL_SDDC_HASH_SEED ^ key.size);
-+	head_hash = jhash(payload, CRYSTAL_SDDC_SAMPLE_SIZE,
-+			CRYSTAL_SDDC_HASH_SEED);
-+	tail_hash = jhash(payload + key.size - CRYSTAL_SDDC_SAMPLE_SIZE,
-+			CRYSTAL_SDDC_SAMPLE_SIZE, CRYSTAL_SDDC_HASH_SEED);
++	exact_hash = crystal_sddc_hash_stream(payload, key.size);
++	features->count = 0;
++	if (READ_ONCE(crystal_sddc_delta_enable))
++		crystal_sddc_scan(payload, key.size, READ_ONCE(crystal_sddc_anchor),
++				  features);
 +	converted = crystal_sddc_try_convert(sddc, &key, payload, exact_hash,
-+			head_hash, tail_hash, workspace);
++			workspace);
 +
++	if (converted && READ_ONCE(crystal_sddc_delta_dups)) {
++		crystal_sddc_slot_lock(zram, index);
++		if ((zram->table[index].sddc_object & SDDC_KIND_MASK) ==
++		    CRYSTAL_SDDC_DELTA) {
++			spin_lock(&sddc->index_lock);
++			crystal_sddc_index_insert(sddc, sddc->exact_index,
++				exact_hash, CRYSTAL_SDDC_SAMPLE_HEAD, index);
++			spin_unlock(&sddc->index_lock);
++		}
++		crystal_sddc_slot_unlock(zram, index);
++	}
 +	if (!converted) {
 +		/* A conversion can race a rewrite after the initial snapshot.  Do not
 +		 * publish an empty or managed slot.  Later source validation resolves
@@ -11335,10 +10057,11 @@ index 000000000000..8c4f95475c1d
 +		crystal_sddc_index_insert(sddc, sddc->exact_index, exact_hash,
 +				CRYSTAL_SDDC_SAMPLE_HEAD, key.index);
 +		if (crystal_sddc_sample_eligible(key.size)) {
-+			crystal_sddc_index_insert(sddc, sddc->sample_index, head_hash,
-+					CRYSTAL_SDDC_SAMPLE_HEAD, key.index);
-+			crystal_sddc_index_insert(sddc, sddc->sample_index, tail_hash,
-+					CRYSTAL_SDDC_SAMPLE_TAIL, key.index);
++			for (i = 0; i < features->count; i++)
++				crystal_sddc_index_insert(sddc, sddc->sample_index,
++					features->hash[i], (features->hash[i] & BIT(31)) ?
++					CRYSTAL_SDDC_SAMPLE_TAIL : CRYSTAL_SDDC_SAMPLE_HEAD,
++					key.index);
 +		}
 +		spin_unlock(&sddc->index_lock);
 +		/* Keep validation and publication in one slot critical section.  A
@@ -11443,7 +10166,7 @@ index 000000000000..8c4f95475c1d
 +	lockdep_assert_held_write(&zram->init_lock);
 +	if (zram->sddc)
 +		return -EINVAL;
-+	if (PAGE_SHIFT != 12 || !nr_pages ||
++	if (READ_ONCE(crystal_sddc_disable) || PAGE_SHIFT != 12 || !nr_pages ||
 +	    nr_pages > CRYSTAL_SDDC_MAX_SLOTS ||
 +	    !zram->comps[ZRAM_PRIMARY_COMP] ||
 +	    !zcomp_supports_delta(zram->comps[ZRAM_PRIMARY_COMP]))
@@ -11473,10 +10196,15 @@ index 000000000000..8c4f95475c1d
 +
 +	sddc->observe_pending = bitmap_zalloc((unsigned int)nr_pages,
 +						 GFP_KERNEL | __GFP_NOWARN);
-+	sddc->exact_index = vzalloc(array_size(CRYSTAL_SDDC_HASH_BUCKETS,
++	sddc->exact_hash_bits_max = clamp_t(unsigned int,
++		order_base_2(DIV_ROUND_UP(nr_pages, 8)), 17,
++		READ_ONCE(crystal_sddc_exact_alloc_bits));
++	sddc->sample_hash_bits = clamp_t(unsigned int,
++		order_base_2(DIV_ROUND_UP(nr_pages, 16)), 17, 19);
++	sddc->exact_index = vzalloc(array_size(1U << sddc->exact_hash_bits_max,
 +					       sizeof(*sddc->exact_index)));
-+	sddc->sample_index = vzalloc(array_size(CRYSTAL_SDDC_HASH_BUCKETS,
-+							sizeof(*sddc->sample_index)));
++	sddc->sample_index = vzalloc(array_size(1U << sddc->sample_hash_bits,
++						sizeof(*sddc->sample_index)));
 +	if (!sddc->observe_pending ||
 +	    !sddc->exact_index || !sddc->sample_index)
 +		goto fail;
@@ -11701,7 +10429,7 @@ index 000000000000..8c4f95475c1d
 +	u32 prio;
 +
 +	memset(key, 0, sizeof(*key));
-+	if (!sddc || index >= sddc->nr_slots)
++	if (!sddc || index >= sddc->nr_slots || READ_ONCE(crystal_sddc_disable))
 +		return;
 +	if (zram->table[index].sddc_object ||
 +	    crystal_sddc_test_flag(zram, index, ZRAM_SAME) ||
@@ -11978,11 +10706,27 @@ index 000000000000..8c4f95475c1d
 +		goto out;
 +	}
 +
-+	ret = zcomp_decompress_delta_borrowed(zstrm,
-+			(const u8 *)wire + sizeof(*header),
-+			wire_size - sizeof(*header), ref_data, ref->size,
-+			&restored_stream, &stream_size);
-+	zs_unmap_object(sddc->zram->mem_pool, ref->handle);
++#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_LZ4KD)
++	if (READ_ONCE(crystal_sddc_direct_wire) && zstrm->backend_data &&
++	    !strcmp(comp->name, "lz4kds")) {
++		ret = crystal_sddc_codec_stage_ref(zstrm->backend_data,
++				ref_data, ref->size);
++		zs_unmap_object(sddc->zram->mem_pool, ref->handle);
++		stream_size = PAGE_SIZE;
++		if (!ret)
++			ret = crystal_sddc_codec_decode_staged(zstrm->backend_data,
++				(const u8 *)wire + sizeof(*header),
++				wire_size - sizeof(*header), ref->size,
++				&restored_stream, &stream_size);
++	} else
++#endif
++	{
++		ret = zcomp_decompress_delta_borrowed(zstrm,
++				(const u8 *)wire + sizeof(*header),
++				wire_size - sizeof(*header), ref_data, ref->size,
++				&restored_stream, &stream_size);
++		zs_unmap_object(sddc->zram->mem_pool, ref->handle);
++	}
 +	if (ret || !restored_stream ||
 +	    stream_size != le16_to_cpu(header->target_size)) {
 +		ret = -EIO;
@@ -12548,7 +11292,16 @@ index 000000000000..8c4f95475c1d
 +	if (!sddc)
 +		return;
 +
++	stats->dup_tries = atomic64_read(&sddc->stats.dup_tries);
++	stats->dup_equal = atomic64_read(&sddc->stats.dup_equal);
++	stats->dup_deltas = atomic64_read(&sddc->stats.dup_deltas);
++	stats->delta_dups = READ_ONCE(crystal_sddc_delta_dups);
 +	stats->enabled = true;
++	stats->exact_bits = crystal_sddc_bits(sddc, sddc->exact_index);
++	stats->anchor = READ_ONCE(crystal_sddc_anchor);
++	stats->delta_min = READ_ONCE(crystal_sddc_delta_min);
++	stats->near_ties = READ_ONCE(crystal_sddc_near_ties);
++	stats->memcg_ties = READ_ONCE(crystal_sddc_memcg_ties);
 +	stats->queued = atomic64_read(&sddc->stats.queued);
 +	stats->coalesced = atomic64_read(&sddc->stats.coalesced);
 +	stats->dropped = atomic64_read(&sddc->stats.dropped);
@@ -12954,7 +11707,7 @@ index 000000000000..8c4f95475c1d
 +
 +static void crystal_sddc_delta_admission_test(struct kunit *test)
 +{
-+	KUNIT_EXPECT_FALSE(test,
++	KUNIT_EXPECT_TRUE(test,
 +		crystal_sddc_delta_target_eligible(CRYSTAL_SDDC_INDEX_MIN_SIZE + 1));
 +	KUNIT_EXPECT_FALSE(test,
 +		crystal_sddc_delta_target_eligible(CRYSTAL_SDDC_DELTA_MIN_SIZE));
@@ -13577,10 +12330,9 @@ index 000000000000..8c4f95475c1d
 +#endif /* CONFIG_CRYSTAL_HYBRIDSWAP_SDDC */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.h b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.h
 new file mode 100644
-index 000000000000..85b2da5dd37b
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.h
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,331 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +#ifndef _CRYSTAL_SDDC_H_
 +#define _CRYSTAL_SDDC_H_
@@ -13667,6 +12419,10 @@ index 000000000000..85b2da5dd37b
 +};
 +
 +struct crystal_sddc_stats_snapshot {
++	u64 dup_tries, dup_equal, dup_deltas;
++	bool delta_dups;
++	u32 exact_bits, anchor, delta_min;
++	bool near_ties, memcg_ties;
 +	u64 queued;
 +	u64 coalesced;
 +	u64 dropped;
@@ -13910,10 +12666,9 @@ index 000000000000..85b2da5dd37b
 +#endif /* _CRYSTAL_SDDC_H_ */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.c
 new file mode 100644
-index 000000000000..bf4a7c4c26d9
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.c
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,190 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <linux/err.h>
@@ -14038,11 +12793,32 @@ index 000000000000..bf4a7c4c26d9
 +	return 0;
 +}
 +
-+int
-+crystal_sddc_codec_decompress_delta_borrowed(struct crystal_sddc_codec *codec,
++int crystal_sddc_codec_decompress_delta_borrowed(struct crystal_sddc_codec *codec,
 +		const void *src, unsigned int src_len, const void *ref,
 +		unsigned int ref_len, const void **restored,
 +		unsigned int *restored_len)
++{
++	if (!restored || !restored_len)
++		return -EINVAL;
++	*restored = NULL;
++	if (crystal_sddc_codec_stage_ref(codec, ref, ref_len))
++		return -EINVAL;
++	return crystal_sddc_codec_decode_staged(codec, src, src_len, ref_len,
++			restored, restored_len);
++}
++
++int crystal_sddc_codec_stage_ref(struct crystal_sddc_codec *codec,
++		const void *ref, unsigned int ref_len)
++{
++	if (!codec || !ref || !ref_len || ref_len > CRYSTAL_SDDC_BLOCK_SIZE)
++		return -EINVAL;
++	memcpy(codec->delta_window, ref, ref_len);
++	return 0;
++}
++
++int crystal_sddc_codec_decode_staged(struct crystal_sddc_codec *codec,
++		const void *src, unsigned int src_len, unsigned int ref_len,
++		const void **restored, unsigned int *restored_len)
 +{
 +	u8 *current_data;
 +	int ret;
@@ -14050,15 +12826,10 @@ index 000000000000..bf4a7c4c26d9
 +	if (!restored || !restored_len)
 +		return -EINVAL;
 +	*restored = NULL;
-+	if (!codec || !src || !src_len ||
-+	    src_len > CRYSTAL_SDDC_BLOCK_SIZE || !ref || !ref_len ||
-+	    !*restored_len ||
-+	    ref_len > CRYSTAL_SDDC_BLOCK_SIZE ||
-+	    *restored_len != CRYSTAL_SDDC_BLOCK_SIZE ||
-+	    ref_len + *restored_len > CRYSTAL_SDDC_WINDOW_SIZE)
++	if (!codec || !src || !src_len || src_len > CRYSTAL_SDDC_BLOCK_SIZE ||
++	    !ref_len || ref_len > CRYSTAL_SDDC_BLOCK_SIZE ||
++	    *restored_len != CRYSTAL_SDDC_BLOCK_SIZE)
 +		return -EINVAL;
-+
-+	memcpy(codec->delta_window, ref, ref_len);
 +	current_data = codec->delta_window + ref_len;
 +	ret = crystal_lz4kd_decode_delta(src, codec->delta_window, current_data,
 +					 src_len, *restored_len);
@@ -14090,10 +12861,9 @@ index 000000000000..bf4a7c4c26d9
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.h b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.h
 new file mode 100644
-index 000000000000..617f10df581b
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,43 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +#ifndef _CRYSTAL_SDDC_CODEC_H_
 +#define _CRYSTAL_SDDC_CODEC_H_
@@ -14102,6 +12872,11 @@ index 000000000000..617f10df581b
 +
 +struct crystal_sddc_codec;
 +
++int crystal_sddc_codec_stage_ref(struct crystal_sddc_codec *codec,
++		const void *ref, unsigned int ref_len);
++int crystal_sddc_codec_decode_staged(struct crystal_sddc_codec *codec,
++		const void *src, unsigned int src_len, unsigned int ref_len,
++		const void **restored, unsigned int *restored_len);
 +bool crystal_sddc_codec_available(void);
 +struct crystal_sddc_codec *crystal_sddc_codec_create(void);
 +void crystal_sddc_codec_destroy(struct crystal_sddc_codec *codec);
@@ -14134,7 +12909,6 @@ index 000000000000..617f10df581b
 +#endif /* _CRYSTAL_SDDC_CODEC_H_ */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec_test.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec_test.c
 new file mode 100644
-index 000000000000..4bded49270d8
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec_test.c
 @@ -0,0 +1,282 @@
@@ -14422,7 +13196,6 @@ index 000000000000..4bded49270d8
 +kunit_test_suite(crystal_sddc_codec_test_suite);
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd.h b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd.h
 new file mode 100644
-index 000000000000..a6eb9e23a213
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd.h
 @@ -0,0 +1,250 @@
@@ -14678,7 +13451,6 @@ index 000000000000..a6eb9e23a213
 +#endif /* _LZ4KD_H */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_decode.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_decode.c
 new file mode 100644
-index 000000000000..0b5696e1bdf6
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_decode.c
 @@ -0,0 +1,264 @@
@@ -14948,7 +13720,6 @@ index 000000000000..0b5696e1bdf6
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode.c
 new file mode 100644
-index 000000000000..2b899c4472d3
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode.c
 @@ -0,0 +1,431 @@
@@ -15385,7 +14156,6 @@ index 000000000000..2b899c4472d3
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_delta.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_delta.c
 new file mode 100644
-index 000000000000..febff71b44d1
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_delta.c
 @@ -0,0 +1,223 @@
@@ -15614,7 +14384,6 @@ index 000000000000..febff71b44d1
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_private.h b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_private.h
 new file mode 100644
-index 000000000000..0f3af025af2f
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_private.h
 @@ -0,0 +1,110 @@
@@ -15730,7 +14499,6 @@ index 000000000000..0f3af025af2f
 +#endif /* _LZ4KD_ENCODE_PRIVATE_H */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_neon.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_neon.c
 new file mode 100644
-index 000000000000..43f56e9a2fd6
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_neon.c
 @@ -0,0 +1,49 @@
@@ -15785,7 +14553,6 @@ index 000000000000..43f56e9a2fd6
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_neon.h b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_neon.h
 new file mode 100644
-index 000000000000..760ac5ca8a13
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_neon.h
 @@ -0,0 +1,11 @@
@@ -15802,7 +14569,6 @@ index 000000000000..760ac5ca8a13
 +#endif /* _LZ4KD_NEON_H */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_private.h b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_private.h
 new file mode 100644
-index 000000000000..4c47269a3ebe
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_private.h
 @@ -0,0 +1,188 @@
@@ -15996,7 +14762,6 @@ index 000000000000..4c47269a3ebe
 +#endif /* _LZ4KD_PRIVATE_H */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/stats.c b/drivers/crystalfrostwork/crystal_hybridswap/stats.c
 new file mode 100644
-index 000000000000..80bfa04e4296
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/stats.c
 @@ -0,0 +1,795 @@
@@ -16797,7 +15562,6 @@ index 000000000000..80bfa04e4296
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zcomp.c b/drivers/crystalfrostwork/crystal_hybridswap/zcomp.c
 new file mode 100644
-index 000000000000..0fe175db553c
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zcomp.c
 @@ -0,0 +1,503 @@
@@ -17306,7 +16070,6 @@ index 000000000000..0fe175db553c
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zcomp.h b/drivers/crystalfrostwork/crystal_hybridswap/zcomp.h
 new file mode 100644
-index 000000000000..945f1bd35baa
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zcomp.h
 @@ -0,0 +1,90 @@
@@ -17402,10 +16165,9 @@ index 000000000000..945f1bd35baa
 +#endif /* _ZCOMP_H_ */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
 new file mode 100644
-index 000000000000..377e807664af
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
-@@ -0,0 +1,2940 @@
+@@ -0,0 +1,3018 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Zsmalloc-inspired volatile backing storage for Crystal zram writeback.
@@ -18254,24 +17016,102 @@ index 000000000000..377e807664af
 +	return 0;
 +}
 +
-+static int zms_submit_block_data(struct zms *zms, struct zms_block *block,
-+				 void *data, unsigned int op, gfp_t gfp,
-+				 struct zms_io *io, bool account_bd_stat)
-+{
-+	unsigned int i;
++struct zms_run_batch {
++	struct completion done;
++	atomic_t pending;
++};
++
++struct zms_run_io {
++	struct zms_run_batch *batch;
++	struct bio *bio;
++	u64 start_ns;
++	u64 latency_ns;
++	unsigned int first, pages;
 +	int ret;
++};
 +
-+	for (i = 0; i < block->pages; ) {
-+		unsigned int run = zms_contiguous_run(block, i);
++static void zms_run_end_io(struct bio *bio)
++{
++	struct zms_run_io *run = bio->bi_private;
++	struct zms_run_batch *batch = run->batch;
 +
-+		ret = zms_submit_run_data(zms, block, data, i, run, op, gfp,
-+					  io, account_bd_stat);
-+		if (ret)
-+			return ret;
-+		i += run;
++	run->latency_ns = ktime_get_ns() - run->start_ns;
++	run->ret = blk_status_to_errno(bio->bi_status);
++	if (atomic_dec_and_test(&batch->pending))
++		complete(&batch->done);
++}
++
++static int zms_submit_runs(struct zms *zms, struct zms_block *block,
++		void *data, unsigned int op, gfp_t gfp,
++		struct zms_io *io, bool account_bd_stat)
++{
++	struct zms_run_io runs[ZMS_MAX_PAGES_PER_ZSPAGE];
++	struct zms_run_batch batch;
++	struct blk_plug plug;
++	unsigned int i, n = 0, pos = 0;
++	int ret = 0;
++
++	if (WARN_ON_ONCE(!block->pages || block->pages > ARRAY_SIZE(runs)))
++		return -EIO;
++	if (zms_contiguous_run(block, 0) == block->pages)
++		return zms_submit_run_data(zms, block, data, 0, block->pages,
++				op, gfp, io, account_bd_stat);
++
++	init_completion(&batch.done);
++	atomic_set(&batch.pending, 1);
++	blk_start_plug(&plug);
++	while (pos < block->pages) {
++		struct zms_run_io *run = &runs[n];
++		unsigned int count = zms_contiguous_run(block, pos);
++		struct bio *bio = bio_alloc(zms->bdev, count, op | REQ_SYNC,
++					    GFP_NOWAIT | __GFP_NOWARN);
++
++		if (!bio)
++			break;
++		bio->bi_iter.bi_sector = zms_block_sector(block->blocks[pos]);
++		for (i = 0; i < count; i++) {
++			void *addr = data + ((pos + i) << PAGE_SHIFT);
++
++			if (bio_add_page(bio, zms_data_page(addr), PAGE_SIZE,
++					 offset_in_page(addr)) != PAGE_SIZE)
++				break;
++		}
++		if (i != count) {
++			bio_put(bio);
++			break;
++		}
++		run->batch = &batch;
++		run->bio = bio;
++		run->first = pos;
++		run->pages = count;
++		bio->bi_private = run;
++		bio->bi_end_io = zms_run_end_io;
++		atomic_inc(&batch.pending);
++		run->start_ns = ktime_get_ns();
++		submit_bio(bio);
++		pos += count;
++		n++;
 +	}
++	blk_finish_plug(&plug);
++	if (!atomic_dec_and_test(&batch.pending))
++		wait_for_completion_io(&batch.done);
++	for (i = 0; i < n; i++) {
++		struct zms_run_io *run = &runs[i];
 +
-+	return 0;
++		zms_io_record(zms, io, op, block->blocks[run->first], run->pages,
++			      account_bd_stat, run->latency_ns, run->ret);
++		bio_put(run->bio);
++		if (!ret)
++			ret = run->ret;
++	}
++	while (!ret && pos < block->pages) {
++		unsigned int count = zms_contiguous_run(block, pos);
++
++		ret = zms_submit_run_data(zms, block, data, pos, count, op, gfp,
++					  io, account_bd_stat);
++		pos += count;
++	}
++	return ret;
 +}
 +
 +static int zms_write_block(struct zms *zms, struct zms_block *block,
@@ -18282,7 +17122,7 @@ index 000000000000..377e807664af
 +	if (WARN_ON_ONCE(!data))
 +		return -EIO;
 +
-+	return zms_submit_block_data(zms, block, data, REQ_OP_WRITE, gfp, io,
++	return zms_submit_runs(zms, block, data, REQ_OP_WRITE, gfp, io,
 +				     account_bd_stat);
 +}
 +
@@ -18352,7 +17192,7 @@ index 000000000000..377e807664af
 +	if (!data)
 +		return -ENOMEM;
 +
-+	ret = zms_submit_block_data(zms, block, data, REQ_OP_READ, gfp, io,
++	ret = zms_submit_runs(zms, block, data, REQ_OP_READ, gfp, io,
 +				    account_bd_stat);
 +	if (ret) {
 +		kvfree(data);
@@ -20348,7 +19188,6 @@ index 000000000000..377e807664af
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.h b/drivers/crystalfrostwork/crystal_hybridswap/zms.h
 new file mode 100644
-index 000000000000..de0cd0eff90b
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.h
 @@ -0,0 +1,172 @@
@@ -20526,7 +19365,6 @@ index 000000000000..de0cd0eff90b
 +#endif
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_bridge.c b/drivers/crystalfrostwork/crystal_hybridswap/zram_bridge.c
 new file mode 100644
-index 000000000000..204331366713
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_bridge.c
 @@ -0,0 +1,977 @@
@@ -21509,10 +20347,9 @@ index 000000000000..204331366713
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
 new file mode 100644
-index 000000000000..3c07d99602c4
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
-@@ -0,0 +1,6153 @@
+@@ -0,0 +1,6165 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -24760,6 +23597,9 @@ index 000000000000..3c07d99602c4
 +	return ret;
 +}
 +
++static bool zms_read_nowait = true;
++module_param(zms_read_nowait, bool, 0644);
++
 +static ssize_t sddc_stat_show(struct device *dev,
 +		struct device_attribute *attr, char *buf)
 +{
@@ -24817,7 +23657,11 @@ index 000000000000..3c07d99602c4
 +		"integrity_checks: %llu\n"
 +		"integrity_failures: %llu\n"
 +		"integrity_skipped: %llu\n"
-+		"integrity_hash_failures: %llu\n",
++		"integrity_hash_failures: %llu\n"
++		"exact_bits: %u\nanchor: %u\ndelta_min: %u\n"
++		"near_ties: %u\nmemcg_ties: %u\n"
++		"delta_tries: %llu\nhit_saved_bytes: %llu\n"
++		"delta_dups: %u\ndup_tries: %llu\ndup_equal: %llu\ndup_deltas: %llu\n",
 +		stats.enabled, stats.queued, stats.coalesced, stats.dropped,
 +		stats.ineligible, stats.shutdown_discarded, stats.worker_runs,
 +		stats.pending, stats.pending_max, stats.observed, stats.stale,
@@ -24841,7 +23685,11 @@ index 000000000000..3c07d99602c4
 +		stats.released_other_saved_bytes, stats.conversion_failures,
 +		stats.decode_failures, stats.flatten_failures,
 +		stats.limit_rejects, stats.integrity_checks, stats.integrity_failures,
-+		stats.integrity_skipped, stats.integrity_hash_failures);
++		stats.integrity_skipped, stats.integrity_hash_failures,
++		stats.exact_bits, stats.anchor, stats.delta_min,
++		stats.near_ties, stats.memcg_ties, stats.delta_attempts,
++		stats.saved_bytes_total, stats.delta_dups, stats.dup_tries,
++		stats.dup_equal, stats.dup_deltas);
 +}
 +
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
@@ -25326,7 +24174,8 @@ index 000000000000..3c07d99602c4
 +
 +		if (native_sddc && !native_sddc_pinned)
 +			ret = -EAGAIN;
-+		else if (zram->zms && handle && size && size <= PAGE_SIZE)
++		else if (READ_ONCE(zms_read_nowait) && zram->zms && handle &&
++			 size && size <= PAGE_SIZE)
 +			ret = zms_load_cached_ref(zram->zms, handle, &ref, &io);
 +		else
 +			ret = -EAGAIN;
@@ -27668,7 +26517,6 @@ index 000000000000..3c07d99602c4
 +MODULE_PARM_DESC(num_devices, "Number of pre-created zram devices");
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.h b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.h
 new file mode 100644
-index 000000000000..8b1ea5f2478f
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.h
 @@ -0,0 +1,330 @@
@@ -28004,7 +26852,6 @@ index 000000000000..8b1ea5f2478f
 +#endif
 diff --git a/drivers/crystalfrostwork/framework.c b/drivers/crystalfrostwork/framework.c
 new file mode 100644
-index 000000000000..21bf33c12b6c
 --- /dev/null
 +++ b/drivers/crystalfrostwork/framework.c
 @@ -0,0 +1,46 @@
@@ -28056,7 +26903,6 @@ index 000000000000..21bf33c12b6c
 +early_initcall(framework_init)
 diff --git a/include/linux/crystalfrostwork.h b/include/linux/crystalfrostwork.h
 new file mode 100644
-index 000000000000..28945712ddae
 --- /dev/null
 +++ b/include/linux/crystalfrostwork.h
 @@ -0,0 +1,90 @@

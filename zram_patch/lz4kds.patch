@@ -6,6 +6,9 @@ Subject: [PATCH] drivers: add crystalfrostwork lz4kds (lz4kd+sddc+zms) for GKI 6
 Port lz4kds (Crystal Hybridswap with SDDC+ZMS+LZ4KD private backend) from
 Wcoom/oneplus_sm8750_kernel 6.6.118-13T to Android GKI 6.12.69 kernel tree.
 
+Pack resident and native SDDC slot ownership into 32-byte arm64/4K zram
+entries. Use generation and object identity for snapshot validation.
+
 This module provides:
   - lz4kds: private LZ4KD codec with per-stream delta window (lz4kd+sddc)
   - Crystal Hybridswap: SDDC-aware zram replacement driver with ZMS writeback
@@ -20,7 +23,7 @@ build workflow (sed/echo), NOT by this patch, to avoid context mismatch.
 
 diff --git a/drivers/crystalfrostwork/Kconfig b/drivers/crystalfrostwork/Kconfig
 new file mode 100644
-index 0000000..0000001
+index 000000000000..29c262e0d97e
 --- /dev/null
 +++ b/drivers/crystalfrostwork/Kconfig
 @@ -0,0 +1,15 @@
@@ -41,7 +44,7 @@ index 0000000..0000001
 +endif
 diff --git a/drivers/crystalfrostwork/Makefile b/drivers/crystalfrostwork/Makefile
 new file mode 100644
-index 0000000..0000001
+index 000000000000..6ef79251e695
 --- /dev/null
 +++ b/drivers/crystalfrostwork/Makefile
 @@ -0,0 +1,6 @@
@@ -53,14 +56,15 @@ index 0000000..0000001
 +obj-$(CONFIG_CRYSTAL_HYBRIDSWAP)	+= crystal_hybridswap/
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/Kconfig b/drivers/crystalfrostwork/crystal_hybridswap/Kconfig
 new file mode 100644
-index 0000000..0000001
+index 000000000000..e1a4e8fcf037
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/Kconfig
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,231 @@
 +# SPDX-License-Identifier: GPL-2.0
 +
 +config CRYSTAL_HYBRIDSWAP
 +	tristate "Crystal Hybridswap zram replacement framework"
++	depends on ANDROID_VENDOR_HOOKS
 +	depends on BLOCK && SYSFS && MMU
 +	depends on ZRAM=n
 +	depends on MEMCG
@@ -171,6 +175,7 @@ index 0000000..0000001
 +config CRYSTAL_HYBRIDSWAP_SDDC
 +	bool "Huawei-style SDDC support for Crystal Hybridswap"
 +	depends on CRYSTAL_HYBRIDSWAP
++	depends on ARM64_4K_PAGES && 64BIT
 +	default y
 +	help
 +	  Enable the private integration points used by Crystal Hybridswap's
@@ -198,7 +203,7 @@ index 0000000..0000001
 +	help
 +	  Keep resident SDDC DELTA and ALIAS wire data intact when it is written
 +	  to Crystal ZMS.  The immutable reference remains resident in SDDC and
-+	  is protected by a sparse writeback state until the ZMS object is
++	  is pinned by the tagged native slot until the ZMS object is
 +	  released.  Ordinary and unsupported SDDC representations continue to
 +	  use the flatten-to-ordinary-stream writeback path.
 +
@@ -282,22 +287,13 @@ index 0000000..0000001
 +	  Percentage of physical memory the zram device is sized to: 150 means
 +	  1.5x RAM.
 +
-+	  This is NOT free.  Both the per-page table and the ZMS handle table are
-+	  vzalloc'd, and vmalloc backs every page eagerly -- it does not fault in
-+	  on demand.  The resident cost is therefore fixed at roughly
-+
-+	      nr_pages * 72 bytes   (40 for zram->table + 32 for zms->handles)
-+
-+	  as soon as userspace sets the size, whether or not the space is ever
-+	  used.  Measured on a 10.79 GiB device: 171 MiB at the stock 9.5 GiB
-+	  ceiling, 292 MiB at 150% -- about +121 MiB resident, every boot.
-+
-+	  Raise this only with that figure in mind, and verify with
-+	  /proc/vmallocinfo (the disksize_store and zms_create entries) rather
-+	  than by watching MemFree.
++	  On arm64 with 4 KiB pages and SDDC, the slot table costs 32 bytes
++	  per logical page, allocated up front. A configured ZMS backing
++	  device additionally allocates its own handle table. Account for
++	  both when choosing a percentage.
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/Makefile b/drivers/crystalfrostwork/crystal_hybridswap/Makefile
 new file mode 100644
-index 0000000..0000001
+index 000000000000..e8d4b84ac2fe
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/Makefile
 @@ -0,0 +1,26 @@
@@ -329,7 +325,7 @@ index 0000000..0000001
 +	sddc/crystal_sddc_codec_test.o
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/README.md b/drivers/crystalfrostwork/crystal_hybridswap/README.md
 new file mode 100644
-index 0000000..0000001
+index 000000000000..fe9c91effeb3
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/README.md
 @@ -0,0 +1,513 @@
@@ -451,9 +447,9 @@ index 0000000..0000001
 +objects are observed asynchronously. Exact streams can share one immutable
 +reference as handle-less aliases, while similar streams can be stored as an
 +LZ4KD delta against that reference. SDDC validates slot mutation and reference
-+generation at every commit, read, and writeback boundary. Before ZMS
-+writeback, aliases and deltas are flattened back to an ordinary zram stream,
-+so the resident reference graph is never persisted. See
++generation at commit, read, and writeback boundaries. Native ZMS writeback
++keeps a tagged reference pin for each alias or delta. The fallback flattens
++the object to an ordinary zram stream. See
 +[sddc/DESIGN.md](sddc/DESIGN.md) for the representation, wire format,
 +ownership, locking, accounting, and recovery invariants.
 +
@@ -848,7 +844,7 @@ index 0000000..0000001
 +- Keep documentation focused on current module behavior, supported interfaces, and maintenance invariants.
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/README_ZH.md b/drivers/crystalfrostwork/crystal_hybridswap/README_ZH.md
 new file mode 100644
-index 0000000..0000001
+index 000000000000..a85e4a1ac322
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/README_ZH.md
 @@ -0,0 +1,502 @@
@@ -966,7 +962,7 @@ index 0000000..0000001
 +
 +所有页状态迁移都受 slot 级锁保护。写回和 batch-in 使用显式所有权规则，避免读、写、回收、reset 和设备移除路径并发破坏 slot 状态。
 +
-+启用 SDDC 且 primary compressor 支持 delta 时，普通 zram 对象会被异步观察。完全相同的 stream 可以作为无 handle alias 共享一个 immutable reference，相似 stream 则可以保存为相对该 reference 的 LZ4KD delta。SDDC 在 commit、read 和 writeback 边界同时校验 slot mutation 与 reference generation。alias/delta 在进入 ZMS 前会 flatten 回普通 zram stream，因此驻留 reference graph 不会持久化。representation、wire format、所有权、锁序、记账和失败恢复不变量详见 [sddc/DESIGN.md](sddc/DESIGN.md)。
++启用 SDDC 且 primary compressor 支持 delta 时，普通 zram 对象会被异步观察。完全相同的 stream 可以作为无 handle alias 共享一个 immutable reference，相似 stream 则可以保存为相对该 reference 的 LZ4KD delta。SDDC 在 commit、read 和 writeback 边界同时校验 slot mutation 与 reference generation。原生 ZMS 写回通过表项的标记指针持有 alias/delta 所需的引用，回退路径将其还原为普通 zram stream。representation、wire format、所有权、锁序、记账和失败恢复不变量详见 [sddc/DESIGN.md](sddc/DESIGN.md)。
 +
 +### 2.4 控制面
 +
@@ -1356,7 +1352,7 @@ index 0000000..0000001
 +- 文档应聚焦当前模块行为、受支持接口和维护不变量。
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/core.c b/drivers/crystalfrostwork/crystal_hybridswap/core.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..29e4664994fa
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/core.c
 @@ -0,0 +1,3439 @@
@@ -4801,7 +4797,7 @@ index 0000000..0000001
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/crystal_hybridswap_internal.h b/drivers/crystalfrostwork/crystal_hybridswap/crystal_hybridswap_internal.h
 new file mode 100644
-index 0000000..0000001
+index 000000000000..e5733d9f6bd5
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/crystal_hybridswap_internal.h
 @@ -0,0 +1,853 @@
@@ -5660,7 +5656,7 @@ index 0000000..0000001
 +#endif /* _CRYSTAL_HYBRIDSWAP_INTERNAL_H */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/memcg.c b/drivers/crystalfrostwork/crystal_hybridswap/memcg.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..58e6d6a07164
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/memcg.c
 @@ -0,0 +1,2684 @@
@@ -8350,7 +8346,7 @@ index 0000000..0000001
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/param.c b/drivers/crystalfrostwork/crystal_hybridswap/param.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..a2d7f5b8a6ba
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/param.c
 @@ -0,0 +1,148 @@
@@ -8504,7 +8500,7 @@ index 0000000..0000001
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/pressure.c b/drivers/crystalfrostwork/crystal_hybridswap/pressure.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..95c392713b56
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/pressure.c
 @@ -0,0 +1,224 @@
@@ -8734,10 +8730,10 @@ index 0000000..0000001
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/DESIGN.md b/drivers/crystalfrostwork/crystal_hybridswap/sddc/DESIGN.md
 new file mode 100644
-index 0000000..0000001
+index 000000000000..a9c9bcf80f1e
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/DESIGN.md
-@@ -0,0 +1,511 @@
+@@ -0,0 +1,518 @@
 +# Crystal SDDC Design
 +
 +## 1. Scope
@@ -8779,21 +8775,26 @@ index 0000000..0000001
 +4 KiB page when ordinary compression did not reduce its size. SDDC compares
 +and delta-compresses these ordinary streams, not decompressed page contents.
 +
-+Every logical slot has an 8-byte `mutation_seq`, advanced by the ordinary
-+store/free lifecycle. The sequence remains dense because ordinary slots need
-+the same ABA protection as managed slots. All other SDDC state is sparse: an
-+XArray node exists only while the slot is `REF`, `ALIAS`, or `DELTA`. That node
-+contains the reference cookie, `accounted_size`, `saved_size`, and kind. A
-+normal `NONE` slot therefore consumes no managed-state node. In-place SDDC
-+transitions retain the mutation sequence and are additionally identified by
-+their kind and reference cookie.
++On arm64 with 4 KiB pages the 32-byte zram entry holds a handle/element,
++flags, a tagged `sddc_object` word and a 24-bit device-local memcg key
++alongside a 40-bit timestamp. The key resolves to an existing statistics
++entry containing the full 64-bit cgroup ID until reset. While PREFETCHED is
++set, the timestamp counts jiffies for TTL. Otherwise it records last access
++in boot milliseconds. Clear PREFETCHED before recording an access.
 +
-+State-node allocation and XArray reservation happen before a slot lock is
-+taken. Publication consumes that reservation without sleeping and precedes
-+the representation change. Allocation or reservation failure abandons only
-+the opportunistic conversion; it never fails the ordinary zram store. If the
-+manager's fixed metadata cannot be allocated at device initialization, zram
-+continues with ordinary LZ4KD compression and no SDDC manager.
++Flags bits 0..12 hold object size, 13..22 hold page flags and priority,
++23..35 hold target size, and 36..63 hold the generation. Each free or
++replacement advances the generation once, skipping zero. It repeats after
++2^28 - 1 advances. Source promotion and target conversion retain it. The
++object word stores an aligned ref pointer, kind in bits 0..1 and native
++writeback in bit 2. Zero is empty. The isolated value 4 (null pointer,
++NONE) reserves an ordinary slot under its bit lock. A reservation is hidden
++from reads and writeback snapshots. No allocation is needed to reserve.
++Snapshots compare the generation and object word before checking the live
++reference cookie and sizes. Never dereference a saved word after unlocking.
++The immutable reference carries the REF/ALIAS page hash. DELTA carries its
++own hash. Resident accounting uses the low size bits and derives savings as
++target minus resident size for ALIAS and DELTA.
 +
 +The reservation owner also retains the target/source mutation sequence for its
 +abort path. A concurrent free/store leaves the reservation in place and bumps
@@ -8833,18 +8834,19 @@ index 0000000..0000001
 +
 +## 3. Delta Wire Format
 +
-+Only a resident `DELTA` slot stores the SDDC wire format. All integer fields
-+are little-endian:
++DELTA v2 has a 24-byte header for resident and native ZMS objects. All
++integer fields are little-endian:
 +
 +| Offset | Size | Field | Validation |
 +|---:|---:|---|---|
 +| 0 | 4 | `magic` | `0x43444453` (`SDDC` in memory on little-endian systems) |
-+| 4 | 2 | `version` | `1` |
++| 4 | 2 | `version` | `2` |
 +| 6 | 2 | `header_size` | Current header size, 24 bytes |
 +| 8 | 4 | `ref_id` | Must match the pinned reference cookie |
 +| 12 | 4 | `ref_generation` | Must match the pinned reference cookie |
-+| 16 | 4 | `ref_size` | Must equal the immutable reference stream size |
-+| 20 | 4 | `target_size` | Restored ordinary stream size, in `1..PAGE_SIZE` |
++| 16 | 2 | `ref_size` | Must equal the immutable reference stream size |
++| 18 | 2 | `target_size` | Restored ordinary stream size, in `16..PAGE_SIZE` |
++| 20 | 4 | `page_hash` | Restored page diagnostic hash, zero when unavailable |
 +| 24 | variable | LZ4KD delta payload | Occupies the remainder and must pass codec validation |
 +
 +The complete wire object must be larger than the header and no larger than a
@@ -8856,7 +8858,7 @@ index 0000000..0000001
 +Without native SDDC writeback, the slot is flattened back to its ordinary
 +compressed stream or raw page before entering ZMS. With native writeback, a
 +validated `DELTA` wire object is stored unchanged, while `ALIAS` is represented
-+by a compact 16-byte header. The matching sparse writeback state pins the same
++by a compact 16-byte header. The tagged native slot pins the same
 +resident reference for the lifetime of either native object. The reference
 +graph is not persisted across device reset or reinitialization.
 +
@@ -8914,12 +8916,12 @@ index 0000000..0000001
 +different object. The mutation sequence and complete identity remain the
 +authoritative check at every later candidate lookup.
 +
-+There are 65536 exact buckets and 65536 sample buckets, each with eight
++There are 131072 exact buckets and 131072 sample buckets, each with eight
 +ways. Observation admission starts above 256 bytes. Such streams, including
 +raw `PAGE_SIZE` streams, enter both the exact index and the head/tail sample
 +buckets; shorter streams are kept out of the asynchronous index path.
-+An index cell stores a slot index only; the dense per-slot mutation sequence is
-+checked separately and the cell does not own the slot. Cells are
++An index cell stores a slot or reference ID, a sample side, type and hash tag.
++It owns neither the slot nor the reference. Cells are
 +not synchronously removed when a slot changes. Every later use revalidates the
 +mutation sequence and complete slot identity, making stale cells harmless.
 +The replacement score follows Huawei's high-yield heuristic: lower-reference
@@ -8966,6 +8968,7 @@ index 0000000..0000001
 +- the codec output fits the resulting limit;
 +- the complete wire object maps to a strictly smaller zsmalloc size class
 +  than the old target object;
++- the proof decodes to exactly the original target bytes and length;
 +- zsmalloc allocation succeeds; and
 +- the device memory limit remains satisfied after allocation.
 +
@@ -9027,22 +9030,21 @@ index 0000000..0000001
 +### 6.2 ZMS writeback
 +
 +Writeback snapshots both normal zram identity and SDDC identity
-+`{mutation_seq, kind, ref cookie}` while claiming `ZRAM_UNDER_WB`. When native
++`{gen, object, ref cookie, sizes}` while claiming `ZRAM_UNDER_WB`. When native
 +writeback is unavailable, a managed slot is flattened outside the slot lock
 +to its ordinary stream; writeback does not decompress that stream to the
 +original page.  When
 +`CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_ZMS_NATIVE` is enabled, a `DELTA` or `ALIAS`
 +slot instead copies its validated wire object to ZMS unchanged.  The immutable
-+reference stays in the resident SDDC reference table and a separate sparse
-+`wb_states` entry owns the temporary reference pin until the ZMS handle is
-+freed.
++reference stays resident. Capture owns a temporary pin until a successful
++commit transfers it to the native tagged slot, or abort drops it.
 +
 +Before replacing the resident slot with a ZMS handle, writeback rechecks the
 +normal handle, size, flags, memcg ID, and the complete SDDC snapshot. A
 +mismatch discards the stale ZMS object and leaves the current slot intact. On
 +success, normal slot free drops the resident SDDC owner.  Native commit then
-+records the post-transition mutation and reference cookie in `wb_states`; the
-+ZMS entry's size is the native wire size.  Flattened entries record the
++installs the tagged reference and target size under the same lock. The
++ZMS entry's size is the native wire size. Flattened entries record the
 +ordinary size and compressor priority.  A `PAGE_SIZE` ordinary stream restores
 +the normal `ZRAM_HUGE` state.
 +
@@ -9097,9 +9099,7 @@ index 0000000..0000001
 +| `sddc_lifecycle_lock` | Create, quiesce, reset, and destroy serialization | Outermost lifecycle serialization. |
 +| `sddc_lock` | Manager pointer, admission, and `stopping` transition | Held only briefly; never held while flushing or waiting. |
 +| `init_lock` | zram table, compressors, and initialized-device lifetime | Observation work holds read; reset takes write only after admission drains. |
-+| slot bit lock | zram entry and matching per-slot SDDC record | Required for identity capture, validation, representation commit, and free. |
-+| slot-state XArray lock | Sparse managed-state publication and removal | Taken briefly below the matching slot lock; never used to acquire a slot lock. |
-+| wb-state XArray lock | Sparse native-ZMS state reservation, publication, and removal | Reservation is installed before capture; publication consumes only that reservation and is performed below the slot lock. |
++| slot bit lock | zram fields and tagged reference owner | Required for reservation, snapshot, validation, commit and free. |
 +| reference XArray lock | Cookie lookup, publication, pin, erase, and refcount-to-zero | May be taken below a slot lock; no path takes a slot lock while holding it. |
 +| `memcg_stats_lock` | Per-memcg cached accounting | May be taken below a slot lock during representation accounting. |
 +| `index_lock` | Exact/sample bucket cells | Candidate lookup releases it before blocking on a slot; final index publication may take it below the validated target slot lock. Replacement scoring uses only a non-blocking slot trylock. |
@@ -9108,10 +9108,9 @@ index 0000000..0000001
 +
 +Every operation that can retain a manager pointer beyond the caller's
 +`init_lock`/slot critical section obtains an `active_ops` token through
-+`sddc_lock`. A native writeback capture keeps that token, its reservation, and
-+one reference pin until ZMS store commit or abort; publication transfers the
-+reservation and the pin to `wb_states`, while `finish` releases the manager
-+token after the slot transition is complete. The short slot-locked integration
++`sddc_lock`. A native writeback capture keeps that token and one reference
++pin until ZMS store commit or abort. Release drops any untransferred pin
++and the manager token. The short slot-locked integration
 +helpers instead rely on that caller-owned device lifetime protection. Setting
 +`stopping` prevents new tokens. Observation submission keeps separate producer
 +and worker tokens so completion of one cannot expose manager or statistics
@@ -9119,7 +9118,7 @@ index 0000000..0000001
 +wakeup while holding `active_lock`; teardown takes that lock after the wait
 +condition becomes true, which closes the last-put versus manager-free window.
 +
-+Slot `mutation_seq`, full job-key validation, writeback SDDC snapshots, and
++Slot `gen`, full job-key validation, writeback SDDC snapshots, and
 +reference generations address different ABA domains and must all remain in
 +place:
 +
@@ -9235,6 +9234,10 @@ index 0000000..0000001
 +| `decode_failures` | count | Resident read or flatten restoration failures. |
 +| `flatten_failures` | count | Non-`EAGAIN` failures while preparing an ordinary stream for writeback. |
 +| `limit_rejects` | count | Delta allocations rejected by zram's memory limit. |
++| `integrity_checks` | count | Full pages compared with the stored diagnostic hash. |
++| `integrity_failures` | count | Mismatches after decompression. |
++| `integrity_skipped` | count | Restores without a usable page hash. |
++| `integrity_hash_failures` | count | Page hash preparation failures. |
 +
 +Attempts, hits, cumulative totals, and failures reset when the zram device is
 +reset and its manager is destroyed. Current gauges fall as slots and
@@ -9251,13 +9254,14 @@ index 0000000..0000001
 +writeback snapshot invariants described above.
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..8c4f95475c1d
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
-@@ -0,0 +1,5112 @@
+@@ -0,0 +1,4317 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <linux/atomic.h>
++#include <linux/bitfield.h>
 +#include <linux/bitmap.h>
 +#include <linux/blkdev.h>
 +#include <linux/byteorder/generic.h>
@@ -9305,7 +9309,8 @@ index 0000000..0000001
 +#define CRYSTAL_SDDC_DELTA_MAGIC	0x43444453U
 +#define CRYSTAL_SDDC_ALIAS_MAGIC	0x41444453U
 +#define CRYSTAL_SDDC_ALIAS_V2_MAGIC	0x32414453U
-+#define CRYSTAL_SDDC_DELTA_VERSION	1
++#define CRYSTAL_SDDC_DELTA_VERSION	2
++#define CRYSTAL_SDDC_ALIAS_V1_VERSION	1
 +#define CRYSTAL_SDDC_ALIAS_V2_VERSION	2
 +#define CRYSTAL_SDDC_ALIAS_SIZE_BITS	13
 +#define CRYSTAL_SDDC_ALIAS_SIZE_MASK	((1U << CRYSTAL_SDDC_ALIAS_SIZE_BITS) - 1)
@@ -9327,30 +9332,15 @@ index 0000000..0000001
 +	CRYSTAL_SDDC_SAMPLE_TAIL = BIT(1),
 +};
 +
-+struct crystal_sddc_ref;
++/* Only the slot lock may publish, consume or dereference a tagged word. */
++#define SDDC_KIND_MASK	GENMASK(1, 0)
++#define SDDC_NATIVE	BIT(2)
++#define SDDC_TAG_MASK	(SDDC_NATIVE | SDDC_KIND_MASK)
++/* A null pointer with no kind never denotes a native object. */
++#define SDDC_RESERVED	BIT(2)
 +
-+struct crystal_sddc_slot_state {
-+	struct crystal_sddc_cookie ref;
-+	/*
-+	 * The slot state owns one resident reference for as long as the state is
-+	 * installed.  Readers already hold the zram slot lock when they observe
-+	 * this pointer, so they can pin the current reference directly instead of
-+	 * taking the global refs XArray lock to rediscover it by cookie.  This
-+	 * mirrors Huawei's proxy-table read path: the current slot/proxy identity
-+	 * owns the backing object lifetime, and the read path only takes a
-+	 * temporary refcount pin before dropping the slot lock.
-+	 */
-+	struct crystal_sddc_ref *ref_obj;
-+	u16 accounted_size;
-+	u16 saved_size;
-+	u16 ref_size;
-+	u16 target_size;
-+	u32 page_hash;
-+	u8 kind;
-+};
-+
-+static_assert(PAGE_SIZE <= U16_MAX);
-+static_assert(sizeof(struct crystal_sddc_slot_state) <= 32);
++static_assert(CRYSTAL_SDDC_DELTA <= SDDC_KIND_MASK);
++static_assert(PAGE_SIZE <= (ZRAM_SDDC_TARGET_MASK >> 23));
 +
 +struct crystal_sddc_delta_header {
 +	__le32 magic;
@@ -9358,9 +9348,20 @@ index 0000000..0000001
 +	__le16 header_size;
 +	__le32 ref_id;
 +	__le32 ref_generation;
-+	__le32 ref_size;
-+	__le32 target_size;
++	union {
++		struct {
++			__le16 ref_size;
++			__le16 target_size;
++			__le32 page_hash;
++		};
++		struct {
++			__le32 alias_ref_size;
++			__le32 alias_target_size;
++		};
++	};
 +};
++
++static_assert(sizeof(struct crystal_sddc_delta_header) == 24);
 +
 +struct crystal_sddc_alias_header_v2 {
 +	__le32 magic;
@@ -9469,34 +9470,16 @@ index 0000000..0000001
 +	struct crystal_sddc *sddc;
 +	refcount_t refs;
 +	struct crystal_sddc_cookie cookie;
++	u8 prio;
 +	unsigned long handle;
 +	u64 memcg_id;
 +	u32 size;
-+	u8 prio;
-+};
-+
-+/*
-+ * Native ZMS DELTA/ALIAS objects keep their immutable reference resident.
-+ * Keep this owner state separate from resident slot_states so removing the
-+ * slot representation cannot drop the backend dependency prematurely.
-+ */
-+struct crystal_sddc_wb_state {
-+	u64 mutation_seq;
-+	struct crystal_sddc_cookie ref;
-+	struct crystal_sddc_ref *ref_obj;
-+	u32 ref_size;
-+	u32 target_size;
-+	u32 wire_size;
 +	u32 page_hash;
-+	u8 kind;
-+	bool accounted;
 +};
 +
++static_assert(__alignof__(struct crystal_sddc_ref) >= 8);
 +struct crystal_sddc {
 +	struct zram *zram;
-+	u64 *mutation_seq;
-+	struct xarray slot_states;
-+	struct xarray wb_states;
 +	struct crystal_sddc_bucket *exact_index;
 +	struct crystal_sddc_bucket *sample_index;
 +	struct workqueue_struct *workqueue;
@@ -9523,7 +9506,6 @@ index 0000000..0000001
 +
 +struct crystal_sddc_source {
 +	struct crystal_sddc_job_key key;
-+	struct crystal_sddc_cookie cookie;
 +	struct crystal_sddc_ref *ref;
 +	bool ordinary;
 +};
@@ -9582,13 +9564,6 @@ index 0000000..0000001
 +	return a->id == b->id && a->generation == b->generation;
 +}
 +
-+static bool crystal_sddc_managed_kind(u8 kind)
-+{
-+	return kind == CRYSTAL_SDDC_REF ||
-+		kind == CRYSTAL_SDDC_ALIAS ||
-+		kind == CRYSTAL_SDDC_DELTA;
-+}
-+
 +static bool crystal_sddc_ref_cookie_valid(
 +		const struct crystal_sddc_cookie *cookie)
 +{
@@ -9605,26 +9580,6 @@ index 0000000..0000001
 +		ref->handle && ref->size >= CRYSTAL_SDDC_SAMPLE_SIZE &&
 +		ref->size <= PAGE_SIZE && ref->prio < ZRAM_MAX_COMPS &&
 +		refcount_read(&ref->refs);
-+}
-+
-+static bool crystal_sddc_size_fits_state(u32 size)
-+{
-+	return size <= PAGE_SIZE;
-+}
-+
-+static u16 crystal_sddc_state_size(u32 size)
-+{
-+	WARN_ON_ONCE(!crystal_sddc_size_fits_state(size));
-+	return (u16)size;
-+}
-+
-+static bool crystal_sddc_state_sizes_fit(u32 accounted_size, u32 saved_size,
-+		u32 ref_size, u32 target_size)
-+{
-+	return crystal_sddc_size_fits_state(accounted_size) &&
-+		crystal_sddc_size_fits_state(saved_size) &&
-+		crystal_sddc_size_fits_state(ref_size) &&
-+		crystal_sddc_size_fits_state(target_size);
 +}
 +
 +static bool crystal_sddc_ref_valid_for_kind(struct crystal_sddc *sddc,
@@ -9648,54 +9603,93 @@ index 0000000..0000001
 +	}
 +}
 +
-+static bool crystal_sddc_slot_state_storage_valid_locked(
-+		struct crystal_sddc *sddc, u32 index,
-+		const struct crystal_sddc_slot_state *state)
++static u32 crystal_sddc_gen(const struct zram_table_entry *slot)
 +{
-+	struct zram *zram;
-+	size_t object_size;
-+
-+	if (!sddc || !state || index >= sddc->nr_slots ||
-+	    !crystal_sddc_managed_kind(state->kind) ||
-+	    !state->ref_obj ||
-+	    !crystal_sddc_ref_cookie_valid(&state->ref) ||
-+	    state->accounted_size > PAGE_SIZE || state->saved_size > PAGE_SIZE ||
-+	    state->ref_size < CRYSTAL_SDDC_SAMPLE_SIZE ||
-+	    state->ref_size > PAGE_SIZE ||
-+	    state->target_size < CRYSTAL_SDDC_SAMPLE_SIZE ||
-+	    state->target_size > PAGE_SIZE)
-+		return false;
-+	if (!crystal_sddc_ref_valid_for_kind(sddc, state->ref_obj,
-+			state->kind) ||
-+	    !crystal_sddc_cookie_equal(&state->ref_obj->cookie, &state->ref) ||
-+	    state->ref_obj->size != state->ref_size)
-+		return false;
-+
-+	zram = sddc->zram;
-+	if (!zram || !READ_ONCE(zram->table) ||
-+	    crystal_sddc_test_flag(zram, index, ZRAM_SAME))
-+		return false;
-+
-+	object_size = crystal_sddc_obj_size(zram, index);
-+	switch (state->kind) {
-+	case CRYSTAL_SDDC_REF:
-+		return !zram->table[index].handle && !object_size &&
-+			!state->accounted_size && !state->saved_size &&
-+			state->target_size == state->ref_size;
-+	case CRYSTAL_SDDC_ALIAS:
-+		return !zram->table[index].handle && !object_size &&
-+			!state->accounted_size &&
-+			state->target_size == state->ref_size;
-+	case CRYSTAL_SDDC_DELTA:
-+		return zram->table[index].handle &&
-+			object_size > sizeof(struct crystal_sddc_delta_header) &&
-+			object_size <= PAGE_SIZE &&
-+			state->accounted_size == object_size;
-+	default:
-+		return false;
-+	}
++	return FIELD_GET(ZRAM_SDDC_GEN_MASK, slot->flags);
 +}
 +
++static u32 crystal_sddc_target_size(const struct zram_table_entry *slot)
++{
++	return FIELD_GET(ZRAM_SDDC_TARGET_MASK, slot->flags);
++}
++
++static void crystal_sddc_mutation_advance_locked(struct zram_table_entry *slot)
++{
++	u32 gen = (crystal_sddc_gen(slot) + 1) & FIELD_MAX(ZRAM_SDDC_GEN_MASK);
++
++	slot->flags = (slot->flags & ~ZRAM_SDDC_GEN_MASK) |
++		FIELD_PREP(ZRAM_SDDC_GEN_MASK, gen ?: 1);
++}
++
++static struct crystal_sddc_ref *crystal_sddc_object_ref(unsigned long object)
++{
++	return (struct crystal_sddc_ref *)(object & ~SDDC_TAG_MASK);
++}
++
++static unsigned long crystal_sddc_object_word(struct crystal_sddc_ref *ref,
++		enum crystal_sddc_kind kind, bool native)
++{
++	return (unsigned long)ref | kind | (native ? SDDC_NATIVE : 0);
++}
++
++static void crystal_sddc_set_object(struct zram_table_entry *slot,
++		unsigned long object, u32 target_size)
++{
++	slot->flags = (slot->flags & ~ZRAM_SDDC_TARGET_MASK) |
++		FIELD_PREP(ZRAM_SDDC_TARGET_MASK, target_size);
++	slot->sddc_object = object;
++}
++
++static bool crystal_sddc_resident(unsigned long object)
++{
++	return (object & SDDC_KIND_MASK) && !(object & SDDC_NATIVE);
++}
++
++/* A reservation hides only conversion candidates, never ordinary data. */
++static unsigned long crystal_sddc_identity(const struct zram_table_entry *slot)
++{
++	return slot->sddc_object == SDDC_RESERVED ? 0 : slot->sddc_object;
++}
++
++static bool crystal_sddc_dup_matches(const struct zram_table_entry *slot,
++		const struct crystal_sddc_snapshot *snapshot)
++{
++	return crystal_sddc_gen(slot) == snapshot->gen &&
++		crystal_sddc_identity(slot) == snapshot->object;
++}
++
++static bool crystal_sddc_storage_valid_locked(struct crystal_sddc *sddc,
++		u32 index, enum crystal_sddc_kind kind)
++{
++	struct zram *zram = sddc->zram;
++	struct zram_table_entry *slot = &zram->table[index];
++	unsigned long object = slot->sddc_object;
++	struct crystal_sddc_ref *ref = crystal_sddc_object_ref(object);
++	u32 size = crystal_sddc_obj_size(zram, index);
++	u32 target = crystal_sddc_target_size(slot);
++
++	if (!crystal_sddc_resident(object) || (object & SDDC_KIND_MASK) != kind ||
++	    !crystal_sddc_ref_valid_for_kind(sddc, ref, kind) ||
++	    target < CRYSTAL_SDDC_SAMPLE_SIZE || target > PAGE_SIZE ||
++	    (slot->flags & (BIT(ZRAM_SAME) | BIT(ZRAM_WB))))
++		return false;
++	if (kind == CRYSTAL_SDDC_DELTA)
++		return slot->handle && size > sizeof(struct crystal_sddc_delta_header) &&
++			size < target;
++	return !slot->handle && !size && target == ref->size;
++}
++
++static struct crystal_sddc_ref *
++crystal_sddc_resident_pin_locked(struct crystal_sddc *sddc, u32 index,
++		enum crystal_sddc_kind kind)
++{
++	struct crystal_sddc_ref *ref;
++
++	if (!crystal_sddc_storage_valid_locked(sddc, index, kind))
++		return NULL;
++	ref = crystal_sddc_object_ref(sddc->zram->table[index].sddc_object);
++	return refcount_inc_not_zero(&ref->refs) ? ref : NULL;
++}
 +static bool crystal_sddc_target_storage_valid(enum crystal_sddc_kind kind,
 +		unsigned long handle, u32 size)
 +{
@@ -9708,88 +9702,6 @@ index 0000000..0000001
 +	default:
 +		return false;
 +	}
-+}
-+
-+/* The caller holds the corresponding zram slot lock. */
-+static struct crystal_sddc_slot_state *
-+crystal_sddc_state_load_locked(struct crystal_sddc *sddc, u32 index)
-+{
-+	struct crystal_sddc_slot_state *state;
-+
-+	state = xa_load(&sddc->slot_states, index);
-+	if (!state || xa_is_err(state) || xa_is_zero(state))
-+		return NULL;
-+	return state;
-+}
-+
-+/* Unlike xa_load(), this preserves XA_ZERO_ENTRY so a slot free cannot
-+ * accidentally consume a reservation belonging to an in-flight conversion. */
-+static void *crystal_sddc_state_load_raw(struct crystal_sddc *sddc,
-+		u32 index)
-+{
-+	XA_STATE(xas, &sddc->slot_states, index);
-+	unsigned long flags;
-+	void *entry;
-+
-+	xa_lock_irqsave(&sddc->slot_states, flags);
-+	entry = xas_load(&xas);
-+	xa_unlock_irqrestore(&sddc->slot_states, flags);
-+	return entry;
-+}
-+
-+static void *crystal_sddc_xa_erase_if(struct xarray *xa,
-+		unsigned long index, void *expected);
-+
-+static void *crystal_sddc_wb_state_load_raw(struct crystal_sddc *sddc,
-+		u32 index)
-+{
-+	XA_STATE(xas, &sddc->wb_states, index);
-+	unsigned long flags;
-+	void *entry;
-+
-+	xa_lock_irqsave(&sddc->wb_states, flags);
-+	entry = xas_load(&xas);
-+	xa_unlock_irqrestore(&sddc->wb_states, flags);
-+	return entry;
-+}
-+
-+static bool crystal_sddc_wb_state_install_locked(struct crystal_sddc *sddc,
-+		u32 index, struct crystal_sddc_wb_state *state)
-+{
-+	XA_STATE(xas, &sddc->wb_states, index);
-+	unsigned long flags;
-+	bool installed = false;
-+
-+	xa_lock_irqsave(&sddc->wb_states, flags);
-+	if (xas_load(&xas) == XA_ZERO_ENTRY) {
-+		xas_store(&xas, state);
-+		installed = !xas_error(&xas);
-+	}
-+	xa_unlock_irqrestore(&sddc->wb_states, flags);
-+	return installed;
-+}
-+
-+static void *crystal_sddc_wb_state_erase_locked(struct crystal_sddc *sddc,
-+		u32 index)
-+{
-+	XA_STATE(xas, &sddc->wb_states, index);
-+	unsigned long flags;
-+	void *entry;
-+	void *removed = NULL;
-+
-+	/*
-+	 * The slot lock serializes the zram transition; keep the XArray
-+	 * comparison and erase atomic so a late reservation cannot be consumed.
-+	 */
-+	xa_lock_irqsave(&sddc->wb_states, flags);
-+	entry = xas_load(&xas);
-+	if (entry && entry != XA_ZERO_ENTRY && !xa_is_err(entry)) {
-+		xas_store(&xas, NULL);
-+		if (!xas_error(&xas))
-+			removed = entry;
-+	}
-+	xa_unlock_irqrestore(&sddc->wb_states, flags);
-+	return removed;
 +}
 +
 +/*
@@ -9814,133 +9726,46 @@ index 0000000..0000001
 +	return released;
 +}
 +
-+/* Remove an XArray entry only if it is still the value observed by the
-+ * caller.  Slot locks do not cover the reservation abort path, so a plain
-+ * xa_erase() after a raw load could otherwise remove a newer state owner. */
-+static void *crystal_sddc_xa_erase_if(struct xarray *xa,
-+		unsigned long index, void *expected)
-+{
-+	XA_STATE(xas, xa, index);
-+	unsigned long flags;
-+	void *removed = NULL;
++static bool crystal_sddc_job_matches_locked(struct crystal_sddc *sddc,
++		const struct crystal_sddc_job_key *key, bool own_reservation);
 +
-+	if (!expected)
-+		return NULL;
-+
-+	xa_lock_irqsave(xa, flags);
-+	if (xas_load(&xas) == expected) {
-+		xas_store(&xas, NULL);
-+		if (!xas_error(&xas))
-+			removed = expected;
-+	}
-+	xa_unlock_irqrestore(xa, flags);
-+
-+	return removed;
-+}
-+
-+static struct crystal_sddc_slot_state *
-+crystal_sddc_state_prepare(struct crystal_sddc *sddc, u32 index)
-+{
-+	struct crystal_sddc_slot_state *state;
-+	int ret;
-+
-+	state = kzalloc(sizeof(*state), GFP_NOIO | __GFP_NOWARN);
-+	if (!state)
-+		return NULL;
-+
-+	/* xa_insert(NULL) conditionally creates XA_ZERO_ENTRY and reports
-+	 * -EBUSY if another state or reservation already owns this slot. */
-+	ret = xa_insert(&sddc->slot_states, index, NULL,
-+			GFP_NOIO | __GFP_NOWARN);
-+	if (ret) {
-+		kfree(state);
-+		return NULL;
-+	}
-+
-+	return state;
-+}
-+
-+static bool crystal_sddc_state_identity_changed(
-+		struct crystal_sddc *sddc, u32 index, u64 mutation_seq)
++static bool crystal_sddc_state_prepare(struct crystal_sddc *sddc,
++		const struct crystal_sddc_job_key *key)
 +{
 +	struct zram *zram = sddc->zram;
-+	bool changed;
++	bool reserved;
 +
-+	if (!zram || !READ_ONCE(zram->table) || index >= sddc->nr_slots)
++	if (key->index >= sddc->nr_slots)
 +		return false;
-+
-+	crystal_sddc_slot_lock(zram, index);
-+	changed = sddc->mutation_seq[index] != mutation_seq;
-+	crystal_sddc_slot_unlock(zram, index);
-+	return changed;
++	crystal_sddc_slot_lock(zram, key->index);
++	reserved = crystal_sddc_job_matches_locked(sddc, key, false);
++	if (reserved)
++		zram->table[key->index].sddc_object = SDDC_RESERVED;
++	crystal_sddc_slot_unlock(zram, key->index);
++	return reserved;
 +}
 +
-+static void crystal_sddc_state_abort(struct crystal_sddc *sddc, u32 index,
-+		u64 mutation_seq, struct crystal_sddc_slot_state *state)
++/* Free/store preserves the token. Only this owner may consume or abort it. */
++static void crystal_sddc_state_abort(struct crystal_sddc *sddc,
++		const struct crystal_sddc_job_key *key, bool *reserved)
 +{
-+	void *entry;
++	struct zram *zram = sddc->zram;
++	struct zram_table_entry *slot;
++	bool retry = false;
 +
-+	if (!state)
++	if (!*reserved)
 +		return;
-+
-+	/* A failed publication leaves the reservation in place.  Do not erase a
-+	 * state node (or a newer owner's reservation) if the caller is late. */
-+	if (crystal_sddc_xa_release_reservation(&sddc->slot_states, index)) {
-+		/* A rewrite can observe our reservation and therefore cannot enqueue
-+		 * its latest key.  Requeue only when the identity actually changed;
-+		 * ordinary conversion rejection must not create a retry loop. */
-+		bool identity_changed = crystal_sddc_state_identity_changed(sddc,
-+				index, mutation_seq);
-+
-+		kfree(state);
-+		if (identity_changed && sddc->workqueue)
-+			crystal_sddc_requeue_observation(sddc->zram, index);
-+		return;
++	*reserved = false;
++	slot = &zram->table[key->index];
++	crystal_sddc_slot_lock(zram, key->index);
++	if (slot->sddc_object == SDDC_RESERVED) {
++		slot->sddc_object = 0;
++		retry = crystal_sddc_gen(slot) != key->gen;
 +	}
-+
-+	entry = crystal_sddc_state_load_raw(sddc, index);
-+	if (entry == state) {
-+		/* The caller must not abort a published value.  Keeping it alive is
-+		 * safer than freeing memory still reachable from the XArray. */
-+		WARN_ON_ONCE(1);
-+		return;
-+	}
-+	/* A different owner may have won the slot after our reservation was
-+	 * removed.  Our private object was never published and can be freed. */
-+	if (entry && entry != XA_ZERO_ENTRY)
-+		WARN_ON_ONCE(1);
-+	kfree(state);
++	crystal_sddc_slot_unlock(zram, key->index);
++	if (retry && sddc->workqueue)
++		crystal_sddc_requeue_observation(zram, key->index);
 +}
-+
-+/* A prior xa_insert(NULL) makes this non-allocating under the slot lock. */
-+static bool crystal_sddc_state_install_locked(struct crystal_sddc *sddc,
-+		u32 index, struct crystal_sddc_slot_state *state)
-+{
-+	XA_STATE(xas, &sddc->slot_states, index);
-+	unsigned long flags;
-+	bool installed = false;
-+
-+	if (WARN_ON_ONCE(!state))
-+		return false;
-+
-+	/* Consume only our reservation; never overwrite a concurrent node. */
-+	xa_lock_irqsave(&sddc->slot_states, flags);
-+	if (xas_load(&xas) == XA_ZERO_ENTRY) {
-+		xas_store(&xas, state);
-+		installed = !xas_error(&xas);
-+	}
-+	xa_unlock_irqrestore(&sddc->slot_states, flags);
-+
-+	return installed;
-+}
-+
-+static void crystal_sddc_mutation_advance_locked(struct crystal_sddc *sddc,
-+		u32 index)
-+{
-+	if (!++sddc->mutation_seq[index])
-+		sddc->mutation_seq[index]++;
-+}
-+
 +static struct crystal_sddc *crystal_sddc_manager_get(struct zram *zram)
 +{
 +	struct crystal_sddc *sddc;
@@ -10063,7 +9888,7 @@ index 0000000..0000001
 +}
 +
 +static void crystal_sddc_check_page_hash(struct crystal_sddc *sddc,
-+		u32 index, u64 mutation_seq, const struct crystal_sddc_ref *ref,
++		u32 index, u32 gen, const struct crystal_sddc_ref *ref,
 +		enum crystal_sddc_kind kind, u32 ref_size, u32 target_size,
 +		u32 wire_size, u32 expected_hash, const void *page_data,
 +		const char *path)
@@ -10084,11 +9909,11 @@ index 0000000..0000001
 +
 +	atomic64_inc(&sddc->stats.integrity_failures);
 +	chs_log_ratelimited(CHS_LOG_ERR,
-+		"sddc_integrity mismatch path=%s dev=%s index=%u kind=%u ref=%u:%u ref_size=%u target_size=%u wire_size=%u mutation_seq=%llu expected_hash=0x%08x actual_hash=0x%08x ref_refs=%u\n",
++		"sddc_integrity mismatch path=%s dev=%s index=%u kind=%u ref=%u:%u ref_size=%u target_size=%u wire_size=%u gen=%u expected_hash=0x%08x actual_hash=0x%08x ref_refs=%u\n",
 +		path ? path : "unknown", crystal_sddc_native_wb_disk_name(sddc),
 +		index, kind, ref ? ref->cookie.id : 0,
 +		ref ? ref->cookie.generation : 0, ref_size, target_size,
-+		wire_size, mutation_seq, expected_hash, actual_hash,
++		wire_size, gen, expected_hash, actual_hash,
 +		ref ? refcount_read(&ref->refs) : 0);
 +}
 +
@@ -10266,58 +10091,6 @@ index 0000000..0000001
 +	return ref;
 +}
 +
-+static struct crystal_sddc_ref *
-+crystal_sddc_slot_state_pin_ref_locked(struct crystal_sddc *sddc,
-+		const struct crystal_sddc_slot_state *state, u8 kind)
-+{
-+	struct crystal_sddc_ref *ref;
-+
-+	if (!state || state->kind != kind ||
-+	    !crystal_sddc_ref_cookie_valid(&state->ref) ||
-+	    state->ref_size < CRYSTAL_SDDC_SAMPLE_SIZE ||
-+	    state->ref_size > PAGE_SIZE ||
-+	    state->target_size < CRYSTAL_SDDC_SAMPLE_SIZE ||
-+	    state->target_size > PAGE_SIZE)
-+		return NULL;
-+
-+	ref = state->ref_obj;
-+	if (!crystal_sddc_ref_valid_for_kind(sddc, ref, kind) ||
-+	    !crystal_sddc_cookie_equal(&ref->cookie, &state->ref) ||
-+	    ref->size != state->ref_size ||
-+	    ((kind == CRYSTAL_SDDC_REF || kind == CRYSTAL_SDDC_ALIAS) &&
-+	     state->target_size != state->ref_size) ||
-+	    !refcount_inc_not_zero(&ref->refs))
-+		return NULL;
-+
-+	return ref;
-+}
-+
-+static struct crystal_sddc_ref *
-+crystal_sddc_wb_state_pin_ref_locked(struct crystal_sddc *sddc,
-+		const struct crystal_sddc_wb_state *state, u8 kind)
-+{
-+	struct crystal_sddc_ref *ref;
-+
-+	if (!state || state->kind != kind ||
-+	    !crystal_sddc_ref_cookie_valid(&state->ref) ||
-+	    state->ref_size < CRYSTAL_SDDC_SAMPLE_SIZE ||
-+	    state->ref_size > PAGE_SIZE ||
-+	    state->target_size < CRYSTAL_SDDC_SAMPLE_SIZE ||
-+	    state->target_size > PAGE_SIZE)
-+		return NULL;
-+
-+	ref = state->ref_obj;
-+	if (!crystal_sddc_ref_valid_for_kind(sddc, ref, kind) ||
-+	    !crystal_sddc_cookie_equal(&ref->cookie, &state->ref) ||
-+	    ref->size != state->ref_size ||
-+	    ((kind == CRYSTAL_SDDC_ALIAS || kind == CRYSTAL_SDDC_REF) &&
-+	     state->target_size != state->ref_size) ||
-+	    !refcount_inc_not_zero(&ref->refs))
-+		return NULL;
-+
-+	return ref;
-+}
-+
 +static void crystal_sddc_ref_put(struct crystal_sddc_ref *ref)
 +{
 +	struct crystal_sddc *sddc;
@@ -10351,54 +10124,6 @@ index 0000000..0000001
 +	return count ? count - 1 : 0;
 +}
 +
-+static void crystal_sddc_ref_drop_cookie(struct crystal_sddc *sddc,
-+		const struct crystal_sddc_cookie *cookie)
-+{
-+	struct crystal_sddc_ref *ref;
-+	unsigned long flags;
-+	bool dead = false;
-+
-+	if (WARN_ON_ONCE(!sddc || !crystal_sddc_ref_cookie_valid(cookie)))
-+		return;
-+
-+	xa_lock_irqsave(&sddc->refs, flags);
-+	ref = xa_load(&sddc->refs, cookie->id);
-+	if (WARN_ON_ONCE(!ref || xa_is_err(ref) || xa_is_zero(ref) ||
-+			 ref->sddc != sddc ||
-+			 !crystal_sddc_cookie_equal(&ref->cookie, cookie))) {
-+		xa_unlock_irqrestore(&sddc->refs, flags);
-+		return;
-+	}
-+	if (refcount_dec_and_test(&ref->refs)) {
-+		WARN_ON_ONCE(__xa_erase(&sddc->refs, ref->cookie.id) != ref);
-+		dead = true;
-+	}
-+	xa_unlock_irqrestore(&sddc->refs, flags);
-+
-+	if (dead)
-+		crystal_sddc_ref_queue_free(ref);
-+}
-+
-+static void crystal_sddc_slot_state_drop_ref(struct crystal_sddc *sddc,
-+		struct crystal_sddc_slot_state *state)
-+{
-+	struct crystal_sddc_ref *ref;
-+
-+	if (!state || !crystal_sddc_managed_kind(state->kind))
-+		return;
-+
-+	ref = state->ref_obj;
-+	state->ref_obj = NULL;
-+	if (!ref) {
-+		crystal_sddc_ref_drop_cookie(sddc, &state->ref);
-+		return;
-+	}
-+
-+	WARN_ON_ONCE(ref->sddc != sddc ||
-+		      !crystal_sddc_cookie_equal(&ref->cookie, &state->ref));
-+	crystal_sddc_ref_put(ref);
-+}
-+
 +static void crystal_sddc_copy_ref(struct crystal_sddc_ref *ref, void *dst)
 +{
 +	void *src;
@@ -10412,22 +10137,14 @@ index 0000000..0000001
 +		const struct crystal_sddc_job_key *key, bool own_reservation)
 +{
 +	struct zram *zram = sddc->zram;
-+	void *state_entry;
++	struct zram_table_entry *slot;
 +
 +	if (key->index >= sddc->nr_slots)
 +		return false;
-+	if (sddc->mutation_seq[key->index] != key->mutation_seq)
++	slot = &zram->table[key->index];
++	if (crystal_sddc_gen(slot) != key->gen ||
++	    slot->sddc_object != (own_reservation ? SDDC_RESERVED : 0))
 +		return false;
-+	state_entry = crystal_sddc_state_load_raw(sddc, key->index);
-+	/* A conversion reserves its target before taking this lock.  That
-+	 * reservation is valid only for the caller which explicitly owns it;
-+	 * ordinary observation validation must reject every reservation. */
-+	if (own_reservation) {
-+		if (state_entry != XA_ZERO_ENTRY)
-+			return false;
-+	} else if (state_entry) {
-+		return false;
-+	}
 +	if (zram->table[key->index].handle != key->handle)
 +		return false;
 +	if (crystal_sddc_obj_size(zram, key->index) != key->size)
@@ -10529,9 +10246,8 @@ index 0000000..0000001
 +		u32 cell, u32 *ref_count, u32 *size)
 +{
 +	struct zram *zram = sddc->zram;
-+	struct crystal_sddc_slot_state *state;
 +	struct crystal_sddc_ref *ref = NULL;
-+	void *entry;
++	unsigned long entry;
 +	u32 index;
 +
 +	*ref_count = 0;
@@ -10569,21 +10285,15 @@ index 0000000..0000001
 +		*size = U32_MAX;
 +		return;
 +	}
-+	entry = crystal_sddc_state_load_raw(sddc, index);
-+	if (entry == XA_ZERO_ENTRY || xa_is_err(entry)) {
++	entry = zram->table[index].sddc_object;
++	if (entry == SDDC_RESERVED) {
 +		*ref_count = U32_MAX;
 +		*size = U32_MAX;
 +		bit_spin_unlock(ZRAM_LOCK, &zram->table[index].flags);
 +		return;
 +	}
-+	if (entry) {
-+		state = entry;
-+		if (state->kind == CRYSTAL_SDDC_REF &&
-+		    crystal_sddc_slot_state_storage_valid_locked(sddc,
-+			    index, state))
-+			ref = crystal_sddc_slot_state_pin_ref_locked(sddc,
-+					state, CRYSTAL_SDDC_REF);
-+	}
++	if (entry)
++		ref = crystal_sddc_resident_pin_locked(sddc, index, CRYSTAL_SDDC_REF);
 +	if (crystal_sddc_ref_valid_common(sddc, ref)) {
 +		*ref_count = crystal_sddc_ref_count_without_pin(ref);
 +		*size = ref->size;
@@ -10794,11 +10504,10 @@ index 0000000..0000001
 +			    const struct crystal_sddc_candidate *candidate,
 +			    struct crystal_sddc_ranked_candidate *ranked)
 +{
-+	struct crystal_sddc_slot_state *state;
 +	struct crystal_sddc_ref *ref;
 +	struct zram *zram = sddc->zram;
 +	unsigned long handle;
-+	void *state_entry;
++	unsigned long object;
 +	u32 source_size;
 +	u32 source_prio;
 +	void *source_data;
@@ -10830,19 +10539,15 @@ index 0000000..0000001
 +		return false;
 +
 +	crystal_sddc_slot_lock(zram, candidate->index);
-+	state_entry = crystal_sddc_state_load_raw(sddc, candidate->index);
-+	if (state_entry == XA_ZERO_ENTRY || xa_is_err(state_entry) ||
++	object = zram->table[candidate->index].sddc_object;
++	if (object == SDDC_RESERVED ||
 +	    crystal_sddc_test_flag(zram, candidate->index, ZRAM_SAME) ||
 +	    crystal_sddc_test_flag(zram, candidate->index, ZRAM_WB) ||
 +	    crystal_sddc_test_flag(zram, candidate->index, ZRAM_UNDER_WB))
 +		goto unlock;
 +
-+	state = state_entry;
-+	if (state && state->kind == CRYSTAL_SDDC_REF) {
-+		if (!crystal_sddc_slot_state_storage_valid_locked(sddc,
-+				candidate->index, state))
-+			goto unlock;
-+		ref = crystal_sddc_slot_state_pin_ref_locked(sddc, state,
++	if ((object & SDDC_KIND_MASK) == CRYSTAL_SDDC_REF) {
++		ref = crystal_sddc_resident_pin_locked(sddc, candidate->index,
 +				CRYSTAL_SDDC_REF);
 +		crystal_sddc_slot_unlock(zram, candidate->index);
 +		if (!ref)
@@ -10863,7 +10568,7 @@ index 0000000..0000001
 +		crystal_sddc_ref_put(ref);
 +		return true;
 +	}
-+	if (state)
++	if (object)
 +		goto unlock;
 +
 +	handle = zram->table[candidate->index].handle;
@@ -10930,9 +10635,8 @@ index 0000000..0000001
 +		const struct crystal_sddc_job_key *target, void *payload,
 +		struct crystal_sddc_source *source)
 +{
-+	struct crystal_sddc_slot_state *state;
 +	struct zram *zram = sddc->zram;
-+	void *state_entry;
++	unsigned long object;
 +	void *src;
 +
 +	memset(source, 0, sizeof(*source));
@@ -10942,7 +10646,7 @@ index 0000000..0000001
 +				crystal_sddc_index_cell_id(candidate->cell));
 +		if (!source->ref)
 +			return false;
-+		source->cookie = source->ref->cookie;
++
 +		source->key.size = source->ref->size;
 +		source->key.prio = source->ref->prio;
 +		if (!crystal_sddc_ref_valid_common(sddc, source->ref) ||
@@ -10960,26 +10664,22 @@ index 0000000..0000001
 +		return false;
 +
 +	crystal_sddc_slot_lock(zram, candidate->index);
-+	state_entry = crystal_sddc_state_load_raw(sddc, candidate->index);
-+	if (state_entry == XA_ZERO_ENTRY || xa_is_err(state_entry))
++	object = zram->table[candidate->index].sddc_object;
++	if (object == SDDC_RESERVED)
 +		goto unlock;
-+	state = state_entry;
 +	if (crystal_sddc_test_flag(zram, candidate->index, ZRAM_SAME) ||
 +	    crystal_sddc_test_flag(zram, candidate->index, ZRAM_WB) ||
 +	    crystal_sddc_test_flag(zram, candidate->index, ZRAM_UNDER_WB))
 +		goto unlock;
 +
 +	source->key.index = candidate->index;
-+	source->key.mutation_seq = sddc->mutation_seq[candidate->index];
-+	if (state && state->kind == CRYSTAL_SDDC_REF) {
-+		if (!crystal_sddc_slot_state_storage_valid_locked(sddc,
-+				candidate->index, state))
-+			goto unlock;
-+		source->cookie = state->ref;
-+		source->ref = crystal_sddc_slot_state_pin_ref_locked(sddc,
-+				state, CRYSTAL_SDDC_REF);
++	source->key.gen = crystal_sddc_gen(&zram->table[candidate->index]);
++	if ((object & SDDC_KIND_MASK) == CRYSTAL_SDDC_REF) {
++		source->ref = crystal_sddc_resident_pin_locked(sddc,
++				candidate->index, CRYSTAL_SDDC_REF);
 +		if (!source->ref)
 +			goto unlock;
++
 +		source->key.size = source->ref->size;
 +		source->key.prio = source->ref->prio;
 +		crystal_sddc_slot_unlock(zram, candidate->index);
@@ -10993,7 +10693,7 @@ index 0000000..0000001
 +		return true;
 +	}
 +
-+	if (state)
++	if (object)
 +		goto unlock;
 +	source->key.handle = zram->table[candidate->index].handle;
 +	source->key.size = crystal_sddc_obj_size(zram, candidate->index);
@@ -11017,59 +10717,43 @@ index 0000000..0000001
 +static struct crystal_sddc_ref *
 +crystal_sddc_promote_source(struct crystal_sddc *sddc,
 +		struct crystal_sddc_source *source,
-+		struct crystal_sddc_slot_state **prepared_state,
-+		u32 page_hash)
++		bool *reserved, u32 page_hash)
 +{
 +	struct crystal_sddc_ref *ref;
-+	struct crystal_sddc_slot_state *state;
++	struct zram_table_entry *slot;
 +	struct zram *zram = sddc->zram;
 +
 +	if (source->ref)
 +		return source->ref;
-+	if (!source->ordinary || !prepared_state || !*prepared_state)
++	if (!source->ordinary || !*reserved)
 +		return NULL;
 +	if (!source->key.handle ||
 +	    source->key.size < CRYSTAL_SDDC_SAMPLE_SIZE ||
 +	    source->key.size > PAGE_SIZE ||
 +	    source->key.prio >= ZRAM_MAX_COMPS)
 +		return NULL;
-+	state = *prepared_state;
++	slot = &zram->table[source->key.index];
 +
 +	ref = crystal_sddc_ref_alloc(sddc);
 +	if (IS_ERR(ref))
 +		return NULL;
 +
 +	crystal_sddc_slot_lock(zram, source->key.index);
-+	if (sddc->mutation_seq[source->key.index] !=
-+			source->key.mutation_seq ||
-+		crystal_sddc_state_load_raw(sddc, source->key.index) !=
-+				XA_ZERO_ENTRY ||
-+	    zram->table[source->key.index].handle != source->key.handle ||
-+	    crystal_sddc_obj_size(zram, source->key.index) != source->key.size ||
-+	    crystal_sddc_priority(zram, source->key.index) != source->key.prio ||
-+	    crystal_sddc_test_flag(zram, source->key.index, ZRAM_SAME) ||
-+	    crystal_sddc_test_flag(zram, source->key.index, ZRAM_WB) ||
-+	    crystal_sddc_test_flag(zram, source->key.index, ZRAM_UNDER_WB))
++	if (!crystal_sddc_job_matches_locked(sddc, &source->key, true))
 +		goto fail_unlock;
 +
 +	ref->handle = source->key.handle;
-+	ref->memcg_id = zram->table[source->key.index].memcg_id;
++	ref->memcg_id = zram_slot_memcg_id(zram, source->key.index);
 +	ref->size = source->key.size;
 +	ref->prio = source->key.prio;
 +	refcount_set(&ref->refs, 2);
-+	state->kind = CRYSTAL_SDDC_REF;
-+	state->ref = ref->cookie;
-+	state->ref_obj = ref;
-+	state->ref_size = crystal_sddc_state_size(ref->size);
-+	state->target_size = crystal_sddc_state_size(ref->size);
-+	state->page_hash = page_hash;
-+	crystal_sddc_zram_account_sub_locked(zram, source->key.index);
-+	if (!crystal_sddc_state_install_locked(sddc, source->key.index,
-+			state))
-+		goto restore_account;
++	ref->page_hash = page_hash;
 +	if (!crystal_sddc_ref_publish(sddc, ref))
-+		goto fail_state;
++		goto fail_unlock;
 +
++	crystal_sddc_zram_account_sub_locked(zram, source->key.index);
++	crystal_sddc_set_object(slot, crystal_sddc_object_word(ref,
++			CRYSTAL_SDDC_REF, false), ref->size);
 +	crystal_sddc_clear_storage_flags(zram, source->key.index);
 +	zram->table[source->key.index].handle = 0;
 +	crystal_sddc_set_obj_size(zram, source->key.index, 0);
@@ -11078,20 +10762,11 @@ index 0000000..0000001
 +	atomic64_inc(&sddc->stats.refs);
 +	atomic64_add(ref->size, &sddc->stats.ref_bytes);
 +	crystal_sddc_slot_unlock(zram, source->key.index);
-+	*prepared_state = NULL;
++	*reserved = false;
 +	source->ref = ref;
-+	source->cookie = ref->cookie;
++
 +	return ref;
 +
-+fail_state:
-+	state->ref_obj = NULL;
-+	if (WARN_ON_ONCE(!crystal_sddc_xa_erase_if(&sddc->slot_states,
-+			source->key.index, state)))
-+		goto restore_account;
-+	*prepared_state = NULL;
-+	kfree(state);
-+restore_account:
-+	crystal_sddc_zram_account_add_locked(zram, source->key.index);
 +fail_unlock:
 +	crystal_sddc_slot_unlock(zram, source->key.index);
 +	crystal_sddc_ref_abort(ref);
@@ -11125,11 +10800,9 @@ index 0000000..0000001
 +static bool crystal_sddc_commit_target(struct crystal_sddc *sddc,
 +		const struct crystal_sddc_job_key *target,
 +		struct crystal_sddc_ref *ref, enum crystal_sddc_kind kind,
-+		unsigned long new_handle, u32 new_size,
-+		struct crystal_sddc_slot_state **prepared_state,
-+		u32 page_hash)
++		unsigned long new_handle, u32 new_size, bool *reserved)
 +{
-+	struct crystal_sddc_slot_state *state;
++	struct zram_table_entry *slot;
 +	struct zram *zram = sddc->zram;
 +	unsigned long old_handle;
 +	u32 old_size;
@@ -11137,10 +10810,9 @@ index 0000000..0000001
 +	u32 target_size;
 +	bool committed = false;
 +
-+	if (!prepared_state || !*prepared_state)
-+		return false;
-+	state = *prepared_state;
-+	if (!crystal_sddc_ref_valid_common(sddc, ref) ||
++	if (!*reserved || !crystal_sddc_ref_valid_for_kind(sddc, ref, kind) ||
++	    (kind == CRYSTAL_SDDC_ALIAS && target->size != ref->size) ||
++	    target->size <= new_size ||
 +	    !crystal_sddc_target_storage_valid(kind, new_handle, new_size))
 +		return false;
 +
@@ -11150,25 +10822,12 @@ index 0000000..0000001
 +
 +	old_handle = zram->table[target->index].handle;
 +	old_size = crystal_sddc_obj_size(zram, target->index);
-+	saved_size = old_size > new_size ? old_size - new_size : 0;
-+	target_size = kind == CRYSTAL_SDDC_ALIAS ? ref->size : target->size;
-+	if (!crystal_sddc_state_sizes_fit(new_size, saved_size, ref->size,
-+			target_size))
-+		goto unlock;
-+	state->kind = kind;
-+	state->ref = ref->cookie;
-+	state->ref_obj = ref;
-+	state->accounted_size = crystal_sddc_state_size(new_size);
-+	state->saved_size = crystal_sddc_state_size(saved_size);
-+	state->ref_size = crystal_sddc_state_size(ref->size);
-+	state->target_size = crystal_sddc_state_size(target_size);
-+	state->page_hash = page_hash;
-+	if (!crystal_sddc_ref_valid_for_kind(sddc, ref, kind) ||
-+	    !crystal_sddc_target_storage_valid(kind, new_handle, new_size))
-+		goto unlock;
++	saved_size = old_size - new_size;
++	target_size = target->size;
++	slot = &zram->table[target->index];
 +	crystal_sddc_zram_account_sub_locked(zram, target->index);
-+	if (!crystal_sddc_state_install_locked(sddc, target->index, state))
-+		goto restore_account;
++	crystal_sddc_set_object(slot, crystal_sddc_object_word(ref, kind, false),
++			target_size);
 +	crystal_sddc_clear_storage_flags(zram, target->index);
 +	zs_free(zram->mem_pool, old_handle);
 +	atomic64_sub(old_size, &zram->stats.compr_data_size);
@@ -11185,13 +10844,8 @@ index 0000000..0000001
 +		atomic64_inc(&sddc->stats.deltas);
 +		atomic64_add(new_size, &sddc->stats.delta_bytes);
 +	}
-+	*prepared_state = NULL;
++	*reserved = false;
 +	committed = true;
-+	goto unlock;
-+
-+restore_account:
-+	crystal_sddc_zram_account_add_locked(zram, target->index);
-+
 +unlock:
 +	crystal_sddc_slot_unlock(zram, target->index);
 +	return committed;
@@ -11230,30 +10884,28 @@ index 0000000..0000001
 +		const struct crystal_sddc_candidate *candidate,
 +		struct crystal_sddc_source *source, u32 page_hash)
 +{
-+	struct crystal_sddc_slot_state *source_state = NULL;
-+	struct crystal_sddc_slot_state *target_state = NULL;
++	bool source_reserved = false;
++	bool target_reserved = false;
 +	struct crystal_sddc_ref *ref;
 +	bool committed = false;
 +
-+	target_state = crystal_sddc_state_prepare(sddc, target->index);
-+	if (!target_state)
-+		goto allocation_failed;
++	target_reserved = crystal_sddc_state_prepare(sddc, target);
++	if (!target_reserved)
++		goto reservation_failed;
 +	if (source->ordinary) {
-+		source_state = crystal_sddc_state_prepare(sddc,
-+				source->key.index);
-+		if (!source_state)
-+			goto allocation_failed;
++		source_reserved = crystal_sddc_state_prepare(sddc, &source->key);
++		if (!source_reserved)
++			goto reservation_failed;
 +	}
 +
-+	ref = crystal_sddc_promote_source(sddc, source, &source_state,
++	ref = crystal_sddc_promote_source(sddc, source, &source_reserved,
 +			page_hash);
 +	if (!ref) {
 +		atomic64_inc(&sddc->stats.conversion_failures);
 +		goto out;
 +	}
 +	if (crystal_sddc_commit_target(sddc, target, ref,
-+			CRYSTAL_SDDC_ALIAS, 0, 0, &target_state,
-+			page_hash)) {
++			CRYSTAL_SDDC_ALIAS, 0, 0, &target_reserved)) {
 +		crystal_sddc_index_promote_candidate(sddc, candidate, source,
 +				ref);
 +		source->ref = NULL;
@@ -11264,13 +10916,11 @@ index 0000000..0000001
 +	atomic64_inc(&sddc->stats.conversion_failures);
 +	goto out;
 +
-+allocation_failed:
++reservation_failed:
 +	atomic64_inc(&sddc->stats.conversion_failures);
 +out:
-+	crystal_sddc_state_abort(sddc, source->key.index,
-+			source->key.mutation_seq, source_state);
-+	crystal_sddc_state_abort(sddc, target->index, target->mutation_seq,
-+			target_state);
++	crystal_sddc_state_abort(sddc, &source->key, &source_reserved);
++	crystal_sddc_state_abort(sddc, target, &target_reserved);
 +	return committed;
 +}
 +
@@ -11282,7 +10932,6 @@ index 0000000..0000001
 +	struct crystal_sddc_source source;
 +	u32 page_hash = 0;
 +	bool committed = false;
-+	int ret;
 +
 +	if (!crystal_sddc_source_snapshot(sddc, candidate, target,
 +			workspace->ref_data, &source))
@@ -11291,12 +10940,9 @@ index 0000000..0000001
 +			workspace->ref_data, source.key.size))
 +		goto out;
 +
-+	ret = crystal_sddc_hash_stream_page(sddc, target_data, target->size,
-+			target->prio, workspace->wire, &page_hash);
-+	if (ret) {
++	if (source.ordinary && crystal_sddc_hash_stream_page(sddc, target_data,
++			target->size, target->prio, workspace->wire, &page_hash))
 +		atomic64_inc(&sddc->stats.integrity_hash_failures);
-+		page_hash = 0;
-+	}
 +	committed = crystal_sddc_try_alias_from_source(sddc, target,
 +			candidate, &source, page_hash);
 +out:
@@ -11311,8 +10957,8 @@ index 0000000..0000001
 +		struct crystal_sddc_workspace *workspace)
 +{
 +	struct crystal_sddc_delta_header header;
-+	struct crystal_sddc_slot_state *source_state = NULL;
-+	struct crystal_sddc_slot_state *target_state = NULL;
++	bool source_reserved = false;
++	bool target_reserved = false;
 +	struct crystal_sddc_ref *ref;
 +	struct zcomp_strm *zstrm;
 +	unsigned long handle;
@@ -11331,31 +10977,16 @@ index 0000000..0000001
 +	if ((source->key.size == PAGE_SIZE) != (target->size == PAGE_SIZE))
 +		goto out;
 +
-+	target_state = crystal_sddc_state_prepare(sddc, target->index);
-+	if (!target_state)
-+		goto allocation_failed;
++	target_reserved = crystal_sddc_state_prepare(sddc, target);
++	if (!target_reserved)
++		goto reservation_failed;
 +	if (source->ordinary) {
-+		source_state = crystal_sddc_state_prepare(sddc,
-+				source->key.index);
-+		if (!source_state)
-+			goto allocation_failed;
++		source_reserved = crystal_sddc_state_prepare(sddc, &source->key);
++		if (!source_reserved)
++			goto reservation_failed;
 +	}
 +
-+	ret = crystal_sddc_hash_stream_page(sddc, workspace->ref_data,
-+			source->key.size, source->key.prio, workspace->wire,
-+			&source_page_hash);
-+	if (ret) {
-+		atomic64_inc(&sddc->stats.integrity_hash_failures);
-+		source_page_hash = 0;
-+	}
-+	ret = crystal_sddc_hash_stream_page(sddc, target_data, target->size,
-+			target->prio, workspace->wire, &target_page_hash);
-+	if (ret) {
-+		atomic64_inc(&sddc->stats.integrity_hash_failures);
-+		target_page_hash = 0;
-+	}
-+
-+	out_limit = target->size - sizeof(header);
++	out_limit = target->size - sizeof(header) - CRYSTAL_SDDC_DELTA_GAIN_MIN;
 +	zstrm = zcomp_stream_get(sddc->zram->comps[target->prio]);
 +	if (!zstrm)
 +		goto out;
@@ -11372,14 +11003,14 @@ index 0000000..0000001
 +		goto out;
 +	}
 +
-+	/*
-+	 * delta proof（对齐上游 v3.4 完整性诊断与归因）：压缩成功后立即
-+	 * round-trip 解码验证，防止错误 delta 数据写入存储导致读路径失败。
-+	 * 验证失败计入 delta_proof_failures 并放弃本次 delta。
-+	 */
++	wire_size = sizeof(header) + delta_len;
++	if (zs_lookup_class_index(sddc->zram->mem_pool, wire_size) >=
++	    zs_lookup_class_index(sddc->zram->mem_pool, target->size)) {
++		atomic64_inc(&sddc->stats.delta_no_gain);
++		goto out;
++	}
++
 +	{
-+		/* 初值仅作占位：decompress_delta 内部按 PAGE_SIZE 校验并将
-+		 * 实际解码长度写回 proof_len */
 +		unsigned int proof_len = PAGE_SIZE;
 +		int proof_ret;
 +
@@ -11390,18 +11021,20 @@ index 0000000..0000001
 +				workspace->ref_data, source->key.size,
 +				workspace->proof, &proof_len);
 +		zcomp_stream_put(sddc->zram->comps[target->prio]);
-+		if (proof_ret || proof_len != target->size) {
++		if (proof_ret || proof_len != target->size ||
++		    memcmp(workspace->proof, target_data, target->size)) {
 +			atomic64_inc(&sddc->stats.delta_proof_failures);
 +			goto out;
 +		}
 +	}
 +
-+	wire_size = sizeof(header) + delta_len;
-+	if (zs_lookup_class_index(sddc->zram->mem_pool, wire_size) >=
-+	    zs_lookup_class_index(sddc->zram->mem_pool, target->size)) {
-+		atomic64_inc(&sddc->stats.delta_no_gain);
-+		goto out;
-+	}
++	if (source->ordinary && crystal_sddc_hash_stream_page(sddc,
++			workspace->ref_data, source->key.size, source->key.prio,
++			workspace->proof, &source_page_hash))
++		atomic64_inc(&sddc->stats.integrity_hash_failures);
++	if (crystal_sddc_hash_stream_page(sddc, target_data, target->size,
++			target->prio, workspace->proof, &target_page_hash))
++		atomic64_inc(&sddc->stats.integrity_hash_failures);
 +	handle = zs_malloc(sddc->zram->mem_pool, wire_size,
 +			GFP_NOIO | __GFP_HIGHMEM | __GFP_MOVABLE | __GFP_CMA);
 +	if (IS_ERR_VALUE(handle)) {
@@ -11414,7 +11047,7 @@ index 0000000..0000001
 +		goto free_handle;
 +	}
 +
-+	ref = crystal_sddc_promote_source(sddc, source, &source_state,
++	ref = crystal_sddc_promote_source(sddc, source, &source_reserved,
 +			source_page_hash);
 +	if (!ref) {
 +		atomic64_inc(&sddc->stats.conversion_failures);
@@ -11425,16 +11058,16 @@ index 0000000..0000001
 +	header.header_size = cpu_to_le16(sizeof(header));
 +	header.ref_id = cpu_to_le32(ref->cookie.id);
 +	header.ref_generation = cpu_to_le32(ref->cookie.generation);
-+	header.ref_size = cpu_to_le32(ref->size);
-+	header.target_size = cpu_to_le32(target->size);
++	header.ref_size = cpu_to_le16(ref->size);
++	header.target_size = cpu_to_le16(target->size);
++	header.page_hash = cpu_to_le32(target_page_hash);
 +	memcpy(workspace->wire, &header, sizeof(header));
 +	dst = zs_map_object(sddc->zram->mem_pool, handle, ZS_MM_WO);
 +	memcpy(dst, workspace->wire, wire_size);
 +	zs_unmap_object(sddc->zram->mem_pool, handle);
 +
 +	if (crystal_sddc_commit_target(sddc, target, ref,
-+			CRYSTAL_SDDC_DELTA, handle, wire_size, &target_state,
-+			target_page_hash)) {
++			CRYSTAL_SDDC_DELTA, handle, wire_size, &target_reserved)) {
 +		crystal_sddc_index_promote_candidate(sddc, candidate, source,
 +				ref);
 +		source->ref = NULL;
@@ -11446,13 +11079,11 @@ index 0000000..0000001
 +free_handle:
 +	zs_free(sddc->zram->mem_pool, handle);
 +out:
-+	crystal_sddc_state_abort(sddc, source->key.index,
-+			source->key.mutation_seq, source_state);
-+	crystal_sddc_state_abort(sddc, target->index, target->mutation_seq,
-+			target_state);
++	crystal_sddc_state_abort(sddc, &source->key, &source_reserved);
++	crystal_sddc_state_abort(sddc, target, &target_reserved);
 +	return committed;
 +
-+allocation_failed:
++reservation_failed:
 +	atomic64_inc(&sddc->stats.conversion_failures);
 +	goto out;
 +}
@@ -11466,7 +11097,6 @@ index 0000000..0000001
 +	struct crystal_sddc_source source;
 +	u32 page_hash = 0;
 +	bool converted = false;
-+	int ret;
 +
 +	*delta_tried = false;
 +	*delta_hit = false;
@@ -11478,13 +11108,10 @@ index 0000000..0000001
 +	if (crystal_sddc_equal_ordered(target_data, target->size,
 +			workspace->ref_data, source.key.size)) {
 +		atomic64_inc(&sddc->stats.alias_attempts);
-+		ret = crystal_sddc_hash_stream_page(sddc, target_data,
-+				target->size, target->prio, workspace->wire,
-+				&page_hash);
-+		if (ret) {
++		if (source.ordinary && crystal_sddc_hash_stream_page(sddc,
++				target_data, target->size, target->prio,
++				workspace->wire, &page_hash))
 +			atomic64_inc(&sddc->stats.integrity_hash_failures);
-+			page_hash = 0;
-+		}
 +		if (crystal_sddc_try_alias_from_source(sddc, target,
 +				&ranked->candidate, &source, page_hash)) {
 +			atomic64_inc(&sddc->stats.alias_hits);
@@ -11586,7 +11213,7 @@ index 0000000..0000001
 +{
 +	if (WARN_ON_ONCE(index >= sddc->nr_slots))
 +		return false;
-+	if (test_and_set_bit(index, sddc->observe_pending)) {
++	if (__test_and_set_bit(index, sddc->observe_pending)) {
 +		atomic64_inc(&sddc->stats.coalesced);
 +		return false;
 +	}
@@ -11644,7 +11271,7 @@ index 0000000..0000001
 +		return false;
 +	}
 +
-+	clear_bit(next, sddc->observe_pending);
++	__clear_bit(next, sddc->observe_pending);
 +	sddc->pending--;
 +	sddc->observe_cursor = next + 1;
 +	if (sddc->observe_cursor >= sddc->nr_slots)
@@ -11830,8 +11457,6 @@ index 0000000..0000001
 +	}
 +	ida_init(&sddc->ref_ids);
 +	xa_init(&sddc->refs);
-+	xa_init(&sddc->slot_states);
-+	xa_init(&sddc->wb_states);
 +	sddc->zram = zram;
 +	sddc->nr_slots = nr_pages;
 +	spin_lock_init(&sddc->state_lock);
@@ -11846,15 +11471,13 @@ index 0000000..0000001
 +			crystal_sddc_observe_workfn);
 +	}
 +
-+	sddc->mutation_seq = vzalloc(array_size(nr_pages,
-+						sizeof(*sddc->mutation_seq)));
 +	sddc->observe_pending = bitmap_zalloc((unsigned int)nr_pages,
 +						 GFP_KERNEL | __GFP_NOWARN);
 +	sddc->exact_index = vzalloc(array_size(CRYSTAL_SDDC_HASH_BUCKETS,
 +					       sizeof(*sddc->exact_index)));
 +	sddc->sample_index = vzalloc(array_size(CRYSTAL_SDDC_HASH_BUCKETS,
 +							sizeof(*sddc->sample_index)));
-+	if (!sddc->mutation_seq || !sddc->observe_pending ||
++	if (!sddc->observe_pending ||
 +	    !sddc->exact_index || !sddc->sample_index)
 +		goto fail;
 +
@@ -11893,9 +11516,6 @@ index 0000000..0000001
 +	bitmap_free(sddc->observe_pending);
 +	vfree(sddc->sample_index);
 +	vfree(sddc->exact_index);
-+	vfree(sddc->mutation_seq);
-+	xa_destroy(&sddc->slot_states);
-+	xa_destroy(&sddc->wb_states);
 +	xa_destroy(&sddc->refs);
 +	ida_destroy(&sddc->ref_ids);
 +	kfree(sddc);
@@ -11927,45 +11547,11 @@ index 0000000..0000001
 +	flush_workqueue(sddc->free_workqueue);
 +}
 +
-+/* The normal zram teardown path frees every slot before reaching destroy().
-+ * Keep the invariant failure recoverable nevertheless: xarray nodes do not
-+ * own the heap values stored in them, and ref values may still own zsmalloc
-+ * handles.  At this point active operations and free work are quiescent. */
++/* zram has already dropped each slot owner and quiesced active users. */
 +static void crystal_sddc_destroy_metadata(struct crystal_sddc *sddc)
 +{
-+	struct crystal_sddc_slot_state *state;
-+	struct crystal_sddc_wb_state *wb_state;
 +	struct crystal_sddc_ref *ref;
-+	struct crystal_sddc_ref *ref_obj;
 +	unsigned long index;
-+
-+	xa_for_each(&sddc->slot_states, index, state) {
-+		if (state == XA_ZERO_ENTRY) {
-+			xa_erase(&sddc->slot_states, index);
-+			continue;
-+		}
-+		if (!state || xa_is_err(state))
-+			continue;
-+		if (xa_erase(&sddc->slot_states, index) == state) {
-+			crystal_sddc_slot_state_drop_ref(sddc, state);
-+			kfree(state);
-+		}
-+	}
-+	xa_for_each(&sddc->wb_states, index, wb_state) {
-+		if (wb_state == XA_ZERO_ENTRY) {
-+			xa_erase(&sddc->wb_states, index);
-+			continue;
-+		}
-+		if (!wb_state || xa_is_err(wb_state))
-+			continue;
-+		if (xa_erase(&sddc->wb_states, index) == wb_state) {
-+			ref_obj = wb_state->ref_obj;
-+			wb_state->ref_obj = NULL;
-+			crystal_sddc_ref_put(ref_obj);
-+			kfree(wb_state);
-+		}
-+	}
-+
 +	/*
 +	 * Any remaining ref is an orphan left by a failed teardown invariant. No
 +	 * active SDDC operation can still use it here, so collapse its owner count
@@ -11999,8 +11585,6 @@ index 0000000..0000001
 +	WARN_ON_ONCE(zram->sddc != sddc);
 +	WRITE_ONCE(zram->sddc, NULL);
 +	spin_unlock(&zram->sddc_lock);
-+	WARN_ON_ONCE(!xa_empty(&sddc->slot_states));
-+	WARN_ON_ONCE(!xa_empty(&sddc->wb_states));
 +	WARN_ON_ONCE(!xa_empty(&sddc->refs));
 +	crystal_sddc_destroy_metadata(sddc);
 +	flush_workqueue(sddc->free_workqueue);
@@ -12010,9 +11594,6 @@ index 0000000..0000001
 +	crystal_sddc_workspace_free(sddc->observe_workspace);
 +	vfree(sddc->sample_index);
 +	vfree(sddc->exact_index);
-+	vfree(sddc->mutation_seq);
-+	xa_destroy(&sddc->slot_states);
-+	xa_destroy(&sddc->wb_states);
 +	xa_destroy(&sddc->refs);
 +	ida_destroy(&sddc->ref_ids);
 +	kfree(sddc);
@@ -12069,72 +11650,52 @@ index 0000000..0000001
 +		u32 index, enum crystal_sddc_release_reason reason)
 +{
 +	struct crystal_sddc *sddc = zram->sddc;
-+	struct crystal_sddc_slot_state *state;
++	struct zram_table_entry *slot;
++	unsigned long object;
 +	enum crystal_sddc_kind kind;
-+	u32 accounted_size;
-+	u32 saved_size;
++	u32 size, target, saved = 0;
 +
 +	if (!sddc || index >= sddc->nr_slots)
 +		return CRYSTAL_SDDC_NONE;
 +
-+	state = crystal_sddc_state_load_raw(sddc, index);
-+	if (xa_is_err(state)) {
-+		WARN_ON_ONCE(1);
-+		state = NULL;
-+	} else if (xa_is_zero(state)) {
-+		state = NULL;
-+	} else if (state) {
-+		state = crystal_sddc_xa_erase_if(&sddc->slot_states, index,
-+				state);
-+		if (!state) {
-+			WARN_ON_ONCE(1);
-+		}
-+	}
-+	if (state) {
-+		kind = state->kind;
-+		accounted_size = state->accounted_size;
-+		saved_size = state->saved_size;
-+	} else {
-+		kind = CRYSTAL_SDDC_NONE;
-+		accounted_size = 0;
-+		saved_size = 0;
-+	}
-+	crystal_sddc_mutation_advance_locked(sddc, index);
-+	if (kind == CRYSTAL_SDDC_ALIAS)
-+		atomic64_dec(&sddc->stats.aliases);
-+	else if (kind == CRYSTAL_SDDC_DELTA) {
-+		atomic64_dec(&sddc->stats.deltas);
-+		atomic64_sub(accounted_size, &sddc->stats.delta_bytes);
-+	}
-+	if (crystal_sddc_managed_kind(kind)) {
-+		atomic64_sub(saved_size, &sddc->stats.saved_bytes);
-+		crystal_sddc_account_release(sddc, kind, saved_size, reason);
-+		crystal_sddc_slot_state_drop_ref(sddc, state);
-+	} else if (WARN_ON_ONCE(kind != CRYSTAL_SDDC_NONE)) {
-+		kind = CRYSTAL_SDDC_NONE;
-+	}
-+	kfree(state);
++	/* Every replacement passes here once, including a store to an empty slot. */
++	slot = &zram->table[index];
++	crystal_sddc_mutation_advance_locked(slot);
++	object = crystal_sddc_identity(slot);
++	if (!object)
++		return CRYSTAL_SDDC_NONE;
 +
++	kind = object & SDDC_KIND_MASK;
++	size = crystal_sddc_obj_size(zram, index);
++	target = crystal_sddc_target_size(slot);
++	crystal_sddc_set_object(slot, 0, 0);
++	if (object & SDDC_NATIVE) {
++		if (kind == CRYSTAL_SDDC_DELTA) {
++			atomic64_dec(&sddc->stats.wb_deltas);
++			atomic64_sub(size, &sddc->stats.wb_delta_bytes);
++		} else if (kind == CRYSTAL_SDDC_ALIAS) {
++			atomic64_dec(&sddc->stats.wb_aliases);
++			atomic64_sub(size, &sddc->stats.wb_alias_bytes);
++		}
++	} else if (kind == CRYSTAL_SDDC_ALIAS || kind == CRYSTAL_SDDC_DELTA) {
++		if (kind == CRYSTAL_SDDC_ALIAS) {
++			atomic64_dec(&sddc->stats.aliases);
++		} else {
++			atomic64_dec(&sddc->stats.deltas);
++			atomic64_sub(size, &sddc->stats.delta_bytes);
++		}
++		if (target > size)
++			saved = target - size;
++		atomic64_sub(saved, &sddc->stats.saved_bytes);
++		crystal_sddc_account_release(sddc, kind, saved, reason);
++	}
++	crystal_sddc_ref_put(crystal_sddc_object_ref(object));
 +	return kind;
 +}
-+
-+void crystal_sddc_slot_stored_locked(struct zram *zram, u32 index)
-+{
-+	struct crystal_sddc *sddc = zram->sddc;
-+	void *entry;
-+
-+	if (sddc && index < sddc->nr_slots) {
-+		entry = crystal_sddc_state_load_raw(sddc, index);
-+		WARN_ON_ONCE(entry && entry != XA_ZERO_ENTRY);
-+		crystal_sddc_mutation_advance_locked(sddc, index);
-+	}
-+}
-+
 +void crystal_sddc_job_key_locked(struct zram *zram, u32 index,
 +		struct crystal_sddc_job_key *key)
 +{
 +	struct crystal_sddc *sddc = zram->sddc;
-+	void *state_entry;
 +	unsigned long handle;
 +	u32 size;
 +	u32 prio;
@@ -12142,11 +11703,7 @@ index 0000000..0000001
 +	memset(key, 0, sizeof(*key));
 +	if (!sddc || index >= sddc->nr_slots)
 +		return;
-+	/* Treat an in-flight XA_ZERO_ENTRY reservation as ineligible too.  The
-+	 * owner will requeue the slot after aborting, so producers must not build
-+	 * keys that can only fail reservation admission. */
-+	state_entry = crystal_sddc_state_load_raw(sddc, index);
-+	if (state_entry ||
++	if (zram->table[index].sddc_object ||
 +	    crystal_sddc_test_flag(zram, index, ZRAM_SAME) ||
 +	    crystal_sddc_test_flag(zram, index, ZRAM_WB) ||
 +	    crystal_sddc_test_flag(zram, index, ZRAM_UNDER_WB))
@@ -12164,7 +11721,7 @@ index 0000000..0000001
 +		return;
 +
 +	key->index = index;
-+	key->mutation_seq = sddc->mutation_seq[index];
++	key->gen = crystal_sddc_gen(&zram->table[index]);
 +	key->handle = handle;
 +	key->size = size;
 +	key->prio = prio;
@@ -12200,73 +11757,54 @@ index 0000000..0000001
 +	struct crystal_sddc *sddc = zram->sddc;
 +
 +	return sddc && index < sddc->nr_slots &&
-+		crystal_sddc_state_load_locked(sddc, index);
-+}
-+
-+bool crystal_sddc_accounted_size_locked(struct zram *zram, u32 index,
-+		size_t *size)
-+{
-+	struct crystal_sddc *sddc = zram->sddc;
-+	struct crystal_sddc_slot_state *state;
-+
-+	if (!sddc || index >= sddc->nr_slots)
-+		return false;
-+	state = crystal_sddc_state_load_locked(sddc, index);
-+	if (!state)
-+		return false;
-+	*size = state->accounted_size;
-+	return true;
++		crystal_sddc_resident(zram->table[index].sddc_object);
 +}
 +
 +void crystal_sddc_snapshot_locked(struct zram *zram, u32 index,
 +		struct crystal_sddc_snapshot *snapshot)
 +{
 +	struct crystal_sddc *sddc = zram->sddc;
-+	struct crystal_sddc_slot_state *state;
-+	struct crystal_sddc_wb_state *wb_state;
++	struct zram_table_entry *slot;
++	struct crystal_sddc_ref *ref;
 +
 +	memset(snapshot, 0, sizeof(*snapshot));
 +	if (!sddc || index >= sddc->nr_slots)
 +		return;
-+	snapshot->mutation_seq = sddc->mutation_seq[index];
-+	state = crystal_sddc_state_load_locked(sddc, index);
-+	if (state) {
-+		snapshot->ref = state->ref;
-+		snapshot->ref_size = state->ref_size;
-+		snapshot->target_size = state->target_size;
-+		snapshot->page_hash = state->page_hash;
-+		snapshot->kind = state->kind;
-+		return;
++	slot = &zram->table[index];
++	snapshot->gen = crystal_sddc_gen(slot);
++	snapshot->object = crystal_sddc_identity(slot);
++	ref = crystal_sddc_object_ref(snapshot->object);
++	if (ref) {
++		snapshot->kind = snapshot->object & SDDC_KIND_MASK;
++		snapshot->ref = ref->cookie;
++		snapshot->ref_size = ref->size;
++		snapshot->target_size = crystal_sddc_target_size(slot);
 +	}
-+	if (!IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_ZMS_NATIVE))
-+		return;
-+	/*
-+	 * A native backend state is sparse and can outlive the resident slot
-+	 * state by one mutation transition. It is part of the slot identity for
-+	 * WB snapshot validation, but an in-flight XA reservation is not.
-+	 */
-+	wb_state = crystal_sddc_wb_state_load_raw(sddc, index);
-+	if (!wb_state || wb_state == XA_ZERO_ENTRY || xa_is_err(wb_state))
-+		return;
-+	snapshot->mutation_seq = wb_state->mutation_seq;
-+	snapshot->ref = wb_state->ref;
-+	snapshot->ref_size = wb_state->ref_size;
-+	snapshot->target_size = wb_state->target_size;
-+	snapshot->page_hash = wb_state->page_hash;
-+	snapshot->kind = wb_state->kind;
 +}
 +
 +bool crystal_sddc_snapshot_matches_locked(struct zram *zram, u32 index,
 +		const struct crystal_sddc_snapshot *snapshot)
 +{
-+	struct crystal_sddc_snapshot current_snapshot;
++	struct crystal_sddc *sddc = zram->sddc;
++	struct zram_table_entry *slot;
++	struct crystal_sddc_ref *ref;
 +
-+	crystal_sddc_snapshot_locked(zram, index, &current_snapshot);
-+	return current_snapshot.mutation_seq == snapshot->mutation_seq &&
-+		current_snapshot.kind == snapshot->kind &&
-+		current_snapshot.ref_size == snapshot->ref_size &&
-+		current_snapshot.target_size == snapshot->target_size &&
-+		crystal_sddc_cookie_equal(&current_snapshot.ref, &snapshot->ref);
++	if (!sddc)
++		return !snapshot->gen && !snapshot->object && !snapshot->kind;
++	if (index >= sddc->nr_slots)
++		return false;
++	slot = &zram->table[index];
++	if (!crystal_sddc_dup_matches(slot, snapshot))
++		return false;
++	if (!snapshot->object)
++		return snapshot->kind == CRYSTAL_SDDC_NONE;
++
++	/* Only dereference the current owner. Snapshot words can outlive pins. */
++	ref = crystal_sddc_object_ref(slot->sddc_object);
++	return ref && (slot->sddc_object & SDDC_KIND_MASK) == snapshot->kind &&
++		crystal_sddc_target_size(slot) == snapshot->target_size &&
++		ref->size == snapshot->ref_size &&
++		crystal_sddc_cookie_equal(&ref->cookie, &snapshot->ref);
 +}
 +
 +static __le32 crystal_sddc_alias_v2_pack_sizes(u32 ref_size,
@@ -12320,40 +11858,32 @@ index 0000000..0000001
 +		le32_to_cpu(header->ref_generation) == ref->cookie.generation;
 +}
 +
-+static bool crystal_sddc_native_wb_v1_header_valid(
++static bool crystal_sddc_native_wb_header_valid_full(
 +		const struct crystal_sddc_ref *ref,
 +		const struct crystal_sddc_delta_header *header, u32 wire_size,
 +		enum crystal_sddc_kind kind)
 +{
-+	u32 magic;
-+	u32 target_size;
++	u32 target;
 +
-+	if (!ref || !header || wire_size > PAGE_SIZE)
-+		return false;
-+	if (kind == CRYSTAL_SDDC_DELTA) {
-+		if (wire_size <= sizeof(*header))
-+			return false;
-+		magic = CRYSTAL_SDDC_DELTA_MAGIC;
-+	} else if (kind == CRYSTAL_SDDC_ALIAS) {
-+		if (wire_size != sizeof(*header))
-+			return false;
-+		magic = CRYSTAL_SDDC_ALIAS_MAGIC;
-+	} else {
-+		return false;
-+	}
-+
-+	target_size = le32_to_cpu(header->target_size);
-+	if (le32_to_cpu(header->magic) != magic ||
-+	    le16_to_cpu(header->version) != CRYSTAL_SDDC_DELTA_VERSION ||
++	if (!ref || !header || wire_size > PAGE_SIZE || wire_size < sizeof(*header) ||
 +	    le16_to_cpu(header->header_size) != sizeof(*header) ||
-+	    le32_to_cpu(header->ref_size) != ref->size ||
-+	    target_size < CRYSTAL_SDDC_SAMPLE_SIZE ||
-+	    target_size > PAGE_SIZE)
++	    le32_to_cpu(header->ref_id) != ref->cookie.id ||
++	    le32_to_cpu(header->ref_generation) != ref->cookie.generation ||
++	    ref->size < CRYSTAL_SDDC_SAMPLE_SIZE || ref->size > PAGE_SIZE)
 +		return false;
-+	if (kind == CRYSTAL_SDDC_ALIAS && target_size != ref->size)
-+		return false;
-+	return le32_to_cpu(header->ref_id) == ref->cookie.id &&
-+		le32_to_cpu(header->ref_generation) == ref->cookie.generation;
++	if (kind == CRYSTAL_SDDC_ALIAS)
++		return wire_size == sizeof(*header) &&
++			le32_to_cpu(header->magic) == CRYSTAL_SDDC_ALIAS_MAGIC &&
++			le16_to_cpu(header->version) == CRYSTAL_SDDC_ALIAS_V1_VERSION &&
++			le32_to_cpu(header->alias_ref_size) == ref->size &&
++			le32_to_cpu(header->alias_target_size) == ref->size;
++
++	target = le16_to_cpu(header->target_size);
++	return kind == CRYSTAL_SDDC_DELTA && wire_size > sizeof(*header) &&
++		le32_to_cpu(header->magic) == CRYSTAL_SDDC_DELTA_MAGIC &&
++		le16_to_cpu(header->version) == CRYSTAL_SDDC_DELTA_VERSION &&
++		le16_to_cpu(header->ref_size) == ref->size &&
++		target >= CRYSTAL_SDDC_SAMPLE_SIZE && target <= PAGE_SIZE;
 +}
 +
 +static bool crystal_sddc_native_wb_header_valid(
@@ -12364,19 +11894,21 @@ index 0000000..0000001
 +	    wire_size == sizeof(struct crystal_sddc_alias_header_v2))
 +		return crystal_sddc_alias_v2_header_valid(ref, wire, wire_size);
 +
-+	return crystal_sddc_native_wb_v1_header_valid(ref, wire, wire_size,
++	return crystal_sddc_native_wb_header_valid_full(ref, wire, wire_size,
 +			kind);
 +}
 +
 +static u32 crystal_sddc_native_wb_target_size(const void *wire,
 +		u32 wire_size, enum crystal_sddc_kind kind)
 +{
-+	if (kind == CRYSTAL_SDDC_ALIAS &&
-+	    wire_size == sizeof(struct crystal_sddc_alias_header_v2))
-+		return crystal_sddc_alias_v2_target_size(wire);
++	const struct crystal_sddc_delta_header *header = wire;
 +
-+	return le32_to_cpu(((const struct crystal_sddc_delta_header *)wire)->
-+			target_size);
++	if (kind == CRYSTAL_SDDC_ALIAS) {
++		if (wire_size == sizeof(struct crystal_sddc_alias_header_v2))
++			return crystal_sddc_alias_v2_target_size(wire);
++		return le32_to_cpu(header->alias_target_size);
++	}
++	return le16_to_cpu(header->target_size);
 +}
 +
 +static bool crystal_sddc_native_wb_wire_size_valid(
@@ -12452,7 +11984,7 @@ index 0000000..0000001
 +			&restored_stream, &stream_size);
 +	zs_unmap_object(sddc->zram->mem_pool, ref->handle);
 +	if (ret || !restored_stream ||
-+	    stream_size != le32_to_cpu(header->target_size)) {
++	    stream_size != le16_to_cpu(header->target_size)) {
 +		ret = -EIO;
 +		goto out;
 +	}
@@ -12482,82 +12014,50 @@ index 0000000..0000001
 +		const struct crystal_sddc_snapshot *expected,
 +		enum crystal_sddc_kind *kind, struct crystal_sddc_ref **ref,
 +		void *wire, u32 *wire_size, u32 *page_hash,
-+		u32 *target_size, u64 *mutation_seq)
++		u32 *target_size, u32 *gen)
 +{
-+	struct crystal_sddc_slot_state *state;
 +	struct zram *zram = sddc->zram;
-+	size_t object_size;
++	struct zram_table_entry *slot;
++	const struct crystal_sddc_delta_header *header = wire;
 +	void *src;
 +
 +	if (index >= sddc->nr_slots)
 +		return -EAGAIN;
-+	state = crystal_sddc_state_load_locked(sddc, index);
-+	if (expected &&
-+	    (sddc->mutation_seq[index] != expected->mutation_seq ||
-+	     !state || state->kind != expected->kind ||
-+	     state->ref_size != expected->ref_size ||
-+	     state->target_size != expected->target_size ||
-+	     !crystal_sddc_cookie_equal(&state->ref, &expected->ref)))
-+		return -EAGAIN;
-+	if (!state)
-+		return -EAGAIN;
-+	if (crystal_sddc_test_flag(zram, index, ZRAM_WB) ||
++	slot = &zram->table[index];
++	if (!crystal_sddc_resident(slot->sddc_object) ||
++	    (expected && !crystal_sddc_snapshot_matches_locked(zram, index, expected)) ||
++	    crystal_sddc_test_flag(zram, index, ZRAM_WB) ||
 +	    (!expected && crystal_sddc_test_flag(zram, index, ZRAM_UNDER_WB)))
 +		return -EAGAIN;
-+	if (!crystal_sddc_slot_state_storage_valid_locked(sddc, index, state))
-+		return -EIO;
 +
-+	*kind = state->kind;
-+	*ref = crystal_sddc_slot_state_pin_ref_locked(sddc, state, *kind);
++	*kind = slot->sddc_object & SDDC_KIND_MASK;
++	*ref = crystal_sddc_resident_pin_locked(sddc, index, *kind);
 +	if (!*ref)
 +		return -EIO;
-+
-+	if (page_hash)
-+		*page_hash = state->page_hash;
 +	if (target_size)
-+		*target_size = state->target_size;
-+	if (mutation_seq)
-+		*mutation_seq = sddc->mutation_seq[index];
++		*target_size = crystal_sddc_target_size(slot);
++	if (gen)
++		*gen = crystal_sddc_gen(slot);
 +	*wire_size = 0;
-+	object_size = crystal_sddc_obj_size(zram, index);
-+	if (*kind == CRYSTAL_SDDC_REF || *kind == CRYSTAL_SDDC_ALIAS) {
-+		if (state->target_size != (*ref)->size) {
-+			crystal_sddc_ref_put(*ref);
-+			*ref = NULL;
-+			return -EIO;
-+		}
-+		if (zram->table[index].handle || object_size) {
-+			crystal_sddc_ref_put(*ref);
-+			*ref = NULL;
-+			return -EIO;
-+		}
++	if (*kind != CRYSTAL_SDDC_DELTA) {
++		if (page_hash)
++			*page_hash = (*ref)->page_hash;
 +		return 0;
 +	}
-+	if (*kind != CRYSTAL_SDDC_DELTA) {
-+		crystal_sddc_ref_put(*ref);
-+		*ref = NULL;
-+		return -EIO;
-+	}
-+	if (!zram->table[index].handle ||
-+	    object_size <= sizeof(struct crystal_sddc_delta_header) ||
-+	    object_size > PAGE_SIZE) {
-+		crystal_sddc_ref_put(*ref);
-+		*ref = NULL;
-+		return -EIO;
-+	}
 +
-+	*wire_size = object_size;
-+	src = zs_map_object(zram->mem_pool, zram->table[index].handle, ZS_MM_RO);
++	*wire_size = crystal_sddc_obj_size(zram, index);
++	src = zs_map_object(zram->mem_pool, slot->handle, ZS_MM_RO);
 +	memcpy(wire, src, *wire_size);
-+	zs_unmap_object(zram->mem_pool, zram->table[index].handle);
-+	if (!crystal_sddc_delta_header_valid(*ref, wire, *wire_size) ||
-+	    le32_to_cpu(((struct crystal_sddc_delta_header *)wire)->target_size) !=
-+		    state->target_size) {
++	zs_unmap_object(zram->mem_pool, slot->handle);
++	if (!crystal_sddc_delta_header_valid(*ref, header, *wire_size) ||
++	    le16_to_cpu(header->target_size) != crystal_sddc_target_size(slot)) {
 +		crystal_sddc_ref_put(*ref);
 +		*ref = NULL;
 +		*wire_size = 0;
 +		return -EIO;
 +	}
++	if (page_hash)
++		*page_hash = le32_to_cpu(header->page_hash);
 +	return 0;
 +}
 +
@@ -12571,7 +12071,7 @@ index 0000000..0000001
 +	u32 wire_size;
 +	u32 page_hash = 0;
 +	u32 target_size = 0;
-+	u64 mutation_seq = 0;
++	u32 gen = 0;
 +	int ret;
 +
 +	sddc = crystal_sddc_manager_get(zram);
@@ -12582,14 +12082,14 @@ index 0000000..0000001
 +	crystal_sddc_slot_lock(zram, index);
 +	ret = crystal_sddc_capture_locked(sddc, index, NULL, &kind, &ref, dst,
 +					  &wire_size, &page_hash,
-+					  &target_size, &mutation_seq);
++					  &target_size, &gen);
 +	crystal_sddc_slot_unlock(zram, index);
 +	if (!ret)
 +		ret = crystal_sddc_restore(sddc, ref, kind, dst, wire_size, dst,
 +					   &size, true);
 +	if (!ret) {
 +		if (size == PAGE_SIZE)
-+			crystal_sddc_check_page_hash(sddc, index, mutation_seq,
++			crystal_sddc_check_page_hash(sddc, index, gen,
 +				ref, kind, ref->size, target_size, wire_size,
 +				page_hash, dst, "resident_read");
 +		else
@@ -12614,7 +12114,7 @@ index 0000000..0000001
 +	u32 wire_size;
 +	u32 page_hash = 0;
 +	u32 target_size = 0;
-+	u64 mutation_seq = 0;
++	u32 gen = 0;
 +	int ret;
 +
 +	if (!zram)
@@ -12632,7 +12132,7 @@ index 0000000..0000001
 +	dst = kmap_local_page(page);
 +	ret = crystal_sddc_capture_locked(sddc, index, NULL, &kind, &ref, dst,
 +					  &wire_size, &page_hash,
-+					  &target_size, &mutation_seq);
++					  &target_size, &gen);
 +	crystal_sddc_slot_unlock(zram, index);
 +	kunmap_local(dst);
 +	if (ret)
@@ -12643,7 +12143,7 @@ index 0000000..0000001
 +					 true);
 +	if (!ret) {
 +		if (size == PAGE_SIZE)
-+			crystal_sddc_check_page_hash(sddc, index, mutation_seq,
++			crystal_sddc_check_page_hash(sddc, index, gen,
 +				ref, kind, ref->size, target_size, wire_size,
 +				page_hash, dst, "resident_read_locked");
 +		else
@@ -12675,6 +12175,10 @@ index 0000000..0000001
 +	if (!sddc)
 +		return -EAGAIN;
 +
++	if (index >= sddc->nr_slots) {
++		ret = -EAGAIN;
++		goto out;
++	}
 +	crystal_sddc_slot_lock(zram, index);
 +	ret = crystal_sddc_capture_locked(sddc, index, snapshot, &kind, &ref,
 +					  dst, &wire_size, NULL, NULL, NULL);
@@ -12705,29 +12209,6 @@ index 0000000..0000001
 +		 kind == CRYSTAL_SDDC_ALIAS);
 +}
 +
-+static void crystal_sddc_native_wb_capture_abort_internal(
-+		struct crystal_sddc *sddc, u32 index,
-+		struct crystal_sddc_wb_state *state)
-+{
-+	struct crystal_sddc_ref *ref;
-+
-+	if (!state)
-+		return;
-+	if (crystal_sddc_xa_release_reservation(&sddc->wb_states, index)) {
-+		ref = state->ref_obj;
-+		state->ref_obj = NULL;
-+		crystal_sddc_ref_put(ref);
-+		kfree(state);
-+		return;
-+	}
-+	/*
-+	 * A published state is owned by the slot and must not be reclaimed by a
-+	 * late abort. Do not free @state when another owner already consumed the
-+	 * reservation; doing so would turn a duplicate abort into a UAF.
-+	 */
-+	WARN_ON_ONCE(1);
-+}
-+
 +static bool crystal_sddc_alias_ref_valid(struct crystal_sddc *sddc,
 +		const struct crystal_sddc_ref *ref)
 +{
@@ -12745,13 +12226,10 @@ index 0000000..0000001
 +		size_t *size, struct crystal_sddc_wb_capture *capture)
 +{
 +	struct crystal_sddc *sddc;
-+	struct crystal_sddc_slot_state *slot_state;
-+	struct crystal_sddc_wb_state *wb_state;
 +	struct crystal_sddc_ref *ref = NULL;
-+	const struct crystal_sddc_delta_header *header;
++	enum crystal_sddc_kind captured_kind;
 +	struct crystal_sddc_alias_header_v2 alias_header;
-+	void *src;
-+	u32 target_size;
++	u32 wire_size, target_size;
 +	u8 kind;
 +	int ret = -EAGAIN;
 +
@@ -12768,63 +12246,15 @@ index 0000000..0000001
 +	if (!sddc || index >= sddc->nr_slots)
 +		goto out_manager;
 +
-+	/*
-+	 * Reserve before taking the slot lock. Publication then becomes a
-+	 * non-allocating operation in the final writeback transaction.
-+	 */
-+	wb_state = kzalloc(sizeof(*wb_state), GFP_NOIO | __GFP_NOWARN);
-+	if (!wb_state) {
-+		ret = -ENOMEM;
-+		goto out_manager;
-+	}
-+	ret = xa_insert(&sddc->wb_states, index, NULL,
-+			GFP_NOIO | __GFP_NOWARN);
-+	if (ret) {
-+		kfree(wb_state);
-+		goto out_manager;
-+	}
-+
 +	crystal_sddc_slot_lock(zram, index);
-+	if (!crystal_sddc_snapshot_matches_locked(zram, index, snapshot))
-+		goto abort_reservation;
-+	slot_state = crystal_sddc_state_load_locked(sddc, index);
-+	if (!slot_state || slot_state->kind != kind)
-+		goto abort_reservation;
-+	if (!crystal_sddc_slot_state_storage_valid_locked(sddc, index,
-+			slot_state))
-+		goto abort_reservation;
-+	ref = crystal_sddc_slot_state_pin_ref_locked(sddc, slot_state, kind);
-+	if (!ref || ref->size != slot_state->ref_size)
-+		goto abort_ref;
-+	if (kind == CRYSTAL_SDDC_DELTA) {
-+		if (!crystal_sddc_delta_ref_valid(sddc, ref))
-+			goto abort_ref;
-+		if (!zram->table[index].handle ||
-+		    crystal_sddc_obj_size(zram, index) <= sizeof(*header) ||
-+		    crystal_sddc_obj_size(zram, index) > PAGE_SIZE)
-+			goto abort_ref;
-+
-+		*size = crystal_sddc_obj_size(zram, index);
-+		src = zs_map_object(zram->mem_pool, zram->table[index].handle,
-+				ZS_MM_RO);
-+		header = src;
-+		if (!crystal_sddc_delta_header_valid(ref, header, *size)) {
-+			zs_unmap_object(zram->mem_pool, zram->table[index].handle);
-+			goto abort_ref;
-+		}
-+		target_size = le32_to_cpu(header->target_size);
-+		if (target_size != slot_state->target_size) {
-+			zs_unmap_object(zram->mem_pool, zram->table[index].handle);
-+			goto abort_ref;
-+		}
-+		memcpy(dst, src, *size);
-+		zs_unmap_object(zram->mem_pool, zram->table[index].handle);
-+	} else {
-+		if (!crystal_sddc_alias_ref_valid(sddc, ref) ||
-+		    zram->table[index].handle ||
-+		    crystal_sddc_obj_size(zram, index))
-+			goto abort_ref;
-+		target_size = ref->size;
++	if (!crystal_sddc_test_flag(zram, index, ZRAM_UNDER_WB))
++		goto unlock;
++	ret = crystal_sddc_capture_locked(sddc, index, snapshot, &captured_kind,
++			&ref, dst, &wire_size, NULL, &target_size, NULL);
++	if (ret)
++		goto unlock;
++	*size = wire_size;
++	if (captured_kind == CRYSTAL_SDDC_ALIAS) {
 +		alias_header.magic = cpu_to_le32(CRYSTAL_SDDC_ALIAS_V2_MAGIC);
 +		alias_header.ref_id = cpu_to_le32(ref->cookie.id);
 +		alias_header.ref_generation = cpu_to_le32(ref->cookie.generation);
@@ -12832,173 +12262,82 @@ index 0000000..0000001
 +				ref->size, target_size);
 +		*size = sizeof(alias_header);
 +		memcpy(dst, &alias_header, *size);
-+		if (!crystal_sddc_native_wb_header_valid(ref, dst, *size, kind))
-+			goto abort_ref;
 +	}
 +
-+	wb_state->mutation_seq = snapshot->mutation_seq;
-+	wb_state->ref = ref->cookie;
-+	wb_state->ref_obj = ref;
-+	wb_state->ref_size = ref->size;
-+	wb_state->target_size = target_size;
-+	wb_state->wire_size = *size;
-+	wb_state->page_hash = slot_state->page_hash;
-+	wb_state->kind = kind;
-+	capture->private = wb_state;
++	capture->private = ref;
 +	capture->manager = sddc;
 +	capture->index = index;
 +	capture->ref = ref->cookie;
 +	capture->ref_size = ref->size;
-+	capture->target_size = wb_state->target_size;
++	capture->target_size = target_size;
 +	capture->wire_size = *size;
-+	capture->page_hash = wb_state->page_hash;
++	capture->gen = snapshot->gen;
 +	capture->kind = kind;
 +	crystal_sddc_slot_unlock(zram, index);
 +	return 0;
 +
-+abort_ref:
-+	crystal_sddc_ref_put(ref);
-+abort_reservation:
-+	*size = 0;
++unlock:
 +	crystal_sddc_slot_unlock(zram, index);
-+	crystal_sddc_native_wb_capture_abort_internal(sddc, index, wb_state);
 +out_manager:
 +	if (sddc)
 +		crystal_sddc_manager_put(sddc);
 +	return ret;
 +}
 +
-+bool crystal_sddc_native_wb_install_locked(struct zram *zram, u32 index,
++bool crystal_sddc_native_wb_validate_locked(struct zram *zram, u32 index,
 +		const struct crystal_sddc_snapshot *snapshot,
++		const struct crystal_sddc_wb_capture *capture)
++{
++	struct crystal_sddc *sddc = zram->sddc;
++	struct zram_table_entry *slot;
++
++	if (!sddc || !capture || !snapshot || !capture->private ||
++	    sddc != capture->manager || index >= sddc->nr_slots ||
++	    capture->index != index || capture->kind != snapshot->kind ||
++	    capture->gen != snapshot->gen ||
++	    !crystal_sddc_native_wb_kind(capture->kind) ||
++	    !crystal_sddc_test_flag(zram, index, ZRAM_UNDER_WB) ||
++	    !crystal_sddc_snapshot_matches_locked(zram, index, snapshot) ||
++	    !crystal_sddc_storage_valid_locked(sddc, index, capture->kind))
++		return false;
++
++	slot = &zram->table[index];
++	return crystal_sddc_object_ref(slot->sddc_object) == capture->private &&
++		crystal_sddc_cookie_equal(&capture->ref, &snapshot->ref) &&
++		capture->ref_size == snapshot->ref_size &&
++		capture->target_size == snapshot->target_size &&
++		capture->wire_size == (capture->kind == CRYSTAL_SDDC_DELTA ?
++			crystal_sddc_obj_size(zram, index) :
++			sizeof(struct crystal_sddc_alias_header_v2));
++}
++
++/* The same lock covers validation, freeing the old slot and pin transfer. */
++void crystal_sddc_native_wb_install_locked(struct zram *zram, u32 index,
 +		struct crystal_sddc_wb_capture *capture)
 +{
-+	struct crystal_sddc *sddc;
-+	struct crystal_sddc_slot_state *slot_state;
-+	struct crystal_sddc_wb_state *state;
-+	u8 kind;
++	struct crystal_sddc *sddc = capture->manager;
++	struct zram_table_entry *slot = &zram->table[index];
 +
-+	if (!zram || !snapshot || !capture || !capture->private ||
-+		!crystal_sddc_native_wb_kind(snapshot->kind))
-+		return false;
-+	kind = snapshot->kind;
-+	sddc = capture->manager;
-+	state = capture->private;
-+	if (!sddc || sddc != zram->sddc || !READ_ONCE(zram->table) ||
-+		index >= sddc->nr_slots ||
-+		capture->index != index || capture->kind != kind ||
-+		state->kind != kind ||
-+		!crystal_sddc_cookie_equal(&capture->ref, &snapshot->ref) ||
-+		(snapshot->ref_size && snapshot->ref_size != capture->ref_size) ||
-+		(snapshot->target_size &&
-+		 snapshot->target_size != capture->target_size) ||
-+		state->wire_size != capture->wire_size ||
-+		state->ref_size != capture->ref_size ||
-+		state->target_size != capture->target_size ||
-+		!state->ref_obj ||
-+		!crystal_sddc_ref_valid_for_kind(sddc, state->ref_obj, kind) ||
-+		state->ref_obj->size != state->ref_size ||
-+		!crystal_sddc_cookie_equal(&state->ref, &capture->ref) ||
-+		!crystal_sddc_cookie_equal(&state->ref_obj->cookie,
-+			&capture->ref) ||
-+		!crystal_sddc_native_wb_wire_size_valid(kind,
-+			capture->wire_size))
-+		return false;
-+	slot_state = crystal_sddc_state_load_locked(sddc, index);
-+	if (!slot_state || slot_state->kind != kind ||
-+	    !crystal_sddc_cookie_equal(&slot_state->ref, &capture->ref) ||
-+	    slot_state->ref_obj != state->ref_obj ||
-+	    slot_state->ref_size != capture->ref_size ||
-+	    slot_state->target_size != capture->target_size ||
-+	    !crystal_sddc_slot_state_storage_valid_locked(sddc, index,
-+		    slot_state))
-+		return false;
-+	if (kind == CRYSTAL_SDDC_DELTA) {
-+		if (crystal_sddc_obj_size(zram, index) != capture->wire_size)
-+			return false;
-+	} else if (zram->table[index].handle ||
-+		   crystal_sddc_obj_size(zram, index)) {
-+		return false;
-+	}
-+	if (!crystal_sddc_snapshot_matches_locked(zram, index, snapshot))
-+		return false;
-+	if (!crystal_sddc_wb_state_install_locked(sddc, index, state))
-+		return false;
++	crystal_sddc_set_object(slot, crystal_sddc_object_word(capture->private,
++			capture->kind, true), capture->target_size);
 +	capture->private = NULL;
-+	return true;
-+}
-+
-+void crystal_sddc_native_wb_finalize_locked(struct zram *zram, u32 index)
-+{
-+	struct crystal_sddc *sddc;
-+	struct crystal_sddc_wb_state *state;
-+
-+	if (!zram || !zram->sddc)
-+		return;
-+	sddc = zram->sddc;
-+	if (index >= sddc->nr_slots)
-+		return;
-+	state = crystal_sddc_wb_state_load_raw(sddc, index);
-+	if (!state || state == XA_ZERO_ENTRY || xa_is_err(state) ||
-+		!crystal_sddc_native_wb_kind(state->kind) || !state->ref_obj)
-+		return;
-+	state->mutation_seq = sddc->mutation_seq[index];
-+	if (!state->accounted) {
-+		state->accounted = true;
-+		if (state->kind == CRYSTAL_SDDC_DELTA) {
-+			atomic64_inc(&sddc->stats.wb_deltas);
-+			atomic64_add(state->wire_size,
-+				     &sddc->stats.wb_delta_bytes);
-+		} else {
-+			atomic64_inc(&sddc->stats.wb_aliases);
-+			atomic64_add(state->wire_size,
-+				     &sddc->stats.wb_alias_bytes);
-+		}
++	if (capture->kind == CRYSTAL_SDDC_DELTA) {
++		atomic64_inc(&sddc->stats.wb_deltas);
++		atomic64_add(capture->wire_size, &sddc->stats.wb_delta_bytes);
++	} else {
++		atomic64_inc(&sddc->stats.wb_aliases);
++		atomic64_add(capture->wire_size, &sddc->stats.wb_alias_bytes);
 +	}
 +}
 +
-+/*
-+ * native writeback 事务清理唯一出口：abort 未提交的 capture 状态、
-+ * 释放 manager 引用并清零 capture。以原 abort 实现为基准合并：
-+ * finish 的调用点 install 成功后 capture->private 已为 NULL，清理
-+ * 逻辑自然退化；abort 的 zram 参数从未使用。二者合并安全。
-+ */
 +void crystal_sddc_native_wb_release(struct crystal_sddc_wb_capture *capture)
 +{
-+	struct crystal_sddc *sddc;
-+
 +	if (!capture)
 +		return;
-+	sddc = capture->manager;
-+	if (sddc && capture->private)
-+		crystal_sddc_native_wb_capture_abort_internal(sddc,
-+				capture->index, capture->private);
-+	if (sddc)
-+		crystal_sddc_manager_put(sddc);
++	crystal_sddc_ref_put(capture->private);
++	if (capture->manager)
++		crystal_sddc_manager_put(capture->manager);
 +	memset(capture, 0, sizeof(*capture));
-+}
-+
-+void crystal_sddc_native_wb_free_locked(struct zram *zram, u32 index)
-+{
-+	struct crystal_sddc *sddc;
-+	struct crystal_sddc_wb_state *state;
-+
-+	if (!zram || !zram->sddc)
-+		return;
-+	sddc = zram->sddc;
-+	if (index >= sddc->nr_slots)
-+		return;
-+	state = crystal_sddc_wb_state_erase_locked(sddc, index);
-+	if (!state)
-+		return;
-+	if (state->kind == CRYSTAL_SDDC_DELTA && state->accounted) {
-+		atomic64_dec(&sddc->stats.wb_deltas);
-+		atomic64_sub(state->wire_size, &sddc->stats.wb_delta_bytes);
-+	} else if (state->kind == CRYSTAL_SDDC_ALIAS && state->accounted) {
-+		atomic64_dec(&sddc->stats.wb_aliases);
-+		atomic64_sub(state->wire_size, &sddc->stats.wb_alias_bytes);
-+	}
-+	crystal_sddc_ref_put(state->ref_obj);
-+	kfree(state);
 +}
 +
 +bool crystal_sddc_native_wb_pin_locked(struct zram *zram, u32 index,
@@ -13006,7 +12345,7 @@ index 0000000..0000001
 +		struct crystal_sddc_wb_ref *wb_ref)
 +{
 +	struct crystal_sddc *sddc;
-+	struct crystal_sddc_wb_state *state;
++	u32 wire_size;
 +	struct crystal_sddc_ref *ref;
 +	u8 kind;
 +
@@ -13026,40 +12365,24 @@ index 0000000..0000001
 +	    !crystal_sddc_snapshot_matches_locked(zram, index, snapshot))
 +		goto fail;
 +
-+	state = crystal_sddc_wb_state_load_raw(sddc, index);
-+	if (!state || state == XA_ZERO_ENTRY || xa_is_err(state) ||
-+	    state->kind != kind || !state->ref_obj ||
-+	    !crystal_sddc_cookie_equal(&state->ref, &snapshot->ref) ||
-+	    state->ref_size != snapshot->ref_size ||
-+	    state->target_size != snapshot->target_size ||
-+	    state->wire_size > PAGE_SIZE ||
-+	    state->wire_size != crystal_sddc_obj_size(zram, index))
++	if (!(snapshot->object & SDDC_NATIVE))
 +		goto fail;
-+	if (!crystal_sddc_native_wb_wire_size_valid(kind, state->wire_size))
++	ref = crystal_sddc_object_ref(zram->table[index].sddc_object);
++	wire_size = crystal_sddc_obj_size(zram, index);
++	if (!crystal_sddc_native_wb_wire_size_valid(kind, wire_size) ||
++	    !crystal_sddc_ref_valid_for_kind(sddc, ref, kind) ||
++	    snapshot->target_size < CRYSTAL_SDDC_SAMPLE_SIZE ||
++	    snapshot->target_size > PAGE_SIZE ||
++	    (kind == CRYSTAL_SDDC_ALIAS && ref->size != snapshot->target_size) ||
++	    !refcount_inc_not_zero(&ref->refs))
 +		goto fail;
-+
-+	ref = crystal_sddc_wb_state_pin_ref_locked(sddc, state, kind);
-+	if (!ref)
-+		goto fail;
-+	if (ref != state->ref_obj ||
-+	    state->ref_size != ref->size ||
-+	    snapshot->ref_size != ref->size ||
-+	    snapshot->target_size != state->target_size ||
-+	    (kind == CRYSTAL_SDDC_DELTA &&
-+	     !crystal_sddc_delta_ref_valid(sddc, ref)) ||
-+	    (kind == CRYSTAL_SDDC_ALIAS &&
-+	     !crystal_sddc_alias_ref_valid(sddc, ref))) {
-+		crystal_sddc_ref_put(ref);
-+		goto fail;
-+	}
-+
 +	wb_ref->private = ref;
 +	wb_ref->manager = sddc;
 +	wb_ref->ref = ref->cookie;
 +	wb_ref->ref_size = ref->size;
-+	wb_ref->target_size = state->target_size;
-+	wb_ref->wire_size = state->wire_size;
-+	wb_ref->page_hash = state->page_hash;
++	wb_ref->target_size = snapshot->target_size;
++	wb_ref->wire_size = wire_size;
++	wb_ref->gen = snapshot->gen;
 +	wb_ref->kind = kind;
 +	return true;
 +
@@ -13109,7 +12432,7 @@ index 0000000..0000001
 +		ret = -EIO;
 +		goto out;
 +	}
-+	if (snapshot->ref_size && snapshot->ref_size != ref->size) {
++	if (snapshot->ref_size != ref->size) {
 +		ret = -EIO;
 +		goto out;
 +	}
@@ -13121,8 +12444,7 @@ index 0000000..0000001
 +	}
 +	target_size = crystal_sddc_native_wb_target_size(wire,
 +			(u32)wire_size, kind);
-+	if ((snapshot->target_size &&
-+	     snapshot->target_size != target_size)) {
++	if (snapshot->target_size != target_size) {
 +		ret = -EIO;
 +		goto out;
 +	}
@@ -13130,11 +12452,14 @@ index 0000000..0000001
 +	ret = crystal_sddc_restore(sddc, ref, kind, wire, wire_size, dst,
 +			&size, true);
 +	if (!ret) {
++		const struct crystal_sddc_delta_header *header = wire;
++		u32 hash = kind == CRYSTAL_SDDC_DELTA ?
++			le32_to_cpu(header->page_hash) : ref->page_hash;
++
 +		if (size == PAGE_SIZE)
-+			crystal_sddc_check_page_hash(sddc, index,
-+				snapshot->mutation_seq, ref, kind, ref->size,
-+				target_size, (u32)wire_size, snapshot->page_hash,
-+				dst, "native_wb_read");
++			crystal_sddc_check_page_hash(sddc, index, snapshot->gen,
++				ref, kind, ref->size, target_size, (u32)wire_size,
++				hash, dst, "native_wb_read");
 +		else
 +			atomic64_inc(&sddc->stats.integrity_skipped);
 +	}
@@ -13163,7 +12488,13 @@ index 0000000..0000001
 +		ret = -EAGAIN;
 +		goto out;
 +	}
-+	ref = crystal_sddc_ref_pin(sddc, &snapshot->ref);
++	crystal_sddc_slot_lock(zram, index);
++	if (crystal_sddc_test_flag(zram, index, ZRAM_WB) &&
++	    wire_size == crystal_sddc_obj_size(zram, index) &&
++	    (snapshot->object & SDDC_NATIVE) &&
++	    crystal_sddc_snapshot_matches_locked(zram, index, snapshot))
++		ref = crystal_sddc_ref_pin(sddc, &snapshot->ref);
++	crystal_sddc_slot_unlock(zram, index);
 +	if (!ref) {
 +		ret = -EAGAIN;
 +		goto out;
@@ -13191,13 +12522,12 @@ index 0000000..0000001
 +	ref = wb_ref->private;
 +	if (!sddc || sddc->zram != zram || !ref ||
 +	    index >= sddc->nr_slots ||
-+	    wb_ref->kind != snapshot->kind ||
++	    wb_ref->kind != snapshot->kind || wb_ref->gen != snapshot->gen ||
++	    snapshot->object != crystal_sddc_object_word(ref, wb_ref->kind, true) ||
 +	    !crystal_sddc_cookie_equal(&wb_ref->ref, &snapshot->ref) ||
-+	    (wb_ref->ref_size && snapshot->ref_size &&
-+	     wb_ref->ref_size != snapshot->ref_size) ||
-+	    (wb_ref->target_size && snapshot->target_size &&
-+	     wb_ref->target_size != snapshot->target_size) ||
-+	    (wb_ref->wire_size && wire_size != wb_ref->wire_size))
++	    wb_ref->ref_size != snapshot->ref_size ||
++	    wb_ref->target_size != snapshot->target_size ||
++	    wire_size != wb_ref->wire_size)
 +		return -EAGAIN;
 +
 +	return crystal_sddc_native_wb_restore_ref(sddc, ref, page, index,
@@ -13275,6 +12605,11 @@ index 0000000..0000001
 +		atomic64_read(&sddc->stats.conversion_failures);
 +	stats->decode_failures = atomic64_read(&sddc->stats.decode_failures);
 +	stats->flatten_failures = atomic64_read(&sddc->stats.flatten_failures);
++	stats->integrity_checks = atomic64_read(&sddc->stats.integrity_checks);
++	stats->integrity_failures = atomic64_read(&sddc->stats.integrity_failures);
++	stats->integrity_skipped = atomic64_read(&sddc->stats.integrity_skipped);
++	stats->integrity_hash_failures =
++		atomic64_read(&sddc->stats.integrity_hash_failures);
 +	stats->limit_rejects = atomic64_read(&sddc->stats.limit_rejects);
 +	stats->pending_max = atomic64_read(&sddc->stats.pending_max);
 +	spin_lock(&sddc->state_lock);
@@ -13399,7 +12734,7 @@ index 0000000..0000001
 +struct crystal_sddc_test_ctx {
 +	struct zram zram;
 +	struct crystal_sddc sddc;
-+	u64 mutation_seq[CRYSTAL_SDDC_TEST_SLOTS];
++	struct crystal_sddc_ref ref;
 +	struct zram_table_entry table[CRYSTAL_SDDC_TEST_SLOTS];
 +	struct zcomp comp;
 +};
@@ -13439,15 +12774,19 @@ index 0000000..0000001
 +	spin_lock_init(&ctx->zram.sddc_lock);
 +
 +	ctx->sddc.zram = &ctx->zram;
-+	ctx->sddc.mutation_seq = ctx->mutation_seq;
++	ctx->ref.sddc = &ctx->sddc;
++	ctx->ref.cookie.id = 31;
++	ctx->ref.cookie.generation = 0xf0000007U;
++	ctx->ref.size = CRYSTAL_SDDC_INDEX_MIN_SIZE;
++	ctx->ref.handle = 0x1234;
++	ctx->ref.page_hash = CRYSTAL_SDDC_TEST_PAGE_HASH;
++	refcount_set(&ctx->ref.refs, 2);
 +	ctx->sddc.nr_slots = CRYSTAL_SDDC_TEST_SLOTS;
 +	spin_lock_init(&ctx->sddc.state_lock);
 +	spin_lock_init(&ctx->sddc.index_lock);
 +	spin_lock_init(&ctx->sddc.active_lock);
 +	ida_init(&ctx->sddc.ref_ids);
 +	xa_init(&ctx->sddc.refs);
-+	xa_init(&ctx->sddc.slot_states);
-+	xa_init(&ctx->sddc.wb_states);
 +	atomic_set(&ctx->sddc.active_ops, 0);
 +	init_waitqueue_head(&ctx->sddc.active_wait);
 +	ctx->sddc.observe_pending = bitmap_zalloc(CRYSTAL_SDDC_TEST_SLOTS,
@@ -13462,52 +12801,22 @@ index 0000000..0000001
 +static void crystal_sddc_state_test_exit(struct kunit *test)
 +{
 +	struct crystal_sddc_test_ctx *ctx = test->priv;
-+	struct crystal_sddc_slot_state *state;
-+	struct crystal_sddc_wb_state *wb_state;
-+	unsigned long index;
 +
 +	if (!ctx)
 +		return;
 +
 +	bitmap_free(ctx->sddc.observe_pending);
-+	xa_for_each(&ctx->sddc.slot_states, index, state) {
-+		state = xa_erase(&ctx->sddc.slot_states, index);
-+		if (state && state != XA_ZERO_ENTRY && !xa_is_err(state))
-+			kfree(state);
-+	}
-+	xa_for_each(&ctx->sddc.wb_states, index, wb_state) {
-+		wb_state = xa_erase(&ctx->sddc.wb_states, index);
-+		if (wb_state && wb_state != XA_ZERO_ENTRY && !xa_is_err(wb_state))
-+			kfree(wb_state);
-+	}
-+	xa_destroy(&ctx->sddc.slot_states);
-+	xa_destroy(&ctx->sddc.wb_states);
 +	xa_destroy(&ctx->sddc.refs);
 +	ida_destroy(&ctx->sddc.ref_ids);
 +}
 +
-+static struct crystal_sddc_slot_state *
-+crystal_sddc_test_install_state(struct crystal_sddc_test_ctx *ctx, u32 index,
++static void crystal_sddc_test_install_state(struct crystal_sddc_test_ctx *ctx,
 +		enum crystal_sddc_kind kind)
 +{
-+	struct crystal_sddc_slot_state *state;
-+	int ret;
-+
-+	state = kzalloc(sizeof(*state), GFP_KERNEL);
-+	if (!state)
-+		return NULL;
-+	state->kind = kind;
-+	state->ref_size = CRYSTAL_SDDC_INDEX_MIN_SIZE;
-+	state->target_size = CRYSTAL_SDDC_INDEX_MIN_SIZE;
-+	state->page_hash = CRYSTAL_SDDC_TEST_PAGE_HASH;
-+	ret = xa_insert(&ctx->sddc.slot_states, index, state, GFP_KERNEL);
-+	if (ret) {
-+		kfree(state);
-+		return NULL;
-+	}
-+	return state;
++	crystal_sddc_set_object(&ctx->table[0],
++			crystal_sddc_object_word(&ctx->ref, kind, false),
++			ctx->ref.size);
 +}
-+
 +static void crystal_sddc_observe_bitmap_test(struct kunit *test)
 +{
 +	struct crystal_sddc_test_ctx *ctx = test->priv;
@@ -13633,7 +12942,9 @@ index 0000000..0000001
 +
 +static void crystal_sddc_sample_eligibility_test(struct kunit *test)
 +{
-+	KUNIT_EXPECT_TRUE(test,
++	KUNIT_EXPECT_FALSE(test,
++		crystal_sddc_sample_eligible(CRYSTAL_SDDC_INDEX_MIN_SIZE - 1));
++	KUNIT_EXPECT_FALSE(test,
 +		crystal_sddc_sample_eligible(CRYSTAL_SDDC_INDEX_MIN_SIZE));
 +	KUNIT_EXPECT_TRUE(test,
 +		crystal_sddc_sample_eligible(CRYSTAL_SDDC_INDEX_MIN_SIZE + 1));
@@ -13751,125 +13062,65 @@ index 0000000..0000001
 +static void crystal_sddc_slot_state_ref_obj_pin_test(struct kunit *test)
 +{
 +	struct crystal_sddc_test_ctx *ctx = test->priv;
-+	struct crystal_sddc_ref ref = {
-+		.sddc = &ctx->sddc,
-+		.cookie = { .id = 30, .generation = 4 },
-+		.handle = 0x1234,
-+		.size = CRYSTAL_SDDC_INDEX_MIN_SIZE,
-+		.prio = ZRAM_PRIMARY_COMP,
-+	};
-+	struct crystal_sddc_slot_state state = {
-+		.ref = ref.cookie,
-+		.ref_obj = &ref,
-+		.ref_size = ref.size,
-+		.target_size = ref.size,
-+		.page_hash = CRYSTAL_SDDC_TEST_PAGE_HASH,
-+		.kind = CRYSTAL_SDDC_REF,
-+	};
-+	struct crystal_sddc_ref *pinned;
++	struct crystal_sddc_ref *ref;
 +
-+	refcount_set(&ref.refs, 2);
-+	KUNIT_ASSERT_TRUE(test, xa_empty(&ctx->sddc.refs));
-+
-+	pinned = crystal_sddc_slot_state_pin_ref_locked(&ctx->sddc, &state,
-+			CRYSTAL_SDDC_REF);
-+	KUNIT_ASSERT_PTR_EQ(test, pinned, &ref);
-+	KUNIT_EXPECT_EQ(test, refcount_read(&ref.refs), 3U);
-+	crystal_sddc_ref_put(pinned);
-+	KUNIT_EXPECT_EQ(test, refcount_read(&ref.refs), 2U);
-+
-+	state.ref.generation++;
-+	KUNIT_EXPECT_NULL(test,
-+		crystal_sddc_slot_state_pin_ref_locked(&ctx->sddc, &state,
-+			CRYSTAL_SDDC_REF));
-+	state.ref = ref.cookie;
-+	state.ref_size++;
-+	KUNIT_EXPECT_NULL(test,
-+		crystal_sddc_slot_state_pin_ref_locked(&ctx->sddc, &state,
-+			CRYSTAL_SDDC_REF));
-+	state.ref_size = ref.size;
-+	state.target_size--;
-+	KUNIT_EXPECT_NULL(test,
-+		crystal_sddc_slot_state_pin_ref_locked(&ctx->sddc, &state,
-+			CRYSTAL_SDDC_REF));
-+	state.target_size = ref.size;
-+	state.kind = CRYSTAL_SDDC_ALIAS;
-+	KUNIT_EXPECT_NULL(test,
-+		crystal_sddc_slot_state_pin_ref_locked(&ctx->sddc, &state,
-+			CRYSTAL_SDDC_REF));
-+	KUNIT_EXPECT_EQ(test, refcount_read(&ref.refs), 2U);
++	crystal_sddc_test_install_state(ctx, CRYSTAL_SDDC_REF);
++	crystal_sddc_slot_lock(&ctx->zram, 0);
++	ref = crystal_sddc_resident_pin_locked(&ctx->sddc, 0, CRYSTAL_SDDC_REF);
++	crystal_sddc_slot_unlock(&ctx->zram, 0);
++	KUNIT_ASSERT_PTR_EQ(test, ref, &ctx->ref);
++	KUNIT_EXPECT_EQ(test, refcount_read(&ref->refs), 3U);
++	crystal_sddc_ref_put(ref);
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_storage_valid_locked(&ctx->sddc,
++			0, CRYSTAL_SDDC_ALIAS));
++	ctx->ref.size++;
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_storage_valid_locked(&ctx->sddc,
++			0, CRYSTAL_SDDC_REF));
++	KUNIT_EXPECT_EQ(test, refcount_read(&ref->refs), 2U);
 +}
 +
 +static void crystal_sddc_snapshot_identity_test(struct kunit *test)
 +{
 +	struct crystal_sddc_test_ctx *ctx = test->priv;
-+	struct crystal_sddc_slot_state *state;
++	struct zram_table_entry *slot = &ctx->table[0];
 +	struct crystal_sddc_snapshot snapshot;
++	struct crystal_sddc_ref other = { };
 +
-+	ctx->mutation_seq[0] = 41;
-+	state = crystal_sddc_test_install_state(ctx, 0,
-+			CRYSTAL_SDDC_DELTA);
-+	KUNIT_ASSERT_NOT_NULL(test, state);
-+	state->ref.id = 9;
-+	state->ref.generation = 3;
-+	crystal_sddc_slot_lock(&ctx->zram, 0);
++	slot->flags = FIELD_PREP(ZRAM_SDDC_GEN_MASK, 41);
++	crystal_sddc_test_install_state(ctx, CRYSTAL_SDDC_ALIAS);
 +	crystal_sddc_snapshot_locked(&ctx->zram, 0, &snapshot);
-+	crystal_sddc_slot_unlock(&ctx->zram, 0);
-+	KUNIT_ASSERT_TRUE(test,
-+			crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
-+
-+	ctx->mutation_seq[0]++;
-+	KUNIT_EXPECT_FALSE(test,
-+			crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
-+	ctx->mutation_seq[0] = snapshot.mutation_seq;
-+	state->kind = CRYSTAL_SDDC_ALIAS;
-+	KUNIT_EXPECT_FALSE(test,
-+			crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
-+	state->kind = snapshot.kind;
-+	state->ref.generation++;
-+	KUNIT_EXPECT_FALSE(test,
-+			crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
-+	state->ref = snapshot.ref;
-+	state->ref.id++;
-+	KUNIT_EXPECT_FALSE(test,
-+			crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
-+	state->ref = snapshot.ref;
-+	state->page_hash++;
-+	KUNIT_EXPECT_TRUE(test,
-+			crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
-+	state->page_hash = snapshot.page_hash;
-+	KUNIT_EXPECT_TRUE(test,
-+			crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
++	KUNIT_EXPECT_TRUE(test, crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
++	KUNIT_EXPECT_EQ(test, snapshot.gen, 41U);
++	KUNIT_EXPECT_EQ(test, snapshot.ref.generation, 0xf0000007U);
++	other.cookie = ctx->ref.cookie;
++	other.size = ctx->ref.size;
++	slot->sddc_object = crystal_sddc_object_word(&other, CRYSTAL_SDDC_ALIAS, false);
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
++	slot->sddc_object = snapshot.object | SDDC_NATIVE;
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
++	slot->sddc_object = snapshot.object ^ 1;
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
++	slot->sddc_object = snapshot.object;
++	ctx->ref.cookie.generation++;
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
++	ctx->ref.cookie = snapshot.ref;
++	ctx->ref.cookie.id++;
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
++	ctx->ref.cookie = snapshot.ref;
++	crystal_sddc_mutation_advance_locked(slot);
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
 +}
 +
 +static void crystal_sddc_slot_owner_test(struct kunit *test)
 +{
 +	struct crystal_sddc_test_ctx *ctx = test->priv;
-+	struct crystal_sddc_slot_state *state;
-+	struct crystal_sddc_ref ref = {
-+		.sddc = &ctx->sddc,
-+		.cookie = { .id = 31, .generation = 7 },
-+		.handle = 0x1234,
-+		.size = CRYSTAL_SDDC_INDEX_MIN_SIZE,
-+		.prio = ZRAM_PRIMARY_COMP,
-+	};
 +	enum crystal_sddc_kind kind;
-+	int ret;
 +
-+	refcount_set(&ref.refs, 3);
-+	ret = xa_reserve(&ctx->sddc.refs, ref.cookie.id, GFP_KERNEL);
-+	KUNIT_ASSERT_EQ(test, ret, 0);
-+	KUNIT_ASSERT_TRUE(test,
-+			crystal_sddc_ref_publish(&ctx->sddc, &ref));
-+	ctx->mutation_seq[0] = 12;
-+	state = crystal_sddc_test_install_state(ctx, 0,
-+			CRYSTAL_SDDC_DELTA);
-+	KUNIT_ASSERT_NOT_NULL(test, state);
-+	state->ref = ref.cookie;
-+	state->accounted_size = 80;
-+	state->saved_size = 64;
-+	state->ref_size = ref.size;
-+	state->target_size = CRYSTAL_SDDC_INDEX_MIN_SIZE;
++	refcount_set(&ctx->ref.refs, 3);
++	ctx->ref.size = 144;
++	crystal_sddc_test_install_state(ctx, CRYSTAL_SDDC_DELTA);
++	ctx->table[0].handle = 0x4321;
++	crystal_sddc_set_obj_size(&ctx->zram, 0, 80);
 +	atomic64_set(&ctx->sddc.stats.deltas, 1);
 +	atomic64_set(&ctx->sddc.stats.delta_bytes, 80);
 +	atomic64_set(&ctx->sddc.stats.saved_bytes, 64);
@@ -13879,7 +13130,7 @@ index 0000000..0000001
 +			CRYSTAL_SDDC_RELEASE_OTHER);
 +	crystal_sddc_slot_unlock(&ctx->zram, 0);
 +	KUNIT_EXPECT_EQ(test, kind, CRYSTAL_SDDC_DELTA);
-+	KUNIT_EXPECT_EQ(test, refcount_read(&ref.refs), 2U);
++	KUNIT_EXPECT_EQ(test, refcount_read(&ctx->ref.refs), 2U);
 +	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.deltas),
 +			(s64)0);
 +	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.delta_bytes),
@@ -13892,193 +13143,165 @@ index 0000000..0000001
 +			CRYSTAL_SDDC_RELEASE_OTHER);
 +	crystal_sddc_slot_unlock(&ctx->zram, 0);
 +	KUNIT_EXPECT_EQ(test, kind, CRYSTAL_SDDC_NONE);
-+	KUNIT_EXPECT_EQ(test, refcount_read(&ref.refs), 2U);
++	KUNIT_EXPECT_EQ(test, refcount_read(&ctx->ref.refs), 2U);
 +	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.delta_bytes),
 +			(s64)0);
 +	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.saved_bytes),
 +			(s64)0);
-+	xa_erase(&ctx->sddc.refs, ref.cookie.id);
++	KUNIT_EXPECT_EQ(test, crystal_sddc_target_size(&ctx->table[0]), 0U);
 +}
 +
 +static void crystal_sddc_stale_job_key_test(struct kunit *test)
 +{
 +	struct crystal_sddc_test_ctx *ctx = test->priv;
 +	struct crystal_sddc_job_key key = {
-+		.mutation_seq = 19,
++		.gen = 19,
 +		.handle = 0x1234,
 +		.index = 0,
 +		.size = 512,
 +		.prio = ZRAM_PRIMARY_COMP,
 +	};
 +
-+	ctx->mutation_seq[0] = key.mutation_seq;
++	ctx->table[0].flags = FIELD_PREP(ZRAM_SDDC_GEN_MASK, key.gen);
 +	ctx->table[0].handle = key.handle;
 +	crystal_sddc_set_obj_size(&ctx->zram, 0, key.size);
 +	KUNIT_ASSERT_TRUE(test, crystal_sddc_test_job_matches(ctx, &key));
 +
-+	ctx->mutation_seq[0]++;
++	crystal_sddc_mutation_advance_locked(&ctx->table[0]);
 +	KUNIT_EXPECT_FALSE(test, crystal_sddc_test_job_matches(ctx, &key));
-+	ctx->mutation_seq[0] = key.mutation_seq;
++	ctx->table[0].flags -= BIT(36);
 +	ctx->table[0].handle++;
 +	KUNIT_EXPECT_FALSE(test, crystal_sddc_test_job_matches(ctx, &key));
 +	ctx->table[0].handle = key.handle;
-+	KUNIT_ASSERT_NOT_NULL(test, crystal_sddc_test_install_state(ctx,
-+			0, CRYSTAL_SDDC_ALIAS));
++	crystal_sddc_test_install_state(ctx, CRYSTAL_SDDC_ALIAS);
 +	KUNIT_EXPECT_FALSE(test, crystal_sddc_test_job_matches(ctx, &key));
-+}
-+
-+static void crystal_sddc_sparse_reservation_test(struct kunit *test)
-+{
-+	struct crystal_sddc_test_ctx *ctx = test->priv;
-+	struct crystal_sddc_slot_state *state;
-+	struct crystal_sddc_snapshot snapshot;
-+	u64 reservation_seq = 73;
-+
-+	ctx->mutation_seq[0] = reservation_seq;
-+	KUNIT_ASSERT_TRUE(test, xa_empty(&ctx->sddc.slot_states));
-+	crystal_sddc_slot_lock(&ctx->zram, 0);
-+	crystal_sddc_snapshot_locked(&ctx->zram, 0, &snapshot);
-+	crystal_sddc_slot_unlock(&ctx->zram, 0);
-+	KUNIT_EXPECT_EQ(test, snapshot.mutation_seq, (u64)73);
-+	KUNIT_EXPECT_EQ(test, snapshot.kind, (u8)CRYSTAL_SDDC_NONE);
-+
-+	state = crystal_sddc_state_prepare(&ctx->sddc, 0);
-+	KUNIT_ASSERT_NOT_NULL(test, state);
-+	KUNIT_EXPECT_FALSE(test, xa_empty(&ctx->sddc.slot_states));
-+	KUNIT_EXPECT_NULL(test, xa_load(&ctx->sddc.slot_states, 0));
-+	crystal_sddc_slot_lock(&ctx->zram, 0);
-+	KUNIT_EXPECT_EQ(test,
-+		crystal_sddc_slot_free_locked(&ctx->zram, 0,
-+			CRYSTAL_SDDC_RELEASE_OTHER),
-+		CRYSTAL_SDDC_NONE);
-+	crystal_sddc_slot_unlock(&ctx->zram, 0);
-+	/* A free must leave an in-flight reservation for its owner to abort;
-+	 * otherwise a later conversion could reuse it. */
-+	KUNIT_EXPECT_FALSE(test, xa_empty(&ctx->sddc.slot_states));
-+	KUNIT_EXPECT_TRUE(test, crystal_sddc_state_identity_changed(&ctx->sddc,
-+			0, reservation_seq));
-+	crystal_sddc_state_abort(&ctx->sddc, 0, reservation_seq, state);
-+	KUNIT_EXPECT_TRUE(test, xa_empty(&ctx->sddc.slot_states));
-+}
-+
-+static void crystal_sddc_wb_sparse_state_test(struct kunit *test)
-+{
-+	struct crystal_sddc_test_ctx *ctx = test->priv;
-+	struct crystal_sddc_wb_state *state;
-+	struct crystal_sddc_snapshot snapshot;
-+	void *entry;
-+	int ret;
-+
-+	state = kzalloc(sizeof(*state), GFP_KERNEL);
-+	KUNIT_ASSERT_NOT_NULL(test, state);
-+	state->mutation_seq = 17;
-+	state->ref.id = 5;
-+	state->ref.generation = 9;
-+	state->ref_size = 768;
-+	state->target_size = 1024;
-+	state->wire_size = 512;
-+	state->page_hash = CRYSTAL_SDDC_TEST_PAGE_HASH;
-+	state->kind = CRYSTAL_SDDC_DELTA;
-+
-+	ret = xa_insert(&ctx->sddc.wb_states, 0, NULL, GFP_KERNEL);
-+	KUNIT_ASSERT_EQ(test, ret, 0);
-+	KUNIT_EXPECT_PTR_EQ(test,
-+		crystal_sddc_wb_state_load_raw(&ctx->sddc, 0), XA_ZERO_ENTRY);
-+	crystal_sddc_slot_lock(&ctx->zram, 0);
-+	KUNIT_EXPECT_TRUE(test,
-+		crystal_sddc_wb_state_install_locked(&ctx->sddc, 0, state));
-+	crystal_sddc_snapshot_locked(&ctx->zram, 0, &snapshot);
-+	crystal_sddc_slot_unlock(&ctx->zram, 0);
-+	KUNIT_EXPECT_EQ(test, snapshot.mutation_seq, (u64)17);
-+	KUNIT_EXPECT_EQ(test, snapshot.kind, (u8)CRYSTAL_SDDC_DELTA);
-+	KUNIT_EXPECT_EQ(test, snapshot.ref_size, (u32)768);
-+	KUNIT_EXPECT_EQ(test, snapshot.target_size, (u32)1024);
-+	KUNIT_EXPECT_EQ(test, snapshot.page_hash,
-+			(u32)CRYSTAL_SDDC_TEST_PAGE_HASH);
-+	crystal_sddc_slot_lock(&ctx->zram, 0);
-+	KUNIT_EXPECT_TRUE(test,
-+		crystal_sddc_snapshot_matches_locked(&ctx->zram, 0, &snapshot));
-+	crystal_sddc_slot_unlock(&ctx->zram, 0);
-+
-+	entry = crystal_sddc_wb_state_erase_locked(&ctx->sddc, 0);
-+	KUNIT_EXPECT_PTR_EQ(test, entry, state);
-+	KUNIT_EXPECT_TRUE(test, xa_empty(&ctx->sddc.wb_states));
-+	kfree(state);
-+}
-+
-+static void crystal_sddc_wb_abort_reservation_test(struct kunit *test)
-+{
-+	struct crystal_sddc_test_ctx *ctx = test->priv;
-+	struct crystal_sddc_wb_state *state;
-+
-+	state = kzalloc(sizeof(*state), GFP_KERNEL);
-+	KUNIT_ASSERT_NOT_NULL(test, state);
-+	KUNIT_ASSERT_EQ(test,
-+		xa_insert(&ctx->sddc.wb_states, 1, NULL, GFP_KERNEL), 0);
-+	crystal_sddc_native_wb_capture_abort_internal(&ctx->sddc, 1, state);
-+	KUNIT_EXPECT_TRUE(test, xa_empty(&ctx->sddc.wb_states));
 +}
 +
 +static void crystal_sddc_reservation_job_test(struct kunit *test)
 +{
 +	struct crystal_sddc_test_ctx *ctx = test->priv;
-+	struct crystal_sddc_slot_state *state;
-+	struct crystal_sddc_job_key key = {
-+		.index = 0,
-+		.mutation_seq = 91,
-+		.handle = 0x4321,
-+		.size = 512,
-+		.prio = ZRAM_PRIMARY_COMP,
-+	};
++	struct zram_table_entry *slot = &ctx->table[0];
++	struct crystal_sddc_job_key key, next;
++	struct crystal_sddc_snapshot snapshot;
++	bool reserved, owned, stale;
 +
-+	ctx->mutation_seq[0] = key.mutation_seq;
-+	ctx->table[0].handle = key.handle;
-+	crystal_sddc_set_obj_size(&ctx->zram, 0, key.size);
-+	state = crystal_sddc_state_prepare(&ctx->sddc, key.index);
-+	KUNIT_ASSERT_NOT_NULL(test, state);
-+
-+	crystal_sddc_slot_lock(&ctx->zram, key.index);
-+	KUNIT_EXPECT_FALSE(test,
-+			crystal_sddc_job_matches_locked(&ctx->sddc, &key, false));
-+	KUNIT_EXPECT_TRUE(test,
-+			crystal_sddc_job_matches_locked(&ctx->sddc, &key, true));
-+	crystal_sddc_slot_unlock(&ctx->zram, key.index);
-+	KUNIT_EXPECT_FALSE(test, crystal_sddc_state_identity_changed(&ctx->sddc,
-+			key.index, key.mutation_seq));
-+
-+	crystal_sddc_state_abort(&ctx->sddc, key.index, key.mutation_seq, state);
++	slot->handle = 0x4321;
++	slot->flags = FIELD_PREP(ZRAM_SDDC_GEN_MASK, 91) | 512;
++	crystal_sddc_job_key_locked(&ctx->zram, 0, &key);
++	reserved = crystal_sddc_state_prepare(&ctx->sddc, &key);
++	KUNIT_ASSERT_TRUE(test, reserved);
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_state_prepare(&ctx->sddc, &key));
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_test_job_matches(ctx, &key));
++	crystal_sddc_slot_lock(&ctx->zram, 0);
++	crystal_sddc_snapshot_locked(&ctx->zram, 0, &snapshot);
++	owned = crystal_sddc_job_matches_locked(&ctx->sddc, &key, true);
++	crystal_sddc_slot_free_locked(&ctx->zram, 0, CRYSTAL_SDDC_RELEASE_REWRITE);
++	stale = !crystal_sddc_job_matches_locked(&ctx->sddc, &key, true);
++	crystal_sddc_job_key_locked(&ctx->zram, 0, &next);
++	crystal_sddc_slot_unlock(&ctx->zram, 0);
++	KUNIT_EXPECT_TRUE(test, owned);
++	KUNIT_EXPECT_TRUE(test, stale);
++	KUNIT_EXPECT_EQ(test, snapshot.object, 0UL);
++	KUNIT_EXPECT_EQ(test, next.handle, 0UL);
++	KUNIT_EXPECT_EQ(test, slot->sddc_object, SDDC_RESERVED);
++	crystal_sddc_state_abort(&ctx->sddc, &key, &reserved);
++	KUNIT_EXPECT_EQ(test, slot->sddc_object, 0UL);
++	crystal_sddc_job_key_locked(&ctx->zram, 0, &next);
++	KUNIT_EXPECT_EQ(test, next.gen, 92U);
++	KUNIT_EXPECT_TRUE(test, crystal_sddc_state_prepare(&ctx->sddc, &next));
++	crystal_sddc_state_abort(&ctx->sddc, &key, &reserved);
++	KUNIT_EXPECT_EQ(test, slot->sddc_object, SDDC_RESERVED);
++	reserved = true;
++	crystal_sddc_state_abort(&ctx->sddc, &next, &reserved);
++	KUNIT_EXPECT_TRUE(test, crystal_sddc_test_job_matches(ctx, &next));
 +}
 +
 +static void crystal_sddc_mutation_wrap_test(struct kunit *test)
 +{
 +	struct crystal_sddc_test_ctx *ctx = test->priv;
++	struct zram_table_entry *slot = &ctx->table[0];
++	unsigned long low = GENMASK(22, 0);
 +
-+	ctx->mutation_seq[0] = U64_MAX;
-+	crystal_sddc_mutation_advance_locked(&ctx->sddc, 0);
-+	KUNIT_EXPECT_EQ(test, ctx->mutation_seq[0], (u64)1);
-+	crystal_sddc_mutation_advance_locked(&ctx->sddc, 0);
-+	KUNIT_EXPECT_EQ(test, ctx->mutation_seq[0], (u64)2);
++	KUNIT_EXPECT_EQ(test, sizeof(*slot), (size_t)32);
++	slot->flags = ZRAM_SDDC_GEN_MASK | low;
++	crystal_sddc_set_object(slot, crystal_sddc_object_word(&ctx->ref,
++			CRYSTAL_SDDC_DELTA, true), PAGE_SIZE);
++	KUNIT_EXPECT_EQ(test, slot->sddc_object & SDDC_TAG_MASK, 7UL);
++	KUNIT_EXPECT_PTR_EQ(test, crystal_sddc_object_ref(slot->sddc_object), &ctx->ref);
++	crystal_sddc_mutation_advance_locked(slot);
++	KUNIT_EXPECT_EQ(test, crystal_sddc_gen(slot), 1U);
++	KUNIT_EXPECT_EQ(test, crystal_sddc_target_size(slot), 4096U);
++	KUNIT_EXPECT_EQ(test, slot->flags & GENMASK(22, 0), low);
++	crystal_sddc_set_object(slot, 0, 0);
++	crystal_sddc_mutation_advance_locked(slot);
++	KUNIT_EXPECT_EQ(test, slot->flags, low | (2UL << 36));
 +}
 +
++static void crystal_sddc_native_transfer_test(struct kunit *test)
++{
++	struct crystal_sddc_test_ctx *ctx = test->priv;
++	struct zram_table_entry *slot = &ctx->table[0];
++	struct crystal_sddc_wb_capture capture;
++	struct crystal_sddc_snapshot snapshot;
++	struct crystal_sddc_wb_ref pin;
++	struct crystal_sddc_alias_header_v2 wire;
++	size_t size;
++	int ret;
++
++	if (!IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_ZMS_NATIVE)) {
++		kunit_skip(test, "Native writeback disabled");
++		return;
++	}
++	crystal_sddc_test_install_state(ctx, CRYSTAL_SDDC_ALIAS);
++	atomic64_set(&ctx->sddc.stats.aliases, 1);
++	atomic64_set(&ctx->sddc.stats.saved_bytes, ctx->ref.size);
++	slot->flags |= BIT(ZRAM_UNDER_WB);
++	crystal_sddc_snapshot_locked(&ctx->zram, 0, &snapshot);
++	ret = crystal_sddc_native_wb_capture(&ctx->zram, 0, &snapshot, &wire,
++			&size, &capture);
++	KUNIT_ASSERT_EQ(test, ret, 0);
++	KUNIT_EXPECT_EQ(test, size, sizeof(wire));
++	KUNIT_EXPECT_EQ(test, refcount_read(&ctx->ref.refs), 3U);
++	capture.gen++;
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_native_wb_validate_locked(&ctx->zram,
++			0, &snapshot, &capture));
++	capture.gen--;
++	KUNIT_ASSERT_TRUE(test, crystal_sddc_native_wb_validate_locked(&ctx->zram,
++			0, &snapshot, &capture));
++	crystal_sddc_slot_free_locked(&ctx->zram, 0, CRYSTAL_SDDC_RELEASE_WRITEBACK);
++	slot->flags |= BIT(ZRAM_WB) | size;
++	slot->handle = 7;
++	crystal_sddc_native_wb_install_locked(&ctx->zram, 0, &capture);
++	crystal_sddc_native_wb_release(&capture);
++	KUNIT_EXPECT_EQ(test, refcount_read(&ctx->ref.refs), 2U);
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_slot_allocated_locked(&ctx->zram, 0));
++	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.wb_alias_bytes), (s64)16);
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
++	crystal_sddc_snapshot_locked(&ctx->zram, 0, &snapshot);
++	KUNIT_ASSERT_TRUE(test, crystal_sddc_native_wb_pin_locked(&ctx->zram, 0,
++			&snapshot, &pin));
++	crystal_sddc_slot_free_locked(&ctx->zram, 0, CRYSTAL_SDDC_RELEASE_DISCARD);
++	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.wb_alias_bytes), (s64)0);
++	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.saved_bytes), (s64)0);
++	KUNIT_EXPECT_EQ(test, refcount_read(&ctx->ref.refs), 2U);
++	crystal_sddc_native_wb_put_ref(&pin);
++	KUNIT_EXPECT_EQ(test, refcount_read(&ctx->ref.refs), 1U);
++	KUNIT_EXPECT_EQ(test, atomic_read(&ctx->sddc.active_ops), 0);
++}
 +static void crystal_sddc_flatten_snapshot_test(struct kunit *test)
 +{
 +	struct crystal_sddc_test_ctx *ctx = test->priv;
-+	struct crystal_sddc_slot_state *state;
 +	struct crystal_sddc_snapshot snapshot;
 +	void *dst;
 +	size_t size = 123;
 +	int ret;
 +
-+	ctx->mutation_seq[0] = 27;
-+	state = crystal_sddc_test_install_state(ctx, 0,
-+			CRYSTAL_SDDC_ALIAS);
-+	KUNIT_ASSERT_NOT_NULL(test, state);
-+	state->ref.id = 2;
-+	state->ref.generation = 4;
++	crystal_sddc_test_install_state(ctx, CRYSTAL_SDDC_ALIAS);
++	ctx->ref.handle = 0;
 +	crystal_sddc_slot_lock(&ctx->zram, 0);
 +	crystal_sddc_snapshot_locked(&ctx->zram, 0, &snapshot);
 +	crystal_sddc_slot_unlock(&ctx->zram, 0);
-+	ctx->mutation_seq[0]++;
++	crystal_sddc_mutation_advance_locked(&ctx->table[0]);
 +	dst = kunit_kmalloc(test, PAGE_SIZE, GFP_KERNEL);
 +	KUNIT_ASSERT_NOT_NULL(test, dst);
 +
@@ -14113,17 +13336,18 @@ index 0000000..0000001
 +		.header_size = cpu_to_le16(sizeof(header)),
 +		.ref_id = cpu_to_le32(ref.cookie.id),
 +		.ref_generation = cpu_to_le32(ref.cookie.generation),
-+		.ref_size = cpu_to_le32(ref.size),
-+		.target_size = cpu_to_le32(640),
++		.ref_size = cpu_to_le16(ref.size),
++		.target_size = cpu_to_le16(640),
++		.page_hash = cpu_to_le32(CRYSTAL_SDDC_TEST_PAGE_HASH),
 +	};
 +	struct crystal_sddc_delta_header alias = {
 +		.magic = cpu_to_le32(CRYSTAL_SDDC_ALIAS_MAGIC),
-+		.version = cpu_to_le16(CRYSTAL_SDDC_DELTA_VERSION),
++		.version = cpu_to_le16(CRYSTAL_SDDC_ALIAS_V1_VERSION),
 +		.header_size = cpu_to_le16(sizeof(alias)),
 +		.ref_id = cpu_to_le32(ref.cookie.id),
 +		.ref_generation = cpu_to_le32(ref.cookie.generation),
-+		.ref_size = cpu_to_le32(ref.size),
-+		.target_size = cpu_to_le32(ref.size),
++		.alias_ref_size = cpu_to_le32(ref.size),
++		.alias_target_size = cpu_to_le32(ref.size),
 +	};
 +	struct crystal_sddc_alias_header_v2 alias_v2 = {
 +		.magic = cpu_to_le32(CRYSTAL_SDDC_ALIAS_V2_MAGIC),
@@ -14160,7 +13384,7 @@ index 0000000..0000001
 +	KUNIT_EXPECT_FALSE(test,
 +			crystal_sddc_delta_header_valid(&ref, &bad, wire_size));
 +	bad = header;
-+	bad.ref_size = cpu_to_le32(ref.size + 1);
++	bad.ref_size = cpu_to_le16(ref.size + 1);
 +	KUNIT_EXPECT_FALSE(test,
 +			crystal_sddc_delta_header_valid(&ref, &bad, wire_size));
 +	bad = header;
@@ -14168,7 +13392,7 @@ index 0000000..0000001
 +	KUNIT_EXPECT_FALSE(test,
 +			crystal_sddc_delta_header_valid(&ref, &bad, wire_size));
 +	bad = header;
-+	bad.target_size = cpu_to_le32(PAGE_SIZE + 1);
++	bad.target_size = cpu_to_le16(PAGE_SIZE + 1);
 +	KUNIT_EXPECT_FALSE(test,
 +			crystal_sddc_delta_header_valid(&ref, &bad, wire_size));
 +	KUNIT_EXPECT_FALSE(test, crystal_sddc_delta_header_valid(&ref, &header,
@@ -14184,7 +13408,7 @@ index 0000000..0000001
 +	KUNIT_EXPECT_FALSE(test, crystal_sddc_native_wb_header_valid(&ref,
 +			&bad, sizeof(bad), CRYSTAL_SDDC_ALIAS));
 +	bad = alias;
-+	bad.target_size = cpu_to_le32(ref.size - 1);
++	bad.alias_target_size = cpu_to_le32(ref.size - 1);
 +	KUNIT_EXPECT_FALSE(test, crystal_sddc_native_wb_header_valid(&ref,
 +			&bad, sizeof(bad), CRYSTAL_SDDC_ALIAS));
 +	KUNIT_EXPECT_FALSE(test, crystal_sddc_native_wb_header_valid(&ref,
@@ -14242,7 +13466,6 @@ index 0000000..0000001
 +	KUNIT_EXPECT_NULL(test, crystal_sddc_manager_get(&ctx->zram));
 +}
 +
-+/* C5：native_wb_release 合并接口的语义测试（NULL/零值/未发布 reservation） */
 +static void crystal_sddc_release_null_test(struct kunit *test)
 +{
 +	crystal_sddc_native_wb_release(NULL);
@@ -14262,30 +13485,17 @@ index 0000000..0000001
 +static void crystal_sddc_release_aborts_unpublished_test(struct kunit *test)
 +{
 +	struct crystal_sddc_test_ctx *ctx = test->priv;
-+	struct crystal_sddc_wb_state *wb_state;
-+	struct crystal_sddc_wb_capture capture = { 0 };
-+	u32 index = 3;
-+	int ret;
++	struct crystal_sddc_wb_capture capture = {
++		.manager = &ctx->sddc,
++		.private = &ctx->ref,
++	};
 +
-+	wb_state = kzalloc(sizeof(*wb_state), GFP_KERNEL);
-+	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, wb_state);
-+
-+	ret = xa_insert(&ctx->sddc.wb_states, index, NULL, GFP_KERNEL);
-+	KUNIT_ASSERT_EQ(test, ret, 0);
-+
-+	/* 模拟 native_wb_capture 成功路径持有的 manager token */
 +	atomic_inc(&ctx->sddc.active_ops);
-+
-+	capture.manager = &ctx->sddc;
-+	capture.private = wb_state;
-+	capture.index = index;
-+
 +	crystal_sddc_native_wb_release(&capture);
-+
++	crystal_sddc_native_wb_release(&capture);
 +	KUNIT_EXPECT_NULL(test, capture.manager);
 +	KUNIT_EXPECT_NULL(test, capture.private);
-+	KUNIT_EXPECT_EQ(test, capture.index, 0);
-+	KUNIT_EXPECT_TRUE(test, xa_empty(&ctx->sddc.wb_states));
++	KUNIT_EXPECT_EQ(test, refcount_read(&ctx->ref.refs), 1U);
 +	KUNIT_EXPECT_EQ(test, atomic_read(&ctx->sddc.active_ops), 0);
 +}
 +
@@ -14297,9 +13507,7 @@ index 0000000..0000001
 +	KUNIT_CASE(crystal_sddc_snapshot_identity_test),
 +	KUNIT_CASE(crystal_sddc_slot_owner_test),
 +	KUNIT_CASE(crystal_sddc_stale_job_key_test),
-+	KUNIT_CASE(crystal_sddc_sparse_reservation_test),
-+	KUNIT_CASE(crystal_sddc_wb_sparse_state_test),
-+	KUNIT_CASE(crystal_sddc_wb_abort_reservation_test),
++	KUNIT_CASE(crystal_sddc_native_transfer_test),
 +	KUNIT_CASE(crystal_sddc_reservation_job_test),
 +	KUNIT_CASE(crystal_sddc_mutation_wrap_test),
 +	KUNIT_CASE(crystal_sddc_flatten_snapshot_test),
@@ -14369,10 +13577,10 @@ index 0000000..0000001
 +#endif /* CONFIG_CRYSTAL_HYBRIDSWAP_SDDC */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.h b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.h
 new file mode 100644
-index 0000000..0000001
+index 000000000000..85b2da5dd37b
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.h
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,327 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +#ifndef _CRYSTAL_SDDC_H_
 +#define _CRYSTAL_SDDC_H_
@@ -14409,11 +13617,11 @@ index 0000000..0000001
 +};
 +
 +struct crystal_sddc_snapshot {
-+	u64 mutation_seq;
++	unsigned long object;
++	u32 gen;
 +	struct crystal_sddc_cookie ref;
 +	u32 ref_size;
 +	u32 target_size;
-+	u32 page_hash;
 +	u8 kind;
 +};
 +
@@ -14430,7 +13638,7 @@ index 0000000..0000001
 +	u32 ref_size;
 +	u32 target_size;
 +	u32 wire_size;
-+	u32 page_hash;
++	u32 gen;
 +	u8 kind;
 +};
 +
@@ -14446,12 +13654,12 @@ index 0000000..0000001
 +	u32 ref_size;
 +	u32 target_size;
 +	u32 wire_size;
-+	u32 page_hash;
++	u32 gen;
 +	u8 kind;
 +};
 +
 +struct crystal_sddc_job_key {
-+	u64 mutation_seq;
++	u32 gen;
 +	unsigned long handle;
 +	u32 index;
 +	u32 size;
@@ -14501,6 +13709,10 @@ index 0000000..0000001
 +	u64 conversion_failures;
 +	u64 decode_failures;
 +	u64 flatten_failures;
++	u64 integrity_checks;
++	u64 integrity_failures;
++	u64 integrity_skipped;
++	u64 integrity_hash_failures;
 +	u64 limit_rejects;
 +	u64 pending_max;
 +	u32 pending;
@@ -14514,15 +13726,12 @@ index 0000000..0000001
 +
 +enum crystal_sddc_kind crystal_sddc_slot_free_locked(struct zram *zram,
 +		u32 index, enum crystal_sddc_release_reason reason);
-+void crystal_sddc_slot_stored_locked(struct zram *zram, u32 index);
 +void crystal_sddc_job_key_locked(struct zram *zram, u32 index,
 +		struct crystal_sddc_job_key *key);
 +void crystal_sddc_queue_observation(struct zram *zram,
 +		const struct crystal_sddc_job_key *key);
 +void crystal_sddc_requeue_observation(struct zram *zram, u32 index);
 +bool crystal_sddc_slot_allocated_locked(struct zram *zram, u32 index);
-+bool crystal_sddc_accounted_size_locked(struct zram *zram, u32 index,
-+		size_t *size);
 +void crystal_sddc_snapshot_locked(struct zram *zram, u32 index,
 +		struct crystal_sddc_snapshot *snapshot);
 +bool crystal_sddc_snapshot_matches_locked(struct zram *zram, u32 index,
@@ -14538,12 +13747,12 @@ index 0000000..0000001
 +int crystal_sddc_native_wb_capture(struct zram *zram, u32 index,
 +		const struct crystal_sddc_snapshot *snapshot, void *dst,
 +		size_t *size, struct crystal_sddc_wb_capture *capture);
-+bool crystal_sddc_native_wb_install_locked(struct zram *zram, u32 index,
++bool crystal_sddc_native_wb_validate_locked(struct zram *zram, u32 index,
 +		const struct crystal_sddc_snapshot *snapshot,
++		const struct crystal_sddc_wb_capture *capture);
++void crystal_sddc_native_wb_install_locked(struct zram *zram, u32 index,
 +		struct crystal_sddc_wb_capture *capture);
-+void crystal_sddc_native_wb_finalize_locked(struct zram *zram, u32 index);
 +void crystal_sddc_native_wb_release(struct crystal_sddc_wb_capture *capture);
-+void crystal_sddc_native_wb_free_locked(struct zram *zram, u32 index);
 +bool crystal_sddc_native_wb_pin_locked(struct zram *zram, u32 index,
 +		const struct crystal_sddc_snapshot *snapshot,
 +		struct crystal_sddc_wb_ref *wb_ref);
@@ -14579,8 +13788,6 @@ index 0000000..0000001
 +{
 +	return CRYSTAL_SDDC_NONE;
 +}
-+static inline void crystal_sddc_slot_stored_locked(struct zram *zram,
-+		u32 index) { }
 +static inline void crystal_sddc_job_key_locked(struct zram *zram, u32 index,
 +		struct crystal_sddc_job_key *key) { }
 +static inline void crystal_sddc_queue_observation(struct zram *zram,
@@ -14589,12 +13796,6 @@ index 0000000..0000001
 +		u32 index) { }
 +static inline bool crystal_sddc_slot_allocated_locked(struct zram *zram,
 +		u32 index)
-+{
-+	return false;
-+}
-+
-+static inline bool crystal_sddc_accounted_size_locked(struct zram *zram,
-+		u32 index, size_t *size)
 +{
 +	return false;
 +}
@@ -14646,21 +13847,18 @@ index 0000000..0000001
 +	return -EOPNOTSUPP;
 +}
 +
-+static inline bool crystal_sddc_native_wb_install_locked(struct zram *zram,
++static inline bool crystal_sddc_native_wb_validate_locked(struct zram *zram,
 +		u32 index, const struct crystal_sddc_snapshot *snapshot,
-+		struct crystal_sddc_wb_capture *capture)
++		const struct crystal_sddc_wb_capture *capture)
 +{
 +	return false;
 +}
 +
-+static inline void crystal_sddc_native_wb_finalize_locked(struct zram *zram,
-+		u32 index) { }
++static inline void crystal_sddc_native_wb_install_locked(struct zram *zram,
++		u32 index, struct crystal_sddc_wb_capture *capture) { }
 +
 +static inline void crystal_sddc_native_wb_release(
 +		struct crystal_sddc_wb_capture *capture) { }
-+
-+static inline void crystal_sddc_native_wb_free_locked(struct zram *zram,
-+		u32 index) { }
 +
 +static inline bool crystal_sddc_native_wb_pin_locked(struct zram *zram,
 +		u32 index, const struct crystal_sddc_snapshot *snapshot,
@@ -14712,7 +13910,7 @@ index 0000000..0000001
 +#endif /* _CRYSTAL_SDDC_H_ */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..bf4a7c4c26d9
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.c
 @@ -0,0 +1,174 @@
@@ -14892,7 +14090,7 @@ index 0000000..0000001
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.h b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.h
 new file mode 100644
-index 0000000..0000001
+index 000000000000..617f10df581b
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.h
 @@ -0,0 +1,38 @@
@@ -14936,7 +14134,7 @@ index 0000000..0000001
 +#endif /* _CRYSTAL_SDDC_CODEC_H_ */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec_test.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec_test.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..4bded49270d8
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec_test.c
 @@ -0,0 +1,282 @@
@@ -15224,7 +14422,7 @@ index 0000000..0000001
 +kunit_test_suite(crystal_sddc_codec_test_suite);
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd.h b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd.h
 new file mode 100644
-index 0000000..0000001
+index 000000000000..a6eb9e23a213
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd.h
 @@ -0,0 +1,250 @@
@@ -15480,7 +14678,7 @@ index 0000000..0000001
 +#endif /* _LZ4KD_H */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_decode.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_decode.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..0b5696e1bdf6
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_decode.c
 @@ -0,0 +1,264 @@
@@ -15750,7 +14948,7 @@ index 0000000..0000001
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..2b899c4472d3
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode.c
 @@ -0,0 +1,431 @@
@@ -16187,7 +15385,7 @@ index 0000000..0000001
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_delta.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_delta.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..febff71b44d1
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_delta.c
 @@ -0,0 +1,223 @@
@@ -16416,7 +15614,7 @@ index 0000000..0000001
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_private.h b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_private.h
 new file mode 100644
-index 0000000..0000001
+index 000000000000..0f3af025af2f
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_private.h
 @@ -0,0 +1,110 @@
@@ -16532,7 +15730,7 @@ index 0000000..0000001
 +#endif /* _LZ4KD_ENCODE_PRIVATE_H */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_neon.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_neon.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..43f56e9a2fd6
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_neon.c
 @@ -0,0 +1,49 @@
@@ -16587,7 +15785,7 @@ index 0000000..0000001
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_neon.h b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_neon.h
 new file mode 100644
-index 0000000..0000001
+index 000000000000..760ac5ca8a13
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_neon.h
 @@ -0,0 +1,11 @@
@@ -16604,7 +15802,7 @@ index 0000000..0000001
 +#endif /* _LZ4KD_NEON_H */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_private.h b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_private.h
 new file mode 100644
-index 0000000..0000001
+index 000000000000..4c47269a3ebe
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_private.h
 @@ -0,0 +1,188 @@
@@ -16798,7 +15996,7 @@ index 0000000..0000001
 +#endif /* _LZ4KD_PRIVATE_H */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/stats.c b/drivers/crystalfrostwork/crystal_hybridswap/stats.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..80bfa04e4296
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/stats.c
 @@ -0,0 +1,795 @@
@@ -17599,7 +16797,7 @@ index 0000000..0000001
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zcomp.c b/drivers/crystalfrostwork/crystal_hybridswap/zcomp.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..0fe175db553c
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zcomp.c
 @@ -0,0 +1,503 @@
@@ -18108,7 +17306,7 @@ index 0000000..0000001
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zcomp.h b/drivers/crystalfrostwork/crystal_hybridswap/zcomp.h
 new file mode 100644
-index 0000000..0000001
+index 000000000000..945f1bd35baa
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zcomp.h
 @@ -0,0 +1,90 @@
@@ -18204,7 +17402,7 @@ index 0000000..0000001
 +#endif /* _ZCOMP_H_ */
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..377e807664af
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
 @@ -0,0 +1,2940 @@
@@ -21150,7 +20348,7 @@ index 0000000..0000001
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.h b/drivers/crystalfrostwork/crystal_hybridswap/zms.h
 new file mode 100644
-index 0000000..0000001
+index 000000000000..de0cd0eff90b
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.h
 @@ -0,0 +1,172 @@
@@ -21328,7 +20526,7 @@ index 0000000..0000001
 +#endif
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_bridge.c b/drivers/crystalfrostwork/crystal_hybridswap/zram_bridge.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..204331366713
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_bridge.c
 @@ -0,0 +1,977 @@
@@ -22311,10 +21509,10 @@ index 0000000..0000001
 +}
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..3c07d99602c4
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
-@@ -0,0 +1,6159 @@
+@@ -0,0 +1,6153 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -22447,19 +21645,24 @@ index 0000000..0000001
 +	WRITE_ONCE(zram->prefetch_fault_valid, true);
 +}
 +
++static ktime_t zram_slot_access_time(struct zram *zram, u32 index)
++{
++	if (zram_test_flag(zram, index, ZRAM_PREFETCHED))
++		return 0;
++	return ms_to_ktime(zram->table[index].stamp);
++}
++
 +static void zram_set_prefetched(struct zram *zram, u32 index)
 +{
-+	zram->table[index].prefetch_jiffies = jiffies;
++	zram->table[index].stamp = get_jiffies_64();
 +	zram_set_flag(zram, index, ZRAM_PREFETCHED);
 +}
 +
 +static bool zram_prefetch_expired(struct zram *zram, u32 index)
 +{
-+	unsigned long start = zram->table[index].prefetch_jiffies;
++	u64 age = (get_jiffies_64() - zram->table[index].stamp) & ZRAM_STAMP_MASK;
 +
-+	return !start || time_after(jiffies,
-+				    start + msecs_to_jiffies(
-+					    READ_ONCE(zram->prefetch_ttl_ms)));
++	return age > msecs_to_jiffies(READ_ONCE(zram->prefetch_ttl_ms));
 +}
 +
 +static bool zram_consume_prefetched(struct zram *zram, u32 index)
@@ -22471,7 +21674,7 @@ index 0000000..0000001
 +
 +	expired = zram_prefetch_expired(zram, index);
 +	zram_clear_flag(zram, index, ZRAM_PREFETCHED);
-+	zram->table[index].prefetch_jiffies = 0;
++	zram->table[index].stamp = 0;
 +	if (expired)
 +		atomic64_inc(&zram->stats.prefetch_stale_hits);
 +	else
@@ -22705,7 +21908,7 @@ index 0000000..0000001
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
 +	if (zram_test_flag(zram, index, ZRAM_PREFETCHED)) {
 +		zram_clear_flag(zram, index, ZRAM_PREFETCHED);
-+		zram->table[index].prefetch_jiffies = 0;
++		zram->table[index].stamp = 0;
 +		atomic64_inc(&zram->stats.prefetch_invalidated);
 +	}
 +#endif
@@ -22784,13 +21987,12 @@ index 0000000..0000001
 +	snapshot->element = zram_get_element(zram, index);
 +	snapshot->flags = zram_snapshot_flags(zram, index);
 +	snapshot->size = zram_get_obj_size(zram, index);
-+	snapshot->memcg_id = zram->table[index].memcg_id;
++	snapshot->memcg_id = zram_slot_memcg_id(zram, index);
 +	crystal_sddc_snapshot_locked(zram, index, &snapshot->sddc);
 +}
 +
 +struct zram_memcg_account {
-+	u64 cgroup_id;
-+	bool allocated;
++	struct zram_memcg_stats_entry *entry;
 +	bool wb;
 +	bool same;
 +	bool huge;
@@ -22811,38 +22013,43 @@ index 0000000..0000001
 +	return NULL;
 +}
 +
-+static bool zram_memcg_stats_ensure(struct zram *zram,
-+				    u64 cgroup_id, gfp_t gfp)
++static int zram_memcg_stats_ensure(struct zram *zram, u64 cgroup_id, gfp_t gfp)
 +{
-+	struct zram_memcg_stats_entry *entry;
-+	struct zram_memcg_stats_entry *new_entry;
++	struct zram_memcg_stats_entry *entry, *new_entry;
 +	unsigned long flags;
++	int ret;
 +
 +	if (!cgroup_id)
-+		return true;
++		return 0;
 +
 +	spin_lock_irqsave(&zram->memcg_stats_lock, flags);
 +	entry = zram_memcg_stats_find_locked(zram, cgroup_id);
 +	spin_unlock_irqrestore(&zram->memcg_stats_lock, flags);
 +	if (entry)
-+		return true;
++		return entry->key;
 +
 +	new_entry = kzalloc(sizeof(*new_entry), gfp);
 +	if (!new_entry)
-+		return false;
++		return -ENOMEM;
 +	new_entry->cgroup_id = cgroup_id;
++	ret = xa_alloc(&zram->memcg_by_key, &new_entry->key, new_entry,
++			XA_LIMIT(1, BIT(ZRAM_MEMCG_KEY_BITS) - 1), gfp);
++	if (ret) {
++		kfree(new_entry);
++		return ret;
++	}
 +
 +	spin_lock_irqsave(&zram->memcg_stats_lock, flags);
 +	entry = zram_memcg_stats_find_locked(zram, cgroup_id);
-+	if (entry) {
-+		spin_unlock_irqrestore(&zram->memcg_stats_lock, flags);
-+		kfree(new_entry);
-+		return true;
-+	}
-+	hash_add(zram->memcg_stats_table, &new_entry->node, cgroup_id);
++	if (!entry)
++		hash_add(zram->memcg_stats_table, &new_entry->node, cgroup_id);
 +	spin_unlock_irqrestore(&zram->memcg_stats_lock, flags);
++	if (!entry)
++		return new_entry->key;
 +
-+	return true;
++	xa_erase(&zram->memcg_by_key, new_entry->key);
++	kfree(new_entry);
++	return entry->key;
 +}
 +
 +void zram_memcg_stats_update(atomic64_t *counter, u64 value, bool add)
@@ -22868,18 +22075,14 @@ index 0000000..0000001
 +	if (!zram_allocated(zram, index))
 +		return;
 +
-+	account->cgroup_id = zram->table[index].memcg_id;
-+	if (!account->cgroup_id)
++	account->entry = zram_slot_memcg(zram, index);
++	if (!account->entry)
 +		return;
-+
-+	account->allocated = true;
 +	account->wb = zram_test_flag(zram, index, ZRAM_WB);
 +	account->same = zram_test_flag(zram, index, ZRAM_SAME);
 +	account->huge = zram_test_flag(zram, index, ZRAM_HUGE);
-+	account->sddc = crystal_sddc_accounted_size_locked(zram, index,
-+			&account->size);
-+	if (!account->sddc)
-+		account->size = zram_get_obj_size(zram, index);
++	account->sddc = crystal_sddc_slot_allocated_locked(zram, index);
++	account->size = zram_get_obj_size(zram, index);
 +}
 +
 +static void zram_memcg_stats_apply(struct zram *zram,
@@ -22889,15 +22092,10 @@ index 0000000..0000001
 +	unsigned long flags;
 +	u64 zram_compressed_size = 0;
 +
-+	if (!account || !account->allocated || !account->cgroup_id)
++	entry = account->entry;
++	if (!entry)
 +		return;
-+
 +	spin_lock_irqsave(&zram->memcg_stats_lock, flags);
-+	entry = zram_memcg_stats_find_locked(zram, account->cgroup_id);
-+	if (!entry) {
-+		spin_unlock_irqrestore(&zram->memcg_stats_lock, flags);
-+		return;
-+	}
 +
 +	if (account->wb) {
 +		zram_memcg_stats_update(&entry->writeback_pages, 1, add);
@@ -22948,6 +22146,7 @@ index 0000000..0000001
 +	int bucket;
 +
 +	spin_lock_irqsave(&zram->memcg_stats_lock, flags);
++	xa_destroy(&zram->memcg_by_key);
 +	hash_for_each_safe(zram->memcg_stats_table, bucket, tmp, entry, node) {
 +		hash_del(&entry->node);
 +		kfree(entry);
@@ -23013,7 +22212,7 @@ index 0000000..0000001
 +	 * Clear previous priority value first, in case if we recompress
 +	 * further an already recompressed page
 +	 */
-+	zram->table[index].flags &= ~(ZRAM_COMP_PRIORITY_MASK <<
++	zram->table[index].flags &= ~((unsigned long)ZRAM_COMP_PRIORITY_MASK <<
 +				      ZRAM_COMP_PRIORITY_BIT1);
 +	zram->table[index].flags |= (prio << ZRAM_COMP_PRIORITY_BIT1);
 +}
@@ -23029,7 +22228,8 @@ index 0000000..0000001
 +{
 +	zram_clear_flag(zram, index, ZRAM_IDLE);
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_TRACK_ENTRY_ACTIME
-+	zram->table[index].ac_time = ktime_get_boottime();
++	if (!zram_test_flag(zram, index, ZRAM_PREFETCHED))
++		zram->table[index].stamp = ktime_to_ms(ktime_get_boottime());
 +#endif
 +}
 +
@@ -23210,7 +22410,7 @@ index 0000000..0000001
 +
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_TRACK_ENTRY_ACTIME
 +		is_idle = !cutoff ||
-+			ktime_after(cutoff, zram->table[index].ac_time);
++			ktime_after(cutoff, zram_slot_access_time(zram, index));
 +#endif
 +		if (is_idle)
 +			zram_set_flag(zram, index, ZRAM_IDLE);
@@ -23837,7 +23037,7 @@ index 0000000..0000001
 +		return;
 +
 +	zram_clear_flag(zram, index, ZRAM_PREFETCHED);
-+	zram->table[index].prefetch_jiffies = 0;
++	zram->table[index].stamp = 0;
 +	atomic64_inc(&zram->stats.prefetch_expired);
 +	atomic64_inc(&zram->stats.prefetch_reclaimed);
 +}
@@ -23876,7 +23076,7 @@ index 0000000..0000001
 +		return true;
 +	}
 +
-+	ac_time = zram->table[index].ac_time;
++	ac_time = zram_slot_access_time(zram, index);
 +	if (!ac_time) {
 +		atomic64_inc(&zram->stats.auto_wb_unknown_age_skipped);
 +		return false;
@@ -23914,7 +23114,7 @@ index 0000000..0000001
 +		return false;
 +	if (zram_get_obj_size(zram, index) != snapshot->size)
 +		return false;
-+	if (zram->table[index].memcg_id != snapshot->memcg_id)
++	if (zram_slot_memcg_id(zram, index) != snapshot->memcg_id)
 +		return false;
 +
 +	return zram_snapshot_flags(zram, index) == snapshot->flags &&
@@ -24240,8 +23440,8 @@ index 0000000..0000001
 +			    zram_test_flag(zram, cur_index, ZRAM_UNDER_WB))
 +				goto scan_next;
 +
-+			slot_memcg_id = zram->table[cur_index].memcg_id;
 +			if (target_cgroup_id) {
++				slot_memcg_id = zram_slot_memcg_id(zram, cur_index);
 +				if (!slot_memcg_id ||
 +				    slot_memcg_id != target_cgroup_id) {
 +					unknown_or_filtered++;
@@ -24407,7 +23607,7 @@ index 0000000..0000001
 +				struct zram_wb_item *item = &items[store_map[j]];
 +				u32 cur_index = item->index;
 +				unsigned long handle = item->handle;
-+				u64 wb_memcg_id;
++				u32 wb_memcg_key;
 +				u32 prio;
 +				bool huge;
 +				bool incompressible;
@@ -24442,7 +23642,7 @@ index 0000000..0000001
 +					continue;
 +				}
 +
-+				wb_memcg_id = zram->table[cur_index].memcg_id;
++				wb_memcg_key = zram->table[cur_index].memcg_key;
 +				prio = zram_get_priority(zram, cur_index);
 +				huge = zram_test_flag(zram, cur_index, ZRAM_HUGE) ||
 +					(item->snapshot.sddc.kind != CRYSTAL_SDDC_NONE &&
@@ -24450,7 +23650,7 @@ index 0000000..0000001
 +				incompressible = zram_test_flag(zram, cur_index,
 +								ZRAM_INCOMPRESSIBLE);
 +				if (item->native_sddc &&
-+				    !crystal_sddc_native_wb_install_locked(zram,
++				    !crystal_sddc_native_wb_validate_locked(zram,
 +						cur_index, &item->snapshot.sddc,
 +						&item->native)) {
 +					zram_slot_unlock(zram, cur_index);
@@ -24465,9 +23665,6 @@ index 0000000..0000001
 +				zram_reclaim_prefetched_locked(zram, cur_index);
 +				zram_free_page(zram, cur_index,
 +					       CRYSTAL_SDDC_RELEASE_WRITEBACK);
-+				if (item->native_sddc)
-+					crystal_sddc_native_wb_finalize_locked(zram,
-+						cur_index);
 +				zram_clear_flag_wake(zram, cur_index, ZRAM_UNDER_WB);
 +				zram_set_flag(zram, cur_index, ZRAM_WB);
 +				if (huge) {
@@ -24480,7 +23677,10 @@ index 0000000..0000001
 +				zram_set_element(zram, cur_index, item->handle);
 +				zram_set_obj_size(zram, cur_index, item->size);
 +				zram_set_priority(zram, cur_index, prio);
-+				zram->table[cur_index].memcg_id = wb_memcg_id;
++				zram->table[cur_index].memcg_key = wb_memcg_key;
++				if (item->native_sddc)
++					crystal_sddc_native_wb_install_locked(zram,
++							cur_index, &item->native);
 +				item->handle = 0;
 +				written++;
 +				atomic64_inc(&zram->stats.pages_stored);
@@ -25245,7 +24445,7 @@ index 0000000..0000001
 +		if (!zram_allocated(zram, index))
 +			goto next;
 +
-+		ts = ktime_to_timespec64(zram->table[index].ac_time);
++		ts = ktime_to_timespec64(zram_slot_access_time(zram, index));
 +		copied = scnprintf(kbuf + written, out_size - written,
 +			"%12lu %12lld.%06lu %c%c%c%c%c%c\n",
 +			index, (s64)ts.tv_sec,
@@ -25613,7 +24813,11 @@ index 0000000..0000001
 +		"conversion_failures: %llu\n"
 +		"decode_failures: %llu\n"
 +		"flatten_failures: %llu\n"
-+		"limit_rejects: %llu\n",
++		"limit_rejects: %llu\n"
++		"integrity_checks: %llu\n"
++		"integrity_failures: %llu\n"
++		"integrity_skipped: %llu\n"
++		"integrity_hash_failures: %llu\n",
 +		stats.enabled, stats.queued, stats.coalesced, stats.dropped,
 +		stats.ineligible, stats.shutdown_discarded, stats.worker_runs,
 +		stats.pending, stats.pending_max, stats.observed, stats.stale,
@@ -25636,7 +24840,8 @@ index 0000000..0000001
 +		stats.released_reset_saved_bytes,
 +		stats.released_other_saved_bytes, stats.conversion_failures,
 +		stats.decode_failures, stats.flatten_failures,
-+		stats.limit_rejects);
++		stats.limit_rejects, stats.integrity_checks, stats.integrity_failures,
++		stats.integrity_skipped, stats.integrity_hash_failures);
 +}
 +
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
@@ -25925,13 +25130,9 @@ index 0000000..0000001
 +	size_t size;
 +
 +	zram_memcg_stats_sub_current(zram, index);
-+	if (zram_test_flag(zram, index, ZRAM_WB))
-+		crystal_sddc_native_wb_free_locked(zram, index);
 +	sddc_kind = crystal_sddc_slot_free_locked(zram, index, reason);
-+	zram->table[index].memcg_id = 0;
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_TRACK_ENTRY_ACTIME
-+	zram->table[index].ac_time = 0;
-+#endif
++	zram->table[index].memcg_key = 0;
++	zram->table[index].stamp = 0;
 +	if (zram_test_flag(zram, index, ZRAM_IDLE))
 +		zram_clear_flag(zram, index, ZRAM_IDLE);
 +	zram_clear_prefetched(zram, index);
@@ -25983,12 +25184,9 @@ index 0000000..0000001
 +	atomic64_dec(&zram->stats.pages_stored);
 +	zram_set_handle(zram, index, 0);
 +	zram_set_obj_size(zram, index, 0);
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
-+	zram->table[index].prefetch_jiffies = 0;
-+#endif
 +	WARN_ON_ONCE(zram->table[index].flags &
 +		~(1UL << ZRAM_LOCK | 1UL << ZRAM_UNDER_WB |
-+		  1UL << ZRAM_PREFETCHED));
++		  ZRAM_SDDC_GEN_MASK));
 +}
 +
 +/*
@@ -26117,8 +25315,8 @@ index 0000000..0000001
 +		handle = zram_get_element(zram, index);
 +		size = zram_get_obj_size(zram, index);
 +		prio = zram_get_priority(zram, index);
-+		memcg_id = zram->table[index].memcg_id;
 +		zram_take_wb_snapshot(zram, index, &wb_snapshot);
++		memcg_id = wb_snapshot.memcg_id;
 +		native_sddc = crystal_sddc_native_wb_kind(
 +				wb_snapshot.sddc.kind);
 +		if (native_sddc)
@@ -26214,7 +25412,6 @@ index 0000000..0000001
 +	struct zram_prepared_page prep;
 +	struct crystal_sddc_wb_ref native_ref;
 +	unsigned long index;
-+	u64 memcg_id;
 +	u32 prio;
 +	bool native_sddc;
 +};
@@ -26225,7 +25422,6 @@ index 0000000..0000001
 +	struct zms_object_cookie cookie;
 +	size_t payload_offset;
 +	unsigned long index;
-+	u64 memcg_id;
 +	u32 prio;
 +	bool payload_valid;
 +};
@@ -26405,7 +25601,7 @@ index 0000000..0000001
 +
 +static void zram_commit_prepared_page(struct zram *zram, u32 index,
 +					      struct zram_prepared_page *prep,
-+					      u64 memcg_id)
++				      u32 memcg_key)
 +{
 +	/*
 +	 * Free memory associated with this sector
@@ -26433,12 +25629,11 @@ index 0000000..0000001
 +	if (prep->incompressible)
 +		zram_set_flag(zram, index, ZRAM_INCOMPRESSIBLE);
 +
-+	zram->table[index].memcg_id = memcg_id;
++	zram->table[index].memcg_key = memcg_key;
 +
 +	/* Update stats */
 +	atomic64_inc(&zram->stats.pages_stored);
 +	zram_memcg_stats_add_current(zram, index);
-+	crystal_sddc_slot_stored_locked(zram, index);
 +}
 +
 +static int zram_write_page_with_memcg(struct zram *zram, struct page *page,
@@ -26446,10 +25641,11 @@ index 0000000..0000001
 +{
 +	struct crystal_sddc_job_key sddc_key;
 +	struct zram_prepared_page prep;
-+	int ret;
++	int memcg_key, ret;
 +
-+	if (!zram_memcg_stats_ensure(zram, memcg_id, GFP_NOIO))
-+		return -ENOMEM;
++	memcg_key = zram_memcg_stats_ensure(zram, memcg_id, GFP_NOIO);
++	if (memcg_key < 0)
++		return memcg_key;
 +
 +	ret = zram_prepare_page(zram, page, &prep);
 +	if (ret)
@@ -26463,7 +25659,7 @@ index 0000000..0000001
 +			       TASK_UNINTERRUPTIBLE);
 +		goto retry_lock;
 +	}
-+	zram_commit_prepared_page(zram, index, &prep, memcg_id);
++	zram_commit_prepared_page(zram, index, &prep, memcg_key);
 +	crystal_sddc_job_key_locked(zram, index, &sddc_key);
 +	zram_slot_unlock(zram, index);
 +	crystal_sddc_queue_observation(zram, &sddc_key);
@@ -26495,7 +25691,7 @@ index 0000000..0000001
 +		return false;
 +	if (zram_get_obj_size(zram, index) != snapshot->size)
 +		return false;
-+	if (zram->table[index].memcg_id != snapshot->memcg_id)
++	if (zram_slot_memcg_id(zram, index) != snapshot->memcg_id)
 +		return false;
 +	return zram_snapshot_flags(zram, index) == snapshot->flags &&
 +		crystal_sddc_snapshot_matches_locked(zram, index,
@@ -26512,7 +25708,7 @@ index 0000000..0000001
 +		return false;
 +	if (zram_get_obj_size(zram, index) != snapshot->size)
 +		return false;
-+	if (zram->table[index].memcg_id != snapshot->memcg_id)
++	if (zram_slot_memcg_id(zram, index) != snapshot->memcg_id)
 +		return false;
 +	return zram_snapshot_flags(zram, index) == snapshot->flags &&
 +		crystal_sddc_snapshot_matches_locked(zram, index,
@@ -26636,7 +25832,7 @@ index 0000000..0000001
 +
 +		zram_clear_flag_wake(zram, items[i].index, ZRAM_UNDER_WB);
 +		zram_commit_prepared_page(zram, items[i].index, &items[i].prep,
-+					  items[i].memcg_id);
++					  zram->table[items[i].index].memcg_key);
 +		if (mark_prefetched)
 +			zram_set_prefetched(zram, items[i].index);
 +		crystal_sddc_job_key_locked(zram, items[i].index, &sddc_key);
@@ -26814,7 +26010,7 @@ index 0000000..0000001
 +		}
 +
 +		zram_commit_prepared_page(zram, items[i].index, &items[i].prep,
-+					  items[i].memcg_id);
++					  zram->table[items[i].index].memcg_key);
 +		zram_set_prefetched(zram, items[i].index);
 +		crystal_sddc_job_key_locked(zram, items[i].index, &sddc_key);
 +		zram_slot_unlock(zram, items[i].index);
@@ -26888,12 +26084,11 @@ index 0000000..0000001
 +	if (!zram_get_obj_size(zram, index) ||
 +	    zram_get_obj_size(zram, index) > PAGE_SIZE)
 +		goto out;
-+	if (!memcg_id || zram->table[index].memcg_id != memcg_id)
++	if (!memcg_id || zram_slot_memcg_id(zram, index) != memcg_id)
 +		goto out;
 +
 +	memset(item, 0, sizeof(*item));
 +	item->index = index;
-+	item->memcg_id = zram->table[index].memcg_id;
 +	item->prio = zram_get_priority(zram, index);
 +	item->cookie = *cookie;
 +	zram_take_wb_snapshot(zram, index, &item->snapshot);
@@ -27097,7 +26292,7 @@ index 0000000..0000001
 +			continue;
 +		}
 +		if (target_cgroup_id &&
-+		    zram->table[index].memcg_id != target_cgroup_id) {
++		    zram_slot_memcg_id(zram, index) != target_cgroup_id) {
 +			zram_slot_unlock(zram, index);
 +			filtered++;
 +			cond_resched();
@@ -27106,7 +26301,6 @@ index 0000000..0000001
 +		matched++;
 +		memset(&items[batch_count], 0, sizeof(items[batch_count]));
 +		items[batch_count].index = index;
-+		items[batch_count].memcg_id = zram->table[index].memcg_id;
 +		items[batch_count].prio = zram_get_priority(zram, index);
 +		zram_set_flag(zram, index, ZRAM_UNDER_WB);
 +		zram_take_wb_snapshot(zram, index,
@@ -27263,7 +26457,7 @@ index 0000000..0000001
 +		 * with this fallback metadata.
 +		 */
 +		zram_slot_lock(zram, index);
-+		memcg_id = zram->table[index].memcg_id;
++		memcg_id = zram_slot_memcg_id(zram, index);
 +		zram_slot_unlock(zram, index);
 +	}
 +
@@ -27302,7 +26496,7 @@ index 0000000..0000001
 +	struct zcomp_strm *zstrm = NULL;
 +	unsigned long handle_old;
 +	unsigned long handle_new;
-+	u64 memcg_id;
++	u32 memcg_key;
 +	unsigned int comp_len_old;
 +	unsigned int comp_len_new;
 +	unsigned int class_index_old;
@@ -27428,17 +26622,16 @@ index 0000000..0000001
 +
 +	zs_unmap_object(zram->mem_pool, handle_new);
 +
-+	memcg_id = zram->table[index].memcg_id;
++	memcg_key = zram->table[index].memcg_key;
 +	zram_free_page(zram, index, CRYSTAL_SDDC_RELEASE_RECOMPRESS);
 +	zram_set_handle(zram, index, handle_new);
 +	zram_set_obj_size(zram, index, comp_len_new);
 +	zram_set_priority(zram, index, prio);
-+	zram->table[index].memcg_id = memcg_id;
++	zram->table[index].memcg_key = memcg_key;
 +
 +	atomic64_add(comp_len_new, &zram->stats.compr_data_size);
 +	atomic64_inc(&zram->stats.pages_stored);
 +	zram_memcg_stats_add_current(zram, index);
-+	crystal_sddc_slot_stored_locked(zram, index);
 +
 +	return 0;
 +}
@@ -27591,7 +26784,7 @@ index 0000000..0000001
 +	 */
 +	if (offset) {
 +		if (n <= (PAGE_SIZE - offset))
-+			return;
++			goto done;
 +
 +		n -= (PAGE_SIZE - offset);
 +		index++;
@@ -27612,6 +26805,7 @@ index 0000000..0000001
 +		n -= PAGE_SIZE;
 +	}
 +
++done:
 +	bio_endio(bio);
 +}
 +
@@ -27879,10 +27073,7 @@ index 0000000..0000001
 +	 * 注意：放在 init_done() 检查之后，避免对已初始化设备的重复写入也打印
 +	 * "pinned to ..." 而谎报本次生效。
 +	 *
-+	 * 代价提醒：table 与 zms 句柄表是 vzalloc 的，而 vmalloc 不做按需缺页，
-+	 * 声明多少页就实打实占多少物理内存（真机 /proc/vmallocinfo 实测
-+	 * pages=24320 正好等于 2,490,368 × 40 字节）。比例调大是**立即的常驻
-+	 * 开销**，与是否真的用到无关。
++	 * ARM64 4 KiB 页启用 SDDC 时，表项占 32 字节。ZMS 的句柄表另计。
 +	 */
 +	{
 +		struct sysinfo si;
@@ -28183,6 +27374,7 @@ index 0000000..0000001
 +	spin_lock_init(&zram->ref_lock);
 +	spin_lock_init(&zram->memcg_stats_lock);
 +	hash_init(zram->memcg_stats_table);
++	xa_init_flags(&zram->memcg_by_key, XA_FLAGS_ALLOC1);
 +	refcount_set(&zram->refcount, 1);
 +	init_completion(&zram->ref_completion);
 +	zram->removing = false;
@@ -28205,7 +27397,7 @@ index 0000000..0000001
 +			.physical_block_size	= PAGE_SIZE,
 +			.io_min			= PAGE_SIZE,
 +			.io_opt			= PAGE_SIZE,
-+			.max_discard_sectors	= UINT_MAX,
++			.max_hw_discard_sectors	= UINT_MAX,
 +			.discard_granularity	= PAGE_SIZE,
 +			.max_write_zeroes_sectors =
 +				(ZRAM_LOGICAL_BLOCK_SIZE == PAGE_SIZE) ?
@@ -28476,10 +27668,10 @@ index 0000000..0000001
 +MODULE_PARM_DESC(num_devices, "Number of pre-created zram devices");
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.h b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.h
 new file mode 100644
-index 0000000..0000001
+index 000000000000..8b1ea5f2478f
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.h
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,330 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -28498,6 +27690,7 @@ index 0000000..0000001
 +#define _ZRAM_DRV_H_
 +
 +#include <linux/completion.h>
++#include <linux/xarray.h>
 +#include <linux/hashtable.h>
 +#include <linux/mutex.h>
 +#include <linux/refcount.h>
@@ -28537,13 +27730,8 @@ index 0000000..0000001
 +
 +
 +/*
-+ * ZRAM is mainly used for memory efficiency so we want to keep memory
-+ * footprint small and thus squeeze size and zram pageflags into a flags
-+ * member. The lower ZRAM_FLAG_SHIFT bits is for object size (excluding
-+ * header), which cannot be larger than PAGE_SIZE (requiring PAGE_SHIFT
-+ * bits), the higher bits are for zram_pageflags.
-+ *
-+ * We use BUILD_BUG_ON() to make sure that zram pageflags don't overflow.
++ * Low bits hold the object size and zram page flags. On arm64/4K,
++ * SDDC uses bits 23..35 for target size and 36..63 for generation.
 + */
 +#define ZRAM_FLAG_SHIFT (PAGE_SHIFT + 1)
 +
@@ -28570,21 +27758,35 @@ index 0000000..0000001
 +
 +/*-- Data structures */
 +
-+/* Allocated for each disk page */
++#define ZRAM_MEMCG_KEY_BITS	24
++#define ZRAM_STAMP_BITS		(64 - ZRAM_MEMCG_KEY_BITS)
++#define ZRAM_STAMP_MASK		GENMASK_ULL(ZRAM_STAMP_BITS - 1, 0)
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_SDDC
++#define ZRAM_SDDC_TARGET_MASK	GENMASK(35, 23)
++#define ZRAM_SDDC_GEN_MASK	GENMASK(63, 36)
++#else
++#define ZRAM_SDDC_GEN_MASK	0UL
++#endif
++
 +struct zram_table_entry {
 +	union {
 +		unsigned long handle;
 +		unsigned long element;
 +	};
 +	unsigned long flags;
-+	u64 memcg_id;
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_TRACK_ENTRY_ACTIME
-+	ktime_t ac_time;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_SDDC
++	unsigned long sddc_object;
 +#endif
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
-+	unsigned long prefetch_jiffies;
-+#endif
++	u64 memcg_key : ZRAM_MEMCG_KEY_BITS;
++	/* Prefetch time until consumed, otherwise last access in boot ms. */
++	u64 stamp : ZRAM_STAMP_BITS;
 +};
++
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_SDDC
++static_assert(PAGE_SHIFT == 12 && BITS_PER_LONG == 64);
++static_assert(__NR_ZRAM_PAGEFLAGS == 23);
++static_assert(sizeof(struct zram_table_entry) == 32);
++#endif
 +
 +struct zram_stats {
 +	atomic64_t compr_data_size;	/* compressed size of pages stored */
@@ -28694,6 +27896,7 @@ index 0000000..0000001
 +	struct hlist_node node;
 +	u64 cgroup_id;
 +	u32 writeback_scan_cursor;
++	u32 key;
 +	atomic64_t resident_pages;
 +	atomic64_t writeback_pages;
 +	atomic64_t same_pages;
@@ -28730,6 +27933,7 @@ index 0000000..0000001
 +	/* Protects memcg_stats_table and per-memcg cached counters. */
 +	spinlock_t memcg_stats_lock;
 +	DECLARE_HASHTABLE(memcg_stats_table, ZRAM_MEMCG_STATS_HASH_BITS);
++	struct xarray memcg_by_key;
 +	/*
 +	 * This is the limit on amount of *uncompressed* worth of data
 +	 * we can store in a disk.
@@ -28766,6 +27970,26 @@ index 0000000..0000001
 +#endif
 +};
 +
++/* Entries and keys remain valid until all slots have been drained. */
++static inline struct zram_memcg_stats_entry *
++zram_slot_memcg(struct zram *zram, u32 index)
++{
++	u32 key = zram->table[index].memcg_key;
++	struct zram_memcg_stats_entry *entry;
++
++	if (!key)
++		return NULL;
++	entry = xa_load(&zram->memcg_by_key, key);
++	WARN_ON_ONCE(!entry);
++	return entry;
++}
++
++static inline u64 zram_slot_memcg_id(struct zram *zram, u32 index)
++{
++	struct zram_memcg_stats_entry *entry = zram_slot_memcg(zram, index);
++
++	return entry ? entry->cgroup_id : 0;
++}
 +/*
 + * 供 SDDC 记账适配（sddc/crystal_sddc.c）复用的 zram 侧记账基础设施。
 + * 原为 zram_drv.c 静态实现；SDDC 记账接口（crystal_sddc_zram_*）实现
@@ -28780,7 +28004,7 @@ index 0000000..0000001
 +#endif
 diff --git a/drivers/crystalfrostwork/framework.c b/drivers/crystalfrostwork/framework.c
 new file mode 100644
-index 0000000..0000001
+index 000000000000..21bf33c12b6c
 --- /dev/null
 +++ b/drivers/crystalfrostwork/framework.c
 @@ -0,0 +1,46 @@
@@ -28832,7 +28056,7 @@ index 0000000..0000001
 +early_initcall(framework_init)
 diff --git a/include/linux/crystalfrostwork.h b/include/linux/crystalfrostwork.h
 new file mode 100644
-index 0000000..0000001
+index 000000000000..28945712ddae
 --- /dev/null
 +++ b/include/linux/crystalfrostwork.h
 @@ -0,0 +1,90 @@

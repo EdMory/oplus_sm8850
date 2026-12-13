@@ -1,8 +1,8 @@
-Subject: [PATCH R1.2 diagnostic] drivers: Crystal Hybridswap and LZ4KDS for Android 6.12.69
+Subject: [PATCH R1.3] drivers: Crystal Hybridswap and LZ4KDS for Android 6.12.69
 
-Based on the supplied Wcoom-derived GKI port. Reconstruct selected SDDC
-and ZMS paths from the 6.6.118-4k-g7d06fc826375-dirty ARM64 image.
-Omit new zram parameter registrations with R1.1 runtime defaults.
+Based on the supplied R1.2 GKI port. Adapt SDDC bucket insertion and
+LZ4KD match and delta tuple fast paths from the 6.6.118-4k-g57a989f643ea-dirty
+ARM64 image. Keep R1.2 built-in parameter defaults.
 Use CONFIG_ZRAM=n and enable CRYSTAL_HYBRIDSWAP with SDDC, SDDC_LZ4KD,
 SDDC_ZMS_NATIVE and ZRAM_DEF_COMP="lz4kds" on 4K ARM64.
 
@@ -7707,9 +7707,10 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
-@@ -0,0 +1,4599 @@
+@@ -0,0 +1,4614 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
++#include <linux/prefetch.h>
 +#include <linux/atomic.h>
 +#include <linux/bitfield.h>
 +#include <linux/bitmap.h>
@@ -8843,17 +8844,31 @@ new file mode 100644
 +
 +	bucket = &index[hash & ((1U << crystal_sddc_bits(sddc, index)) - 1)];
 +	for (i = 0; i < CRYSTAL_SDDC_BUCKET_WAYS; i++) {
-+		u32 ref_count;
-+		u32 size;
-+
 +		if (bucket->cells[i] == cell)
 +			return;
 +		if (!bucket->cells[i]) {
-+			replacement = i;
-+			replacement_ref = 0;
-+			replacement_size = 0;
-+			break;
++			bucket->cells[i] = cell;
++			return;
 +		}
++	}
++
++	if (sddc->zram->table) {
++		for (i = 0; i < CRYSTAL_SDDC_BUCKET_WAYS; i++) {
++			u32 resident = bucket->cells[i];
++			u32 slot;
++
++			if (crystal_sddc_index_cell_ref(resident))
++				continue;
++			slot = crystal_sddc_index_slot(resident);
++			if (slot < sddc->nr_slots)
++				prefetchw(&sddc->zram->table[slot].flags);
++		}
++	}
++
++	for (i = 0; i < CRYSTAL_SDDC_BUCKET_WAYS; i++) {
++		u32 ref_count;
++		u32 size;
++
 +		crystal_sddc_index_quality(sddc, bucket->cells[i], &ref_count,
 +				&size);
 +		if (replacement == U32_MAX ||
@@ -13701,7 +13716,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode.c
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,446 @@
 +// SPDX-License-Identifier: BSD-3-Clause OR GPL-2.0
 +/*
 + * Copyright (c) Huawei Technologies Co., Ltd. 2022. All rights reserved.
@@ -13898,6 +13913,13 @@ new file mode 100644
 +	return out_r_bytes_left(out_at, r_bytes_max, nr_log2, off_log2);
 +}
 +
++uint8_t *crystal_lz4kd_out_tuple_delta(uint8_t *out_at, uint_fast32_t utag,
++		const uint8_t *nr0, const uint8_t *r, uint_fast32_t r_bytes_max)
++{
++	return out_tuple(out_at, utag, nr0, r, r_bytes_max,
++			 NR_8KB_LOG2, BLOCK_8KB_LOG2, false);
++}
++
 +uint8_t *crystal_lz4kd_out_tuple(
 +	uint8_t *out_at,
 +	uint8_t *const out_end,
@@ -13960,7 +13982,7 @@ new file mode 100644
 +	const uint8_t *r,
 +	const uint8_t *const in_end_safe,
 +	const uint8_t *const in_end,
-+	struct crystal_lz4kd_simd *simd)
++	struct crystal_lz4kd_simd *simd, bool paired)
 +{
 +	unsigned int warmup = 128 / sizeof(uint64_t);
 +
@@ -13974,9 +13996,17 @@ new file mode 100644
 +			const uint16_t ctz = (uint16_t)__builtin_ctzl(x);
 +			return r + (ctz >> BYTE_BITS_LOG2);
 +		}
-+		/* some bytes differ: count of trailing 0-bits/bytes */
 +		q += sizeof(uint64_t);
 +		r += sizeof(uint64_t);
++		if (paired && warmup > 1 && r <= in_end_safe) {
++			const u64 next = read8_at(q) ^ read8_at(r);
++
++			if (next)
++				return r + (__builtin_ctzl(next) >> BYTE_BITS_LOG2);
++			q += sizeof(uint64_t);
++			r += sizeof(uint64_t);
++			--warmup;
++		}
 +	} while (--warmup && likely(r <= in_end_safe));
 +
 +#if defined(CONFIG_ARM64) && defined(CONFIG_KERNEL_MODE_NEON)
@@ -14008,7 +14038,7 @@ new file mode 100644
 +	const uint8_t *const in_end,
 +	struct crystal_lz4kd_simd *simd)
 +{
-+	return repeat_end(q, r, in_end_safe, in_end, simd);
++	return repeat_end(q, r, in_end_safe, in_end, simd, false);
 +}
 +
 +/* CR increase order: +STEP, have OFFSETS, use _5b(most impact) */
@@ -14069,7 +14099,7 @@ new file mode 100644
 +						NR_LOG2, OFF_LOG2);
 +		}
 +		utag = u_32(r - q);
-+		r_end = repeat_end(q, r, in_end_safe, in_end, simd);
++		r_end = repeat_end(q, r, in_end_safe, in_end, simd, true);
 +		r_bytes_max = u_32(r_end - r);
 +		if (unlikely(nr0 == r))
 +			out_at = out_repeat(out_at, utag, r_bytes_max,
@@ -14137,7 +14167,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_delta.c
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,228 @@
 +// SPDX-License-Identifier: BSD-3-Clause OR GPL-2.0
 +/*
 + * Copyright (c) Huawei Technologies Co., Ltd. 2022. All rights reserved.
@@ -14305,10 +14335,15 @@ new file mode 100644
 +				goto REPEAT_DONE;
 +		}
 +REPEAT_DONE:
-+		out_at = crystal_lz4kd_out_tuple(out_at, out_end, utag, nr0, r,
-+				r_bytes_max, nr_log2, OFF_LOG2, check_out);
-+		if (unlikely(check_out && out_at == NULL))
-+			return LZ4K_STATUS_WRITE_ERROR;
++		if (check_out) {
++			out_at = crystal_lz4kd_out_tuple(out_at, out_end, utag,
++					nr0, r, r_bytes_max, nr_log2, OFF_LOG2, true);
++			if (unlikely(!out_at))
++				return LZ4K_STATUS_WRITE_ERROR;
++		} else {
++			out_at = crystal_lz4kd_out_tuple_delta(out_at, utag,
++					nr0, r, r_bytes_max);
++		}
 +		if (unlikely((r += r_bytes_max) > in_end_safe))
 +			return r == in_end ? (int)(out_at - out) :
 +				crystal_lz4kd_out_tail(out_at, out_end, out, r,
@@ -14365,7 +14400,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode_private.h
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,113 @@
 +// SPDX-License-Identifier: BSD-3-Clause OR GPL-2.0
 +/*
 + * Copyright (c) Huawei Technologies Co., Ltd. 2022. All rights reserved.
@@ -14454,6 +14489,9 @@ new file mode 100644
 +	const uint8_t *const in_end,
 +	const uint_fast32_t nr_log2,
 +	const uint_fast32_t off_log2);
++
++uint8_t *crystal_lz4kd_out_tuple_delta(uint8_t *out_at, uint_fast32_t utag,
++		const uint8_t *nr0, const uint8_t *r, uint_fast32_t r_bytes_max);
 +
 +uint8_t *crystal_lz4kd_out_tuple(
 +	uint8_t *out_at,

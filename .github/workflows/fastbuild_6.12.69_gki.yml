@@ -675,9 +675,8 @@ jobs:
           rm -f block/adios.c
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/adios-6.12.69.patch
           patch -p1 --no-backup-if-mismatch < adios-6.12.69.patch
-          #启用ADIOS和BFQ调度器
+          #启用ADIOS调度器
           echo "CONFIG_MQ_IOSCHED_ADIOS=y" >> ./arch/arm64/configs/gki_defconfig 
-          echo "CONFIG_MQ_IOSCHED_BFQ=y" >> ./arch/arm64/configs/gki_defconfig
           #ADIOS在高配设备上收益已不大，在某些情况下可能不及none
           #使none作为默认IO调度器
           sed -z -i 's/\(static struct elevator_type \*elevator_get_default(struct request_queue \*q)\n{\n\)[^}]*\n}/\1\treturn NULL;\n}/' block/elevator.c

@@ -114,8 +114,8 @@ on:
         required: true
         type: boolean
         default: 'true'
-      hmbird_enable:
-        description: '是否安装 HMBIRD 调度器'
+      optprobe_enable:
+        description: '是否安装 BPF 桥接补丁'
         required: true
         type: boolean
         default: 'true'
@@ -518,12 +518,6 @@ jobs:
           # 6.12内核Rust配置
           echo "CONFIG_RUST=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_ANDROID_BINDER_IPC_RUST=m" >> ./common/arch/arm64/configs/gki_defconfig
-          # 开启 arm64 OPTPROBE（kprobe 跳转优化）
-          echo "CONFIG_OPTPROBES=y" >> ./common/arch/arm64/configs/gki_defconfig
-          # 移植 arm64 OPTPROBE v7（HiSilicon，LKML 2503.3/02174）+ 修复版: bti j + 回调op传参(ldr x0,[x0]) + 指令安全检查(拒绝PC相对/PAC/分支/异常指令重放)，适配 6.12.69
-          cd common
-          wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/optprobe_6.12.69.patch
-          patch -p1 -F 3 < optprobe_6.12.69.patch
 
       - name: 集成 BBR 拥塞控制补丁
         if: inputs.bbr_enable
@@ -701,16 +695,19 @@ jobs:
           #BORE 默认 base_slice 由 HZ 与 MIN_BASE_SLICE_NS 自动计算，运行时可用 /proc/sys/kernel/sched_base_slice 查看，dmesg 可查 BORE 自检
           echo "BORE 集成完成"
 
-      - name: 集成 HMBIRD 调度器
-        if: inputs.hmbird_enable
+      - name: 集成 optprobe 补丁
+        if: inputs.optprobe_enable
         run: |
-          echo "正在集成 HMBIRD…"
-          echo "基于 SCHED_CLASS_EXT 实现的类一加风驰调度器，并不是一加风驰调度器，可以与 BORE 共存"
+          echo "正在集成 optprobe 补丁…"
+          echo "优化kprobes跳转，桥接 BPF 以优化性能"
           cd kernel_workspace/common
-          wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/hmbird-6.12.69-kabi-safe.patch
-          patch -p1 --no-backup-if-mismatch -F 0 < hmbird-6.12.69-kabi-safe.patch
+          wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/optprobe_6.12.69.patch
+          wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/bpf-6.12.69-kabi-safe.patch
+          patch -p1 --no-backup-if-mismatch -F 0 < optprobe_6.12.69.patch
+          patch -p1 --no-backup-if-mismatch -F 0 < bpf-6.12.69-kabi-safe.patch
           echo "CONFIG_HMBIRD_SCHED=y" >> ./arch/arm64/configs/gki_defconfig
-          echo "HMBIRD 集成完成"
+          echo "CONFIG_OPTPROBES=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "optprobe 集成完成"
           
       - name: 集成 Cambyses 调度器优化
         if: inputs.cambyses_enable
@@ -1025,7 +1022,7 @@ jobs:
           echo "ADIOS: ${{ github.event.inputs.adios_enable }}" >> ./ak3.log
           echo "BORE: ${{ github.event.inputs.bore_enable }}" >> ./ak3.log
           echo "Cambyses ${{ github.event.inputs.cambyses_enable }}" >> ./ak3.log
-          echo "Hmbird ${{ github.event.inputs.hmbird_enable }}" >> ./ak3.log
+          echo "optprobe ${{ github.event.inputs.optproe_enable }}" >> ./ak3.log
           echo "Perf-Patch ${{ github.event.inputs.perf_patch_enable }}" >> ./ak3.log
           zip -z ../$AK3_NAME < ./ak3.log
 
@@ -1115,7 +1112,7 @@ jobs:
           - ADIOS IO调度器支持：${{ github.event.inputs.adios_enable }}
           - BORE 调度器支持：${{ github.event.inputs.bore_enable }}
           - Cambyses 调度器支持：${{ github.event.inputs.cambyses_enable }}
-          - 调度器优化：${{ github.event.inputs.hmbird_enable }}
+          - Kprobes 优化：${{ github.event.inputs.optprobe_enable }}
           - 性能优化补丁集：${{ github.event.inputs.perf_patch_enable }}
           - BakaSU管理器下载：[BakaSU_CI](https://github.com/cctv18/ReSukiSU_CI/releases)
           

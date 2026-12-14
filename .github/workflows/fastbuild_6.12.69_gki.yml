@@ -119,7 +119,7 @@ on:
         type: boolean
         default: 'true'
       optprobe_enable:
-        description: '是否安装 BPF 桥接补丁'
+        description: '是否安装 OPTPROBE 优化补丁'
         required: true
         type: boolean
         default: 'true'
@@ -693,11 +693,11 @@ jobs:
           #BORE 默认 base_slice 由 HZ 与 MIN_BASE_SLICE_NS 自动计算，运行时可用 /proc/sys/kernel/sched_base_slice 查看，dmesg 可查 BORE 自检
           echo "BORE 集成完成"
 
-      - name: 集成 optprobe 补丁
+      - name: 集成 OPTPROBE 补丁
         if: inputs.optprobe_enable
         run: |
-          echo "正在集成 optprobe 补丁…"
-          echo "优化kprobes跳转，桥接 BPF 以优化性能"
+          echo "正在集成 OPTPROBE 补丁…"
+          echo "优化 KPROBE 跳转，桥接 BPF 以优化性能"
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/optprobe_6.12.69.patch
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/bpf-6.12.69-kabi-safe.patch
@@ -705,7 +705,7 @@ jobs:
           patch -p1 --no-backup-if-mismatch -F 0 < bpf-6.12.69-kabi-safe.patch
           echo "CONFIG_HMBIRD_SCHED=y" >> ./arch/arm64/configs/gki_defconfig
           echo "CONFIG_OPTPROBES=y" >> ./arch/arm64/configs/gki_defconfig
-          echo "optprobe 集成完成"
+          echo "OPTPROBE 集成完成"
           
       - name: 集成 Cambyses 调度器优化
         if: inputs.cambyses_enable
@@ -1028,7 +1028,7 @@ jobs:
           echo "ADIOS: ${{ github.event.inputs.adios_enable }}" >> ./ak3.log
           echo "BORE: ${{ github.event.inputs.bore_enable }}" >> ./ak3.log
           echo "Cambyses ${{ github.event.inputs.cambyses_enable }}" >> ./ak3.log
-          echo "optprobe ${{ github.event.inputs.optprobe_enable }}" >> ./ak3.log
+          echo "OPTPROBE ${{ github.event.inputs.optprobe_enable }}" >> ./ak3.log
           echo "Perf-Patch ${{ github.event.inputs.perf_patch_enable }}" >> ./ak3.log
           zip -z ../$AK3_NAME < ./ak3.log
 
@@ -1118,7 +1118,7 @@ jobs:
           - ADIOS IO调度器支持：${{ github.event.inputs.adios_enable }}
           - BORE 调度器支持：${{ github.event.inputs.bore_enable }}
           - Cambyses 调度器支持：${{ github.event.inputs.cambyses_enable }}
-          - Kprobes 优化：${{ github.event.inputs.optprobe_enable }}
+          - OPTPROBE 优化：${{ github.event.inputs.optprobe_enable }}
           - 性能优化补丁集：${{ github.event.inputs.perf_patch_enable }}
           - BakaSU管理器下载：[BakaSU_CI](https://github.com/cctv18/ReSukiSU_CI/releases)
           

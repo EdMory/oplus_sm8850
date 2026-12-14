@@ -5,7 +5,11 @@ env:
   ANDROID_VERSION: 'android16'
   KERNEL_VERSION: '6.12'
   SUB_VERSION: '69_gki'
-  KERNEL_NAME: 'android16-6-g242e1a07f878-ab15865446-4k'
+  KERNEL_NAME: 'android16-6-g5fd39602326e-ab16372235-4k'
+  KERNEL_BUILD_TIMESTAMP: 'Thu Sep 17 08:57:15 UTC 2026'
+  KERNEL_BUILD_USER: 'kleaf'
+  KERNEL_BUILD_HOST: 'build-host'
+  KERNEL_BUILD_VERSION: '1'
   CCACHE_KEY: ccache-ecsv4-gki-6.12.69
 
 on:
@@ -163,7 +167,7 @@ jobs:
           sudo apt purge man-db &&
           sudo rm -rf /var/lib/man-db/auto-update &&
           sudo apt update &&
-          sudo apt-get install -y --no-install-recommends binutils python-is-python3 libssl-dev libelf-dev libdw-dev &
+          sudo apt-get install -y --no-install-recommends binutils jq python-is-python3 libssl-dev libelf-dev libdw-dev &
           #旧版完整指令：（由于经过验证大部分指令已内置于GitHub Action环境中，故进行精简）
           #sudo apt-get install -y --no-install-recommends curl bison flex make binutils git perl gcc python3 python-is-python3 bc libssl-dev libelf-dev libdw-dev zip unzip ccache
           
@@ -198,11 +202,6 @@ jobs:
           
           wait
           echo "所有源码及llvm-clang19工具链初始化完成！"
-          echo "正在去除 dirty 后缀..."
-          for f in common/scripts/setlocalversion; do
-            sed -i 's/ -dirty//g' "$f"
-            sed -i '$i res=$(echo "$res" | sed '\''s/-dirty//g'\'')' "$f"
-          done
 
       - name: 配置ccache目录
         run: |
@@ -785,25 +784,22 @@ jobs:
           patch -p1 -F 0 < cherrypick_upstream.patch
           echo "性能优化补丁集应用完成"
 
-      - name: 添加制作名称
+      - name: 设置内核版本后缀
         run: |
-          cd kernel_workspace
-          echo "替换内核版本后缀..."
-          if [[ -n "${{ github.event.inputs.kernel_suffix }}" ]]; then
-            echo "当前内核版本后缀：${{ github.event.inputs.kernel_suffix }}"
-            for f in ./common/scripts/setlocalversion; do
-              sed -i "\$s|echo \"\\\$res\"|echo \"-${{ github.event.inputs.kernel_suffix }}\"|" "$f"
-            done
-            sudo sed -i 's/-4k/-${{ github.event.inputs.KERNEL_SUFFIX }}/g' ./common/arch/arm64/configs/gki_defconfig
-          else
-            echo "当前内核版本后缀：${{ env.KERNEL_NAME }}"
-            for f in ./common/scripts/setlocalversion; do
-              sed -i "\$s|echo \"\\\$res\"|echo \"-${{ env.KERNEL_NAME }}\"|" "$f"
-            done
-            sudo sed -i 's/-4k/-${{ env.KERNEL_NAME }}/g' ./common/arch/arm64/configs/gki_defconfig
+          cd kernel_workspace/common
+          SUFFIX=$(jq -r '.inputs.kernel_suffix // empty' "$GITHUB_EVENT_PATH")
+          SUFFIX="${SUFFIX:-$KERNEL_NAME}"
+          if [[ ! "$SUFFIX" =~ ^[a-zA-Z0-9._+][a-zA-Z0-9._+-]*$ ]]; then
+            echo "::error::内核版本后缀包含非法字符或以连字符开头"
+            exit 1
           fi
-          sed -i 's/${scm_version}//' ./common/scripts/setlocalversion
-          echo "CONFIG_LOCALVERSION_AUTO=n" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "当前内核版本后缀：$SUFFIX"
+          DEFCONFIG=arch/arm64/configs/gki_defconfig
+          sed -i '/^CONFIG_LOCALVERSION=/d; /^CONFIG_LOCALVERSION_AUTO=/d; /^# CONFIG_LOCALVERSION_AUTO is not set$/d' "$DEFCONFIG"
+          echo "CONFIG_LOCALVERSION=\"-$SUFFIX\"" >> "$DEFCONFIG"
+          echo '# CONFIG_LOCALVERSION_AUTO is not set' >> "$DEFCONFIG"
+          echo 'LOCALVERSION=' >> "$GITHUB_ENV"
+          grep 'LOCALVERSION' "$DEFCONFIG"
            
       - name: 构建内核
         run: |
@@ -838,8 +834,10 @@ jobs:
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/lib/libfakestat.so
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/lib/libfaketimeMT.so
           chmod 777 ./*.so
-          export FAKESTAT="2025-05-25 12:00:00"
-          export FAKETIME="@2025-05-25 13:00:00"
+          BUILD_EPOCH=$(/usr/bin/date -u -d "$KERNEL_BUILD_TIMESTAMP" +%s)
+          FAKESTAT=$(/usr/bin/date -d "@$((BUILD_EPOCH - 3600))" '+%Y-%m-%d %H:%M:%S')
+          FAKETIME="@$(/usr/bin/date -d "@$BUILD_EPOCH" '+%Y-%m-%d %H:%M:%S')"
+          export FAKESTAT FAKETIME
           echo "FAKESTAT=$FAKESTAT" >> $GITHUB_ENV
           echo "FAKETIME=$FAKETIME" >> $GITHUB_ENV
           SO_DIR=$(pwd)
@@ -907,6 +905,15 @@ jobs:
           export OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump OBJSIZE=llvm-size STRIP=llvm-strip
           # 5. 编译前运行官方环境配置脚本
           source "./_setup_env.sh" 2>/dev/null || true
+
+          export LOCALVERSION=""
+          export KBUILD_BUILD_TIMESTAMP="${{ env.KERNEL_BUILD_TIMESTAMP }}"
+          export KBUILD_BUILD_USER="${{ env.KERNEL_BUILD_USER }}"
+          export KBUILD_BUILD_HOST="${{ env.KERNEL_BUILD_HOST }}"
+          export KBUILD_BUILD_VERSION="${{ env.KERNEL_BUILD_VERSION }}"
+          export SOURCE_DATE_EPOCH="$BUILD_EPOCH"
+          echo "Kernel build: $KBUILD_BUILD_USER@$KBUILD_BUILD_HOST #$KBUILD_BUILD_VERSION $KBUILD_BUILD_TIMESTAMP"
+          echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
           
           #在构建内核的同时清除不必要的.NET, Android NDK, Haskell, CodeQL运行库，清理空间且不阻塞后续步骤运行
           sudo rm -rf /usr/share/dotnet &

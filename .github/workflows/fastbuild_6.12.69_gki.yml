@@ -68,7 +68,7 @@ on:
         description: '是否开启 DroidSpaces 容器支持（含 NTSync）'
         required: true
         type: boolean
-        default: 'true'
+        default: 'false'
       rekernel_enable:
         description: '是否开启 Re-Kernel 支持(与Freezer/NoActive等LSP模块配合, 提升应用冻结能力)'
         required: true

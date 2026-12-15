@@ -1,0 +1,398 @@
+diff --git a/kernel/module/Makefile b/kernel/module/Makefile
+--- a/kernel/module/Makefile
++++ b/kernel/module/Makefile
+@@ -8,6 +8,7 @@
+ KCOV_INSTRUMENT_main.o := n
+ 
+ obj-y += main.o
++obj-$(CONFIG_ARM64) += oplus_ddl.o
+ obj-y += strict_rwx.o
+ obj-y += kmod.o
+ obj-$(CONFIG_MODULE_DEBUG_AUTOLOAD_DUPS) += dups.o
+diff --git a/kernel/module/internal.h b/kernel/module/internal.h
+--- a/kernel/module/internal.h
++++ b/kernel/module/internal.h
+@@ -108,6 +108,11 @@
+ 	const struct kernel_symbol *sym;
+ 	enum mod_license license;
+ };
++
++#ifdef CONFIG_ARM64
++int oplus_ddl_fixup(struct module *mod, const struct load_info *info);
++void oplus_ddl_detach(struct module *mod);
++#endif
+ 
+ int mod_verify_sig(const void *mod, struct load_info *info);
+ int try_to_force_load(struct module *mod, const char *reason);
+diff --git a/kernel/module/main.c b/kernel/module/main.c
+--- a/kernel/module/main.c
++++ b/kernel/module/main.c
+@@ -1311,6 +1311,9 @@
+ 
+ static void free_mod_mem(struct module *mod)
+ {
++#ifdef CONFIG_ARM64
++	oplus_ddl_detach(mod);
++#endif
+ 	trace_android_vh_free_mod_mem(mod);
+ 	for_each_mod_mem_type(type) {
+ 		struct module_memory *mod_mem = &mod->mem[type];
+@@ -3422,6 +3425,13 @@
+ 
+ 	/* Ftrace init must be called in the MODULE_STATE_UNFORMED state */
+ 	ftrace_module_init(mod);
++#ifdef CONFIG_ARM64
++	err = oplus_ddl_fixup(mod, info);
++	if (err) {
++		pr_err("%s: DDL text fixup failed: %ld\n", mod->name, err);
++		goto ddebug_cleanup;
++	}
++#endif
+ 
+ 	/* Finally it's fully formed, ready to start executing. */
+ 	err = complete_formation(mod, info);
+diff --git a/kernel/module/oplus_ddl.c b/kernel/module/oplus_ddl.c
+new file mode 100644
+--- /dev/null
++++ b/kernel/module/oplus_ddl.c
+@@ -0,0 +1,340 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/bitmap.h>
++#include <linux/cpu.h>
++#include <linux/fs.h>
++#include <linux/ftrace.h>
++#include <linux/memory.h>
++#include <linux/moduleloader.h>
++#include <linux/mutex.h>
++#include <linux/proc_fs.h>
++#include <linux/sched.h>
++#include <linux/slab.h>
++#include <linux/threads.h>
++#include <asm/insn.h>
++#include <asm/patching.h>
++#include "internal.h"
++
++#define DDL_TOP		50
++#define DDL_REPORT_SIZE	512
++
++struct ddl_entry {
++	char comm[TASK_COMM_LEN];
++	u64 hit;
++};
++
++struct ddl_shard {
++	raw_spinlock_t lock;
++	unsigned long dirty;
++} ____cacheline_aligned_in_smp;
++
++struct ddl_report {
++	size_t len;
++	char text[DDL_REPORT_SIZE];
++};
++
++struct ddl_scratch {
++	struct ddl_entry batch[BITS_PER_LONG];
++	struct ddl_entry top[DDL_TOP];
++};
++
++static struct ddl_shard ddl_shards[BITS_TO_LONGS(PID_MAX_DEFAULT)];
++static DEFINE_MUTEX(ddl_read_mutex);
++/* Borrowed only under ddl_read_mutex, detached before the loader frees MOD_DATA. */
++static struct ddl_entry *ddl_read_table;
++
++static noinline notrace void ddl_record_hit(struct task_struct *p, struct ddl_entry *table)
++{
++	struct ddl_shard *shard;
++	struct ddl_entry *entry;
++	char comm[TASK_COMM_LEN] = {};
++	unsigned long flags, bit;
++	pid_t pid;
++	int i;
++
++	if (!p || !table)
++		return;
++	pid = READ_ONCE(p->pid);
++	if (pid <= 0 || pid >= PID_MAX_DEFAULT)
++		return;
++
++	/* Called under the rq lock. A rename may overlap this bounded sample. */
++	for (i = 0; i < TASK_COMM_LEN - 1; i++) {
++		comm[i] = READ_ONCE(p->comm[i]);
++		if (!comm[i])
++			break;
++	}
++	shard = &ddl_shards[BIT_WORD(pid)];
++	bit = BIT_MASK(pid);
++	entry = &table[pid];
++	raw_spin_lock_irqsave(&shard->lock, flags);
++	if (!(shard->dirty & bit) || memcmp(entry->comm, comm, sizeof(comm))) {
++		memcpy(entry->comm, comm, sizeof(comm));
++		entry->hit = 0;
++		WRITE_ONCE(shard->dirty, shard->dirty | bit);
++	}
++	entry->hit++;
++	raw_spin_unlock_irqrestore(&shard->lock, flags);
++}
++
++static void ddl_rank(struct ddl_entry *top, const struct ddl_entry *entry)
++{
++	int i;
++
++	if (entry->hit <= top[DDL_TOP - 1].hit)
++		return;
++	for (i = DDL_TOP - 1; i > 0 && top[i - 1].hit < entry->hit; i--)
++		top[i] = top[i - 1];
++	top[i] = *entry;
++}
++
++static int ddl_collect(struct ddl_report *report)
++{
++	struct ddl_scratch *tmp;
++	size_t len = 0;
++	unsigned int i;
++
++	lockdep_assert_held(&ddl_read_mutex);
++	if (!ddl_read_table)
++		return -ENODEV;
++	tmp = kzalloc(sizeof(*tmp), GFP_KERNEL);
++	if (!tmp)
++		return -ENOMEM;
++
++	for (i = 0; i < ARRAY_SIZE(ddl_shards); i++) {
++		struct ddl_shard *shard = &ddl_shards[i];
++		unsigned long flags, bits;
++		unsigned int bit;
++
++		if (!READ_ONCE(shard->dirty))
++			continue;
++		raw_spin_lock_irqsave(&shard->lock, flags);
++		bits = shard->dirty;
++		for_each_set_bit(bit, &bits, BITS_PER_LONG)
++			tmp->batch[bit] = ddl_read_table[i * BITS_PER_LONG + bit];
++		/* First writer to touch each slot in the next window resets it. */
++		WRITE_ONCE(shard->dirty, 0);
++		raw_spin_unlock_irqrestore(&shard->lock, flags);
++
++		for_each_set_bit(bit, &bits, BITS_PER_LONG)
++			ddl_rank(tmp->top, &tmp->batch[bit]);
++		cond_resched();
++	}
++	for (i = 0; i < DDL_TOP && tmp->top[i].hit; i++) {
++		len += scnprintf(report->text + len, sizeof(report->text) - len,
++				 "%s:%llu ", tmp->top[i].comm, tmp->top[i].hit);
++		if (len >= DDL_REPORT_SIZE - 50) {
++			len += scnprintf(report->text + len, sizeof(report->text) - len, "...");
++			break;
++		}
++	}
++	report->text[len++] = '\n';
++	report->len = len;
++	kfree(tmp);
++	return 0;
++}
++
++static int ddl_open(struct inode *inode, struct file *file)
++{
++	file->private_data = kzalloc(sizeof(struct ddl_report), GFP_KERNEL);
++	return file->private_data ? 0 : -ENOMEM;
++}
++
++static ssize_t ddl_read(struct file *file, char __user *buf, size_t count, loff_t *pos)
++{
++	struct ddl_report *report = file->private_data;
++	char text[DDL_REPORT_SIZE];
++	size_t len;
++	int ret = 0;
++
++	if (!count)
++		return 0;
++	if (*pos < 0)
++		return -EINVAL;
++	mutex_lock(&ddl_read_mutex);
++	if (!*pos && !report->len)
++		ret = ddl_collect(report);
++	len = report->len;
++	memcpy(text, report->text, len);
++	mutex_unlock(&ddl_read_mutex);
++	if (ret)
++		return ret;
++	return simple_read_from_buffer(buf, count, pos, text, len);
++}
++
++static int ddl_release(struct inode *inode, struct file *file)
++{
++	kfree(file->private_data);
++	return 0;
++}
++
++void oplus_ddl_detach(struct module *mod)
++{
++	if (strcmp(mod->name, "oplus_bsp_sched_assist"))
++		return;
++	mutex_lock(&ddl_read_mutex);
++	if (within_module_mem_type((unsigned long)ddl_read_table, mod, MOD_DATA))
++		ddl_read_table = NULL;
++	mutex_unlock(&ddl_read_mutex);
++}
++
++static const Elf_Sym *ddl_symbol(const struct module *mod, const struct load_info *info,
++				 const char *name, unsigned int type, enum mod_mem_type mem)
++{
++	const Elf_Shdr *symtab = &info->sechdrs[info->index.sym];
++	const Elf_Sym *syms = (void *)symtab->sh_addr, *found = NULL;
++	unsigned int i;
++
++	for (i = 1; i < symtab->sh_size / sizeof(*syms); i++) {
++		const Elf_Sym *sym = &syms[i];
++		const Elf_Shdr *sec;
++		unsigned long end;
++
++		if (ELF_ST_TYPE(sym->st_info) != type || !sym->st_shndx ||
++		    sym->st_shndx >= info->hdr->e_shnum ||
++		    strcmp(info->strtab + sym->st_name, name))
++			continue;
++		sec = &info->sechdrs[sym->st_shndx];
++		if (found || !(sec->sh_flags & SHF_ALLOC) || !sym->st_size ||
++		    sym->st_size > sec->sh_size ||
++		    sym->st_value - sec->sh_addr > sec->sh_size - sym->st_size ||
++		    check_add_overflow(sym->st_value, sym->st_size - 1, &end) ||
++		    !within_module_mem_type(sym->st_value, mod, mem) ||
++		    !within_module_mem_type(end, mod, mem))
++			return NULL;
++		found = sym;
++	}
++	return found;
++}
++
++static struct proc_ops *ddl_ops(struct module *mod, const struct load_info *info)
++{
++	const Elf_Sym *ops, *read;
++	struct proc_ops *fops;
++
++	ops = ddl_symbol(mod, info, "ddl_sinfo_fops", STT_OBJECT, MOD_RODATA);
++	if (!ops)
++		ops = ddl_symbol(mod, info, "ddl_sinfo_fops", STT_OBJECT, MOD_DATA);
++	read = ddl_symbol(mod, info, "proc_ddl_sinfo_read", STT_FUNC, MOD_TEXT);
++	if (!ops || !read || ops->st_size != sizeof(*fops) ||
++	    !IS_ALIGNED(ops->st_value, __alignof__(*fops)))
++		return NULL;
++
++	fops = (void *)ops->st_value;
++	if (fops->proc_flags || fops->proc_open || fops->proc_release ||
++	    fops->proc_read_iter || fops->proc_write || fops->proc_ioctl ||
++	    fops->proc_poll || fops->proc_mmap || fops->proc_get_unmapped_area ||
++	    fops->proc_lseek != default_llseek ||
++	    (unsigned long)fops->proc_read != read->st_value)
++		return NULL;
++#ifdef CONFIG_COMPAT
++	if (fops->proc_compat_ioctl)
++		return NULL;
++#endif
++	return fops;
++}
++
++static void ddl_attach(struct proc_ops *ops, struct ddl_entry *table)
++{
++	unsigned int i;
++
++	mutex_lock(&ddl_read_mutex);
++	for (i = 0; i < ARRAY_SIZE(ddl_shards); i++) {
++		raw_spin_lock_init(&ddl_shards[i].lock);
++		ddl_shards[i].dirty = 0;
++	}
++	ddl_read_table = table;
++	/* Relocated, still writable and not yet visible to procfs. */
++	ops->proc_open = ddl_open;
++	ops->proc_read = ddl_read;
++	ops->proc_release = ddl_release;
++	mutex_unlock(&ddl_read_mutex);
++}
++
++int oplus_ddl_fixup(struct module *mod, const struct load_info *info)
++{
++	const Elf_Sym *fn, *data;
++	struct proc_ops *ops;
++	unsigned long pc, end, table;
++	u32 insns[10];
++	void *addrs[ARRAY_SIZE(insns)];
++	int i, ret;
++
++	if (strcmp(mod->name, "oplus_bsp_sched_assist"))
++		return 0;
++	if (WARN_ON_ONCE(mod->state != MODULE_STATE_UNFORMED))
++		return -EINVAL;
++
++	fn = ddl_symbol(mod, info, "update_ddl_hit_history", STT_FUNC, MOD_TEXT);
++	data = ddl_symbol(mod, info, "ddl_sdata", STT_OBJECT, MOD_DATA);
++	if (!fn || !data || !IS_ALIGNED(fn->st_value, AARCH64_INSN_SIZE) ||
++	    !IS_ALIGNED(fn->st_size, AARCH64_INSN_SIZE) ||
++	    !IS_ALIGNED(data->st_value, __alignof__(struct ddl_entry)) ||
++	    data->st_size != PID_MAX_DEFAULT * sizeof(struct ddl_entry))
++		goto unsupported;
++
++	ops = ddl_ops(mod, info);
++	table = ops ? data->st_value : 0;
++	pc = fn->st_value;
++	end = pc + fn->st_size;
++#ifdef CONFIG_DYNAMIC_FTRACE
++	/* Preserve the entire entry prefix including any BTI and ftrace pair. */
++	{
++		unsigned long site = ftrace_location_range(pc, end - 1);
++
++		if (site) {
++			if (!IS_ENABLED(CONFIG_DYNAMIC_FTRACE_WITH_ARGS) ||
++			    (site != pc + 4 && site != pc + 8) || site + 4 > end ||
++			    (site == pc + 8 && !aarch64_insn_is_bti(le32_to_cpup((__le32 *)pc))))
++				goto unsupported;
++			pc = site + AARCH64_INSN_SIZE;
++		}
++	}
++#endif
++	if (end - pc < sizeof(insns) ||
++	    ftrace_text_reserved((void *)pc, (void *)(pc + sizeof(insns) - 1)))
++		goto unsupported;
++
++	/*
++	 * Pair the snapshot reader with its writer. If a vendor strips the
++	 * local proc symbols, disable only history updates: the original
++	 * reader must never compact a live table in place.
++	 */
++	insns[0] = aarch64_insn_gen_hint(AARCH64_INSN_HINT_BTIC);
++	for (i = 0; i < 8; i++) {
++		unsigned long value = i < 4 ? table : (unsigned long)ddl_record_hit;
++		int shift = (i % 4) * 16;
++
++		insns[i + 1] = aarch64_insn_gen_movewide(
++			i < 4 ? AARCH64_INSN_REG_1 : AARCH64_INSN_REG_16,
++			(value >> shift) & 0xffff, shift, AARCH64_INSN_VARIANT_64BIT,
++			shift ? AARCH64_INSN_MOVEWIDE_KEEP : AARCH64_INSN_MOVEWIDE_ZERO);
++	}
++	insns[9] = aarch64_insn_gen_branch_reg(AARCH64_INSN_REG_16,
++					      AARCH64_INSN_BRANCH_NOLINK);
++	for (i = 0; i < ARRAY_SIZE(insns); i++) {
++		if (insns[i] == AARCH64_BREAK_FAULT)
++			return -EINVAL;
++		addrs[i] = (void *)(pc + i * AARCH64_INSN_SIZE);
++	}
++
++	/*
++	 * __module_address() hides UNFORMED text from kprobes. A failed batch
++	 * may have written a prefix; the loader must discard the whole module.
++	 */
++	cpus_read_lock();
++	mutex_lock(&text_mutex);
++	ret = aarch64_insn_patch_text(addrs, insns, ARRAY_SIZE(insns));
++	mutex_unlock(&text_mutex);
++	cpus_read_unlock();
++	if (ret)
++		return ret;
++	if (ops)
++		ddl_attach(ops, (void *)table);
++	else
++		pr_warn("%s: unsupported DDL proc layout; history disabled\n", mod->name);
++	return 0;
++
++unsupported:
++	pr_warn("%s: unsupported DDL layout; skipping fixup\n", mod->name);
++	return 0;
++}

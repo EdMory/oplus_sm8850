@@ -1,0 +1,52 @@
+diff --git a/kernel/module/main.c b/kernel/module/main.c
+--- a/kernel/module/main.c
++++ b/kernel/module/main.c
+@@ -34,6 +34,8 @@
+ #include <linux/vermagic.h>
+ #include <linux/notifier.h>
+ #include <linux/sched.h>
++#include <linux/sched/task.h>
++#include <linux/pid_namespace.h>
+ #include <linux/device.h>
+ #include <linux/string.h>
+ #include <linux/mutex.h>
+@@ -1473,6 +1475,25 @@
+ 	return false;
+ }
+ 
++#if defined(CONFIG_ARM64) && defined(CONFIG_PID_NS)
++/*
++ * The stock MIDAS accounting callback passes task_tgid_nr(p) and only
++ * borrows ->comm under its irqsave lock. A local PID can alias another
++ * process. Use the initial namespace, even on a successful local lookup.
++ */
++static struct task_struct *midas_task_by_tgid(pid_t tgid)
++{
++	struct task_struct *leader;
++
++	if (likely(tgid == task_tgid_nr(current)))
++		return READ_ONCE(current->group_leader) ?: current;
++
++	leader = find_task_by_pid_ns(tgid, &init_pid_ns);
++	/* A missing group must not be charged the unrelated current comm. */
++	return leader ?: &init_task;
++}
++#endif
++
+ /* Change all symbols so that st_value encodes the pointer directly. */
+ static int simplify_symbols(struct module *mod, const struct load_info *info)
+ {
+@@ -1517,6 +1538,13 @@
+ 			/* Ok if resolved.  */
+ 			if (ksym && !IS_ERR(ksym)) {
+ 				sym[i].st_value = kernel_symbol_value(ksym);
++#if defined(CONFIG_ARM64) && defined(CONFIG_PID_NS)
++				/* Keep the normal export, license and CRC checks above. */
++				if (sym[i].st_value == (unsigned long)find_task_by_vpid &&
++				    !strcmp(name, "find_task_by_vpid") &&
++				    !strcmp(mod->name, "oplus_bsp_midas"))
++					sym[i].st_value = (unsigned long)midas_task_by_tgid;
++#endif
+ 				break;
+ 			}
+ 

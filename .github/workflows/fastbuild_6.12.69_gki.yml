@@ -65,14 +65,10 @@ on:
         type: boolean
         default: 'true'
       droidspaces_enable:
-        description: '是否开启 Droidspaces 容器支持(轻量化的完整Linux容器支持)'
+        description: '是否开启 DroidSpaces 容器支持（含 NTSync）'
         required: true
-        type: choice
-        default: 'extend'
-        options:
-          - 'false'
-          - 'standard'
-          - 'extend'
+        type: boolean
+        default: 'true'
       rekernel_enable:
         description: '是否开启 Re-Kernel 支持(与Freezer/NoActive等LSP模块配合, 提升应用冻结能力)'
         required: true
@@ -210,7 +206,7 @@ jobs:
           echo "当前磁盘空间："
           df -h
           echo "当前构建内核版本：${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}"
-          if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
+          if [[ "${{ inputs.droidspaces_enable }}" == "true" ]]; then
             CCACHE_REAL_KEY=${{ env.CCACHE_KEY }}-Droidspaces
           else
             CCACHE_REAL_KEY=${{ env.CCACHE_KEY }}-none
@@ -239,7 +235,7 @@ jobs:
           
           echo "未命中缓存，尝试拉取最新公共 ccache ..."
           mkdir -p ${{ env.CCACHE_DIR }}
-          if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
+          if [[ "${{ inputs.droidspaces_enable }}" == "true" ]]; then
             FILE_NAME="ccache-${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}-Droidspaces.tar.zst"
           else
             FILE_NAME="ccache-${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}.tar.zst"
@@ -583,22 +579,22 @@ jobs:
 
 
       - name: 启用 Droidspaces 容器支持
+        if: inputs.droidspaces_enable
         run: |
-          if [[ "${{ github.event.inputs.droidspaces_enable }}" != "false" ]]; then
             echo "正在启用 Droidspaces 容器支持..."
             cd kernel_workspace/common
-            # 应用 Droidspaces 容器必须补丁
+            # 应用 Droidspaces 容器补丁
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/fix_sysvipc_kabi_a16-6.12.patch
-            patch -p1 -F 3 < fix_sysvipc_kabi_a16-6.12.patch || true
+            patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < fix_sysvipc_kabi_a16-6.12.patch
             # 修补 oplus_bsp_midas 行为，避免开机崩溃
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/fix_oplus_bsp_midas.patch
-            patch -p1 -F 3 < fix_oplus_bsp_midas.patch || true
+            patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < fix_oplus_bsp_midas.patch
             # 修补 oplus_bsp_sched_assist 数组越界访问导致的运行随机崩溃
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/ddl_hit_hook.patch
-            patch -p1 -F 3 < ddl_hit_hook.patch || true
+            patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < ddl_hit_hook.patch
             # 应用 NTSync 补丁
             wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/droidspaces_patch/ntsync_compat_${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch
-            patch -p1 -F 3 < ntsync_compat_${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.patch || true
+            patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < "ntsync_compat_${ANDROID_VERSION}-${KERNEL_VERSION}.patch"
             # 开启 Droidspaces 容器所需内核支持
             echo "CONFIG_PID_NS=y" >> ./arch/arm64/configs/gki_defconfig
             echo "CONFIG_IPC_NS=y" >> ./arch/arm64/configs/gki_defconfig
@@ -618,18 +614,15 @@ jobs:
             #echo "CONFIG_NF_TABLES=y" >> ./arch/arm64/configs/gki_defconfig
             # 开启 NTSync
             echo "CONFIG_NTSYNC=y" >> ./arch/arm64/configs/gki_defconfig
-            if [[ "${{ github.event.inputs.droidspaces_enable }}" == "extend" ]]; then
-              echo "正在启用容器环境扩展支持..."
-              # 开启虚拟 HCI 设备支持
-              echo "CONFIG_BT_HCIVHCI=y" >> ./arch/arm64/configs/gki_defconfig
-              # 开启 systemd-coredump 支持
-              echo "CONFIG_STATIC_USERMODEHELPER=n" >> ./arch/arm64/configs/gki_defconfig
-              # 添加 Lindroid EVDI DRM 驱动
-              # wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/${{ env.KERNEL_VERSION }}/droidspaces_patch/evdi_drm.patch
-              # patch -p1 -F 3 < evdi_drm.patch || true
-              # echo "CONFIG_DRM_LINDROID_EVDI=y" >> ./arch/arm64/configs/gki_defconfig
-            fi
-          fi
+            echo "正在启用容器环境扩展支持..."
+            # 开启虚拟 HCI 设备支持
+            echo "CONFIG_BT_HCIVHCI=y" >> ./arch/arm64/configs/gki_defconfig
+            # 开启 systemd-coredump 支持
+            echo "CONFIG_STATIC_USERMODEHELPER=n" >> ./arch/arm64/configs/gki_defconfig
+            # 添加 Lindroid EVDI DRM 驱动
+            #wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/${{ env.KERNEL_VERSION }}/droidspaces_patch/evdi_drm.patch
+            #patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < evdi_drm.patch
+            #echo "CONFIG_DRM_LINDROID_EVDI=y" >> ./arch/arm64/configs/gki_defconfig
 
       - name: 集成 INTFP 与 ISQRT 伪对数数学与平方根快速库
         if: inputs.intfp_enable

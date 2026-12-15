@@ -1,57 +1,19 @@
-diff --git a/include/linux/sched.h b/include/linux/sched.h
---- a/include/linux/sched.h
-+++ b/include/linux/sched.h
-@@ -813,6 +813,39 @@
- 	BO_WAKING,
- };
- 
-+#ifdef CONFIG_SCHED_BORE
-+#define BORE_BC_TIMESTAMP_SHIFT 16
-+
-+struct bore_bc {
-+	union {
-+		struct {
-+			u64		timestamp:	48;
-+			u64		penalty:	16;
-+		};
-+		u64			value;
-+	};
-+};
-+
-+struct bore_ctx {
-+	u64				burst_time;
-+	u64				credit_sleep;
-+	u16				prev_penalty;
-+	u16				curr_penalty;
-+	u16				penalty;
-+	bool			stop_update;
-+	bool			futex_waiting;
-+	struct bore_bc	subtree;
-+	struct bore_bc	group;
-+};
-+
-+/*
-+ * per-task BORE 上下文经 KABI 保留指针访问（ANDROID_KABI_RESERVE(3) 展开为
-+ * u64 __kabi_reserved3），task_struct 布局与官方 KMI 完全一致。
-+ */
-+#define bore_ctx(p) \
-+	((struct bore_ctx *)((p)->__kabi_reserved3))
-+#endif /* CONFIG_SCHED_BORE */
-+
- struct task_struct {
- #ifdef CONFIG_THREAD_INFO_IN_TASK
- 	/*
 diff --git a/init/Kconfig b/init/Kconfig
 --- a/init/Kconfig
 +++ b/init/Kconfig
-@@ -1373,6 +1373,23 @@
+@@ -1372,6 +1372,27 @@
+ 	  entries.
  
  	  If unsure, say N here.
- 
++
 +config SCHED_BORE
 +	bool "Burst-Oriented Response Enhancer"
++	depends on ANDROID_VENDOR_OEM_DATA && 64BIT && SMP
 +	default y
 +	help
++	  This SM8850 port reserves task_struct.android_oem_data1[5] for
++	  BORE. Enable it only with vendor modules that leave this slot free.
++
 +	  In Desktop and Mobile computing, one might prefer interactive
 +	  tasks to keep responsive no matter what they run in the background.
 +
@@ -64,10 +26,9 @@ diff --git a/init/Kconfig b/init/Kconfig
 +	  responsiveness especially under heavy background workload.
 +
 +	  If unsure, say Y here.
-+
+ 
  config SCHED_AUTOGROUP
  	bool "Automatic process group scheduling"
- 	select CGROUPS
 diff --git a/kernel/Kconfig.hz b/kernel/Kconfig.hz
 --- a/kernel/Kconfig.hz
 +++ b/kernel/Kconfig.hz
@@ -107,32 +68,17 @@ diff --git a/kernel/fork.c b/kernel/fork.c
  #include <trace/events/sched.h>
  
  #define CREATE_TRACE_POINTS
-@@ -600,6 +604,9 @@ void free_task(struct task_struct *tsk)
- 	if (tsk->flags & PF_KTHREAD)
- 		free_kthread_struct(tsk);
- 	bpf_task_storage_free(tsk);
+@@ -580,6 +584,9 @@
+ 	release_user_cpus_ptr(tsk);
+ 	scs_release(tsk);
+ 
 +#ifdef CONFIG_SCHED_BORE
 +	bore_task_free(tsk);
 +#endif
- 	free_task_struct(tsk);
- }
- EXPORT_SYMBOL(free_task);
-@@ -2238,6 +2245,14 @@ __latent_entropy struct task_struct *copy_process(
- 	p = dup_task_struct(current, node);
- 	if (!p)
- 		goto fork_out;
-+#ifdef CONFIG_SCHED_BORE
-+	/*
-+	 * BORE 指针版：dup_task_struct 浅拷贝了父进程的 KABI 保留指针，
-+	 * 先清零脱离共享；task_fork_bore 再按需 kzalloc 覆盖。
-+	 * 这样 fork 中途失败走 free_task() 时不会误释放父进程 ctx。
-+	 */
-+	p->__kabi_reserved3 = 0;
-+#endif
- 	p->flags &= ~PF_KTHREAD;
- 	if (args->kthread)
- 		p->flags |= PF_KTHREAD;
-@@ -2534,6 +2549,11 @@ __latent_entropy struct task_struct *copy_process(
+ 	trace_android_vh_free_task(tsk);
+ #ifndef CONFIG_THREAD_INFO_IN_TASK
+ 	/*
+@@ -2534,6 +2541,11 @@
  	if (retval)
  		goto bad_fork_cancel_cgroup;
  
@@ -753,16 +699,60 @@ diff --git a/include/linux/sched/bore.h b/include/linux/sched/bore.h
 new file mode 100644
 --- /dev/null
 +++ b/include/linux/sched/bore.h
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,122 @@
 +#ifndef _KERNEL_SCHED_BORE_H
 +#define _KERNEL_SCHED_BORE_H
 +
 +#include <linux/sched.h>
 +#include <linux/sched/cputime.h>
 +#include <linux/atomic.h>
++#include <linux/err.h>
++#include <linux/kasan.h>
 +#include <linux/list.h>
 +#include <linux/rcupdate.h>
 +#include <linux/jump_label.h>
++
++#define BORE_BC_TIMESTAMP_SHIFT 16
++
++struct bore_bc {
++	union {
++		struct {
++			u64 timestamp : 48;
++			u64 penalty : 16;
++		};
++		u64 value;
++	};
++};
++
++struct bore_ctx {
++	u64 burst_time;
++	u64 credit_sleep;
++	u16 prev_penalty;
++	u16 curr_penalty;
++	u16 penalty;
++	bool stop_update;
++	bool futex_waiting;
++	struct bore_bc subtree;
++	struct bore_bc group;
++};
++
++/* SM8850: slot 0 is OTS, 1 is HMBIRD and 3 is GTS. */
++#define BORE_OEM_SLOT 5
++#define BORE_CTX_TAG 5ULL
++#define BORE_CTX_MASK 7ULL
++static_assert(BORE_OEM_SLOT < ARRAY_SIZE(((struct task_struct *)0)->android_oem_data1));
++static_assert(__alignof__(struct bore_ctx) > BORE_CTX_MASK);
++
++static inline struct bore_ctx *bore_ctx(const struct task_struct *p)
++{
++	u64 slot = READ_ONCE(p->android_oem_data1[BORE_OEM_SLOT]);
++
++	/* Never treat an untagged vendor pointer as a BORE allocation. */
++	if ((slot & BORE_CTX_MASK) != BORE_CTX_TAG ||
++	    (long)kasan_reset_tag((void *)slot) >= 0 || IS_ERR_VALUE(slot))
++		return NULL;
++	return (struct bore_ctx *)(slot & ~BORE_CTX_MASK);
++}
 +
 +#define SCHED_BORE_AUTHOR   "Masahito Suzuki"
 +#define SCHED_BORE_PROGNAME "BORE CPU Scheduler modification"
@@ -836,7 +826,7 @@ diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/bore.c
-@@ -0,0 +1,611 @@
+@@ -0,0 +1,627 @@
 +/*
 + *  Burst-Oriented Response Enhancer (BORE) CPU Scheduler
 + *  Copyright (C) 2021-2025 Masahito Suzuki <firelzrd@gmail.com>
@@ -1156,6 +1146,19 @@ new file mode 100644
 +	return (u32)bc_val.penalty;
 +}
 +
++static struct bore_ctx init_bore_ctx;
++
++/* dup_task_struct() clears the OEM array before the vendor dup hook. */
++static bool bore_attach(struct task_struct *p, struct bore_ctx *ctx)
++{
++	if (cmpxchg(&p->android_oem_data1[BORE_OEM_SLOT], 0ULL,
++		    (u64)ctx | BORE_CTX_TAG)) {
++		pr_warn_once("BORE: task OEM slot %u already in use\n", BORE_OEM_SLOT);
++		return false;
++	}
++	return true;
++}
++
 +void task_fork_bore(struct task_struct *p, struct task_struct *parent, u64 clone_flags)
 +{
 +	struct bore_ctx *ctx;
@@ -1171,7 +1174,10 @@ new file mode 100644
 +				    task_pid_nr(p));
 +		return;
 +	}
-+	p->__kabi_reserved3 = (u64)ctx;
++	if (unlikely(!bore_attach(p, ctx))) {
++		kfree(ctx);
++		return;
++	}
 +
 +	if ((clone_flags & CLONE_THREAD) || static_branch_likely(&sched_burst_inherit_key)) {
 +		read_lock_irqsave(&tasklist_lock, flags);
@@ -1208,11 +1214,13 @@ new file mode 100644
 +void bore_task_free(struct task_struct *p)
 +{
 +	struct bore_ctx *ctx = bore_ctx(p);
++	u64 expected;
 +
-+	if (ctx) {
-+		p->__kabi_reserved3 = 0;
++	if (!ctx || ctx == &init_bore_ctx)
++		return;
++	expected = (u64)ctx | BORE_CTX_TAG;
++	if (cmpxchg(&p->android_oem_data1[BORE_OEM_SLOT], expected, 0ULL) == expected)
 +		kfree(ctx);
-+	}
 +}
 +
 +static void update_inherit_type(void) {
@@ -1231,8 +1239,6 @@ new file mode 100644
 +	}
 +}
 +
-+static struct bore_ctx init_bore_ctx;	/* 生命周期全程，不能用 __initdata */
-+
 +void __init sched_init_bore(void) {
 +	printk(KERN_INFO "%s %s by %s\n",
 +		SCHED_BORE_PROGNAME, SCHED_BORE_VERSION, SCHED_BORE_AUTHOR);
@@ -1240,8 +1246,8 @@ new file mode 100644
 +	for (int i = 1; i <= BURST_CACHE_SAMPLE_LIMIT; i++)
 +		bore_reciprocal_lut[i] = (u32)div64_u64(0xffffffffULL + i, i);
 +
-+	init_task.__kabi_reserved3 = (u64)&init_bore_ctx;
-+	reset_task_bore(&init_task);
++	if (bore_attach(&init_task, &init_bore_ctx))
++		reset_task_bore(&init_task);
 +	update_inherit_type();
 +
 +	if (sched_bore)

@@ -11,16 +11,16 @@ index a51e51b..2e7e335 100644
  	select HOTPLUG_CORE_SYNC_DEAD if HOTPLUG_CPU
  	select IRQ_DOMAIN
 diff --git a/arch/arm64/include/asm/kprobes.h b/arch/arm64/include/asm/kprobes.h
-index be7a368..3d7a0a6 100644
 --- a/arch/arm64/include/asm/kprobes.h
 +++ b/arch/arm64/include/asm/kprobes.h
-@@ -37,6 +37,25 @@ struct kprobe_ctlblk {
+@@ -37,6 +37,26 @@
  
  void arch_remove_kprobe(struct kprobe *);
  int kprobe_fault_handler(struct pt_regs *regs, unsigned int fsr);
 +
 +struct arch_optimized_insn {
 +	kprobe_opcode_t *trampoline;
++	bool needs_tasks_grace;
 +};
 +
 +#define MAX_OPTIMIZED_LENGTH	sizeof(kprobe_opcode_t)
@@ -69,10 +69,9 @@ index 63d36cd..6ee5220 100644
  #ifdef CONFIG_DYNAMIC_FTRACE_WITH_ARGS
 diff --git a/arch/arm64/kernel/probes/opt_arm64.c b/arch/arm64/kernel/probes/opt_arm64.c
 new file mode 100644
-index 0000000..c37a38c
 --- /dev/null
 +++ b/arch/arm64/kernel/probes/opt_arm64.c
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,223 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Code for Kernel probes Jump optimization.
@@ -80,15 +79,17 @@ index 0000000..c37a38c
 + * Copyright (C) 2025 HiSilicon Limited
 + */
 +
++#include <linux/cpu.h>
 +#include <linux/kprobes.h>
++#include <linux/memory.h>
 +#include <linux/slab.h>
 +#include <linux/wordpart.h>
 +
-+#include <asm/cacheflush.h>
 +#include <asm/debug-monitors.h>
 +#include <asm/insn.h>
 +#include <asm/kprobes.h>
 +#include <asm/patching.h>
++#include <asm/sections.h>
 +
 +#define OPTPROBE_BATCH_SIZE 64
 +
@@ -109,6 +110,7 @@ index 0000000..c37a38c
 +{
 +	int i;
 +
++	lockdep_assert_held(&kprobe_optinsn_slots.mutex);
 +	for (i = 0; i < OPT_INSN_PAGES; i++) {
 +		if (!insn_page_in_use[i]) {
 +			insn_page_in_use[i] = true;
@@ -122,6 +124,7 @@ index 0000000..c37a38c
 +{
 +	unsigned long offset = (unsigned long)page - (unsigned long)optinsn_slot;
 +
++	lockdep_assert_held(&kprobe_optinsn_slots.mutex);
 +	if (WARN_ON_ONCE(!IS_ALIGNED(offset, PAGE_SIZE) || offset >= OPT_SLOT_SIZE))
 +		return;
 +	insn_page_in_use[offset >> PAGE_SHIFT] = false;
@@ -160,9 +163,10 @@ index 0000000..c37a38c
 +	const size_t size = MAX_OPTINSN_SIZE * sizeof(kprobe_opcode_t);
 +	kprobe_opcode_t *code, *buf;
 +	int ret = -ENOMEM;
-+	size_t i;
 +
-+	if (!insn_safe_to_replay(orig))
++	lockdep_assert_cpus_held();
++	lockdep_assert_held(&text_mutex);
++	if (!__is_kernel_text((unsigned long)orig->addr) || !insn_safe_to_replay(orig))
 +		return -EINVAL;
 +
 +	buf = kmemdup(optprobe_template_entry, size, GFP_KERNEL);
@@ -190,12 +194,13 @@ index 0000000..c37a38c
 +	buf[TMPL_ORIG_ADDR + 1] = upper_32_bits((unsigned long)orig->addr);
 +	buf[TMPL_ORIG_INSN] = orig->opcode;
 +
-+	for (i = 0; i < MAX_OPTINSN_SIZE; i++) {
-+		ret = aarch64_insn_patch_text_nosync(code + i, buf[i]);
-+		if (ret)
-+			goto free_slot;
-+	}
-+	flush_icache_range((unsigned long)code, (unsigned long)code + size);
++	/*
++	 * The slot is unreachable until the BRK is replaced. The arm64 copy
++	 * helper flushes the I-cache but does not propagate short writes.
++	 */
++	ret = -EFAULT;
++	if (!aarch64_insn_copy(code, buf, size) || memcmp(code, buf, size))
++		goto free_slot;
 +	op->optinsn.trampoline = code;
 +	ret = 0;
 +	goto out;
@@ -212,12 +217,15 @@ index 0000000..c37a38c
 +	struct optimized_kprobe *op, *tmp;
 +	int nr = 0;
 +
++	lockdep_assert_cpus_held();
++	lockdep_assert_held(&text_mutex);
 +	list_for_each_entry_safe(op, tmp, oplist, list) {
 +		void *addr = op->kp.addr;
-+		u32 insn = aarch64_insn_gen_branch_imm((unsigned long)addr,
++		u32 old, insn = aarch64_insn_gen_branch_imm((unsigned long)addr,
 +			(unsigned long)op->optinsn.trampoline, AARCH64_INSN_BRANCH_NOLINK);
 +
 +		if (WARN_ON_ONCE(insn == AARCH64_BREAK_FAULT ||
++				 aarch64_insn_read(addr, &old) || old != BRK64_OPCODE_KPROBES ||
 +				 aarch64_insn_patch_text(&addr, &insn, 1)))
 +			op->kp.flags &= ~KPROBE_FLAG_OPTIMIZED;
 +		list_del_init(&op->list);
@@ -228,7 +236,11 @@ index 0000000..c37a38c
 +
 +void arch_unoptimize_kprobe(struct optimized_kprobe *op)
 +{
++	/* Forced disarming can bypass the optimizer's Tasks RCU wait. */
++	lockdep_assert_cpus_held();
++	lockdep_assert_held(&text_mutex);
 +	arch_arm_kprobe(&op->kp);
++	op->optinsn.needs_tasks_grace = true;
 +}
 +
 +void arch_unoptimize_kprobes(struct list_head *oplist, struct list_head *done_list)
@@ -240,8 +252,11 @@ index 0000000..c37a38c
 +		void *addr = op->kp.addr;
 +		u32 insn = BRK64_OPCODE_KPROBES;
 +
-+		if (!WARN_ON_ONCE(aarch64_insn_patch_text(&addr, &insn, 1)))
++		if (!WARN_ON_ONCE(aarch64_insn_patch_text(&addr, &insn, 1))) {
++			/* kprobe_optimizer() waits for Tasks RCU before freeing. */
++			op->optinsn.needs_tasks_grace = false;
 +			list_move(&op->list, done_list);
++		}
 +		if (++nr == OPTPROBE_BATCH_SIZE)
 +			break;
 +	}
@@ -250,19 +265,23 @@ index 0000000..c37a38c
 +void arch_remove_optimized_kprobe(struct optimized_kprobe *op)
 +{
 +	if (op->optinsn.trampoline) {
++		if (op->optinsn.needs_tasks_grace) {
++			synchronize_rcu_tasks();
++			op->optinsn.needs_tasks_grace = false;
++		}
 +		free_optinsn_slot(op->optinsn.trampoline, 1);
 +		op->optinsn.trampoline = NULL;
 +	}
 +}
 +
-+void optprobe_optimized_callback(struct optimized_kprobe *op, struct pt_regs *regs)
++void notrace optprobe_optimized_callback(struct optimized_kprobe *op, struct pt_regs *regs)
 +{
 +	unsigned long flags;
 +
 +	if (kprobe_disabled(&op->kp))
 +		return;
 +	local_irq_save(flags);
-+	guard(preempt)();
++	preempt_disable_notrace();
 +	if (kprobe_running()) {
 +		kprobes_inc_nmissed_count(&op->kp);
 +	} else {
@@ -271,6 +290,8 @@ index 0000000..c37a38c
 +		opt_pre_handler(&op->kp, regs);
 +		__this_cpu_write(current_kprobe, NULL);
 +	}
++	/* Do not schedule voluntarily while the return PC is in the slot. */
++	preempt_enable_no_resched_notrace();
 +	local_irq_restore(flags);
 +}
 +NOKPROBE_SYMBOL(optprobe_optimized_callback)

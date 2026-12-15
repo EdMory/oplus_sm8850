@@ -1,111 +1,174 @@
 diff --git a/kernel/module/main.c b/kernel/module/main.c
-index c26c993e57b1..0442dae4fb37 100644
 --- a/kernel/module/main.c
 +++ b/kernel/module/main.c
-@@ -59,6 +59,9 @@
+@@ -59,6 +59,12 @@
  #include <linux/codetag.h>
  #include <linux/debugfs.h>
  #include <linux/execmem.h>
-+#include <linux/kallsyms.h>
++#ifdef CONFIG_ARM64
++#include <linux/memory.h>
 +#include <linux/threads.h>
++#include <asm/insn.h>
 +#include <asm/patching.h>
++#endif
  #include <uapi/linux/module.h>
  #include "internal.h"
  
-@@ -3236,6 +3239,87 @@ static int complete_formation(struct module *mod, struct load_info *info)
+@@ -3306,6 +3312,143 @@
  	return err;
  }
  
-+/*
-+ * Patch oplus_bsp_sched_assist: update_ddl_hit_history
-+ * Vendor module indexes ddl_sdata[PID_MAX_DEFAULT] by p->pid, but with
-+ * PID namespaces pid can exceed PID_MAX_DEFAULT causing OOB access.
-+ * Replace the function entry with a long jump to our bounds-checked version.
-+ */
++#ifdef CONFIG_ARM64
 +struct ddl_sinfo_data_compat {
-+	char	comm[TASK_COMM_LEN];
-+	u64	hit;
++	char comm[TASK_COMM_LEN];
++	u64 hit;
 +};
 +
-+static struct ddl_sinfo_data_compat *ddl_sdata_ptr;
-+
-+void update_ddl_hit_history_new(struct task_struct *p)
++static noinline void ddl_record_hit(struct task_struct *p,
++				    struct ddl_sinfo_data_compat *table)
 +{
 +	struct ddl_sinfo_data_compat *entry;
++	char comm[TASK_COMM_LEN];
++	pid_t pid;
 +
-+	if (!p || !ddl_sdata_ptr || p->pid <= 0 || p->pid >= PID_MAX_DEFAULT)
++	if (!p)
++		return;
++	pid = READ_ONCE(p->pid);
++	if (pid <= 0 || pid >= PID_MAX_DEFAULT)
 +		return;
 +
-+	entry = &ddl_sdata_ptr[p->pid];
-+	if (!entry->comm[0]
-+			|| strncmp(p->comm, entry->comm, strlen(p->comm))) {
-+		memset(entry, 0, sizeof(*entry));
-+		strscpy(entry->comm, p->comm, TASK_COMM_LEN);
++	entry = &table[pid];
++	strscpy_pad(comm, p->comm, sizeof(comm));
++	if (strncmp(entry->comm, comm, sizeof(comm))) {
++		memcpy(entry->comm, comm, sizeof(comm));
++		entry->hit = 0;
 +	}
 +	entry->hit++;
 +}
 +
-+static int patch_func_jump(unsigned long old_func, unsigned long new_func)
++static const Elf_Sym *ddl_symbol(const struct module *mod, const struct load_info *info,
++				 const char *name, unsigned int type, enum mod_mem_type mem)
 +{
-+	/*
-+	 * ARM64 trampoline (16 bytes, replaces first 4 instructions):
-+	 *   LDR x16, [PC, #8]    ; 0x58000050
-+	 *   BR  x16               ; 0xD61F0200
-+	 *   .quad new_func        ; 8-byte absolute address
-+	 *
-+	 * Called at MODULE_STATE_COMING before module init, no CPU can be
-+	 * executing the target, so _nosync is safe and avoids stop_machine.
-+	 */
-+	u32 insns[] = { 0x58000050, 0xD61F0200,
-+			lower_32_bits(new_func), upper_32_bits(new_func) };
++	const Elf_Shdr *symtab = &info->sechdrs[info->index.sym];
++	const Elf_Sym *syms = (void *)symtab->sh_addr, *found = NULL;
++	unsigned int i;
++
++	for (i = 1; i < symtab->sh_size / sizeof(*syms); i++) {
++		const Elf_Sym *sym = &syms[i];
++		const Elf_Shdr *sec;
++		unsigned long end;
++
++		if (ELF_ST_TYPE(sym->st_info) != type || !sym->st_shndx ||
++		    sym->st_shndx >= info->hdr->e_shnum ||
++		    strcmp(info->strtab + sym->st_name, name))
++			continue;
++		sec = &info->sechdrs[sym->st_shndx];
++		if (found || !(sec->sh_flags & SHF_ALLOC) || !sym->st_size ||
++		    sym->st_size > sec->sh_size ||
++		    sym->st_value - sec->sh_addr > sec->sh_size - sym->st_size ||
++		    check_add_overflow(sym->st_value, sym->st_size - 1, &end) ||
++		    !within_module_mem_type(sym->st_value, mod, mem) ||
++		    !within_module_mem_type(end, mod, mem))
++			return NULL;
++		found = sym;
++	}
++	return found;
++}
++
++static int ddl_fixup(struct module *mod, const struct load_info *info)
++{
++	const Elf_Sym *fn, *data;
++	unsigned long pc, end;
++	u32 insns[10];
++	void *addrs[ARRAY_SIZE(insns)];
 +	int i, ret;
 +
-+	for (i = 0; i < 4; i++) {
-+		ret = aarch64_insn_patch_text_nosync((void *)(old_func + i * 4),
-+						     insns[i]);
-+		if (ret)
-+			return ret;
++	if (strcmp(mod->name, "oplus_bsp_sched_assist"))
++		return 0;
++	if (WARN_ON_ONCE(mod->state != MODULE_STATE_UNFORMED))
++		return -EINVAL;
++
++	fn = ddl_symbol(mod, info, "update_ddl_hit_history", STT_FUNC, MOD_TEXT);
++	data = ddl_symbol(mod, info, "ddl_sdata", STT_OBJECT, MOD_DATA);
++	if (!fn || !data || !IS_ALIGNED(fn->st_value, AARCH64_INSN_SIZE) ||
++	    !IS_ALIGNED(fn->st_size, AARCH64_INSN_SIZE) ||
++	    !IS_ALIGNED(data->st_value, __alignof__(struct ddl_sinfo_data_compat)) ||
++	    data->st_size != PID_MAX_DEFAULT * sizeof(struct ddl_sinfo_data_compat))
++		goto unsupported;
++
++	pc = fn->st_value;
++	end = pc + fn->st_size;
++#ifdef CONFIG_DYNAMIC_FTRACE
++	/* Preserve the entire entry prefix including any BTI and ftrace pair. */
++	{
++		unsigned long site = ftrace_location_range(pc, end - 1);
++
++		if (site) {
++			if (!IS_ENABLED(CONFIG_DYNAMIC_FTRACE_WITH_ARGS) ||
++			    (site != pc + 4 && site != pc + 8) || site + 4 > end ||
++			    (site == pc + 8 && !aarch64_insn_is_bti(le32_to_cpup((__le32 *)pc))))
++				goto unsupported;
++			pc = site + AARCH64_INSN_SIZE;
++		}
 +	}
++#endif
++	if (end - pc < sizeof(insns) ||
++	    ftrace_text_reserved((void *)pc, (void *)(pc + sizeof(insns) - 1)))
++		goto unsupported;
++
++	/*
++	 * Pass this module's table in x1, keeping x0 and LR intact. No global
++	 * module pointer survives unload, and every patched word is code.
++	 */
++	insns[0] = aarch64_insn_gen_hint(AARCH64_INSN_HINT_BTIC);
++	for (i = 0; i < 8; i++) {
++		unsigned long value = i < 4 ? data->st_value : (unsigned long)ddl_record_hit;
++		int shift = (i % 4) * 16;
++
++		insns[i + 1] = aarch64_insn_gen_movewide(
++			i < 4 ? AARCH64_INSN_REG_1 : AARCH64_INSN_REG_16,
++			(value >> shift) & 0xffff, shift, AARCH64_INSN_VARIANT_64BIT,
++			shift ? AARCH64_INSN_MOVEWIDE_KEEP : AARCH64_INSN_MOVEWIDE_ZERO);
++	}
++	insns[9] = aarch64_insn_gen_branch_reg(AARCH64_INSN_REG_16,
++					      AARCH64_INSN_BRANCH_NOLINK);
++	for (i = 0; i < ARRAY_SIZE(insns); i++) {
++		if (insns[i] == AARCH64_BREAK_FAULT)
++			return -EINVAL;
++		addrs[i] = (void *)(pc + i * AARCH64_INSN_SIZE);
++	}
++
++	/*
++	 * __module_address() hides UNFORMED text from kprobes. A failed batch
++	 * may have written a prefix; the loader must discard the whole module.
++	 */
++	cpus_read_lock();
++	mutex_lock(&text_mutex);
++	ret = aarch64_insn_patch_text(addrs, insns, ARRAY_SIZE(insns));
++	mutex_unlock(&text_mutex);
++	cpus_read_unlock();
++	return ret;
++
++unsupported:
++	pr_warn("%s: unsupported DDL layout; skipping fixup\n", mod->name);
 +	return 0;
 +}
++#endif
 +
-+static void hook_sched_assist_module(struct module *mod)
-+{
-+	unsigned long old_func;
-+
-+	if (strcmp(mod->name, "oplus_bsp_sched_assist") != 0)
-+		return;
-+
-+	ddl_sdata_ptr = (struct ddl_sinfo_data_compat *)
-+		kallsyms_lookup_name("ddl_sdata");
-+	if (!ddl_sdata_ptr) {
-+		pr_err("ddl_hit_hook: symbol ddl_sdata not found\n");
-+		return;
-+	}
-+
-+	old_func = kallsyms_lookup_name("update_ddl_hit_history");
-+	if (!old_func) {
-+		pr_err("ddl_hit_hook: symbol update_ddl_hit_history not found\n");
-+		return;
-+	}
-+
-+	if (patch_func_jump(old_func,
-+			    (unsigned long)update_ddl_hit_history_new))
-+		pr_err("ddl_hit_hook: text patch failed\n");
-+	else
-+		pr_info("ddl_hit_hook: update_ddl_hit_history patched -> %ps\n",
-+			update_ddl_hit_history_new);
-+}
-+
- static int prepare_coming_module(struct module *mod)
- {
- 	int err;
-@@ -3251,6 +3335,8 @@ static int prepare_coming_module(struct module *mod)
- 	if (err)
- 		klp_module_going(mod);
+ /*
+  * Allocate and load the module: note that size of section 0 is always
+  * zero, and we rely on this for optional sections.
+@@ -3422,6 +3565,13 @@
  
-+	hook_sched_assist_module(mod);
-+
- 	return err;
- }
+ 	/* Ftrace init must be called in the MODULE_STATE_UNFORMED state */
+ 	ftrace_module_init(mod);
++#ifdef CONFIG_ARM64
++	err = ddl_fixup(mod, info);
++	if (err) {
++		pr_err("%s: DDL text fixup failed: %ld\n", mod->name, err);
++		goto ddebug_cleanup;
++	}
++#endif
  
+ 	/* Finally it's fully formed, ready to start executing. */
+ 	err = complete_formation(mod, info);

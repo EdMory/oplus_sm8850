@@ -105,7 +105,7 @@ diff --git a/kernel/sched/hmbird_bridge.c b/kernel/sched/hmbird_bridge.c
 new file mode 100644
 --- /dev/null
 +++ b/kernel/sched/hmbird_bridge.c
-@@ -0,0 +1,711 @@
+@@ -0,0 +1,707 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +#include <linux/sched.h>
 +#include <linux/sched/ext.h>
@@ -711,8 +711,8 @@ new file mode 100644
 +	.filter = hb_filter,
 +};
 +
-+/* Only the measured SM8850 provider is supported. A permanent reference
-+ * keeps every pointer valid, including across paired lock/unlock calls.
++/* A permanent reference keeps every pointer valid, including across
++ * paired lock/unlock calls.
 + */
 +static int hb_provider_live(struct notifier_block *nb, unsigned long state, void *data)
 +{
@@ -722,10 +722,6 @@ new file mode 100644
 +
 +	if (state != MODULE_STATE_LIVE || strcmp(mod->name, "oplus_bsp_sched_ext"))
 +		return NOTIFY_DONE;
-+	if (!mod->srcversion || strcmp(mod->srcversion, "C8638767C649EC87B26D67D")) {
-+		pr_err("hmbird: unsupported provider srcversion %s\n", mod->srcversion);
-+		return NOTIFY_DONE;
-+	}
 +
 +#define HB_BIND(member) do {                                              \
 +	addr = find_kallsyms_symbol_value(mod, "hb_bpf_" #member);      \

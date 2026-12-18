@@ -16225,6 +16225,7 @@ new file mode 100644
 +#define ZMS_STAT_COUNTER_BATCH		32
 +#define ZMS_DIRTY_HARD_MAX_PAGES	(SZ_8M >> PAGE_SHIFT)
 +#define ZMS_DIRTY_FLUSH_DELAY_MS	20U
++#define ZMS_PARTIAL_KEEP_MS	20U
 +#define ZMS_HANDLE_LOCK_BITS		8
 +#define ZMS_HANDLE_LOCKS		(1U << ZMS_HANDLE_LOCK_BITS)
 +#define ZMS_PIN_DROP_DATA		(1 << 26)
@@ -16275,6 +16276,7 @@ new file mode 100644
 +	void *data;
 +	bool dirty;
 +	bool bd_stat_dirty;
++	u64 last_store_ns;
 +	bool listed;
 +	bool reading;
 +	int read_ret;
@@ -17162,6 +17164,15 @@ new file mode 100644
 +			if (target_pages && zms_dirty_pages(zms) <= target_pages)
 +				return 0;
 +			if (!block->dirty)
++				continue;
++			/* Keep recently filled partial blocks resident.  This avoids
++			 * an immediate read-modify-write cycle when the next batch
++			 * targets the same size class.  A hard watermark is handled
++			 * by the caller after this pass. */
++			if (zms_dirty_pages(zms) <= zms->dirty_hard_pages &&
++			    block->used < block->slots && block->last_store_ns &&
++			    ktime_get_ns() - block->last_store_ns <
++			    (u64)ZMS_PARTIAL_KEEP_MS * NSEC_PER_MSEC)
 +				continue;
 +			if (!zms_block_freeze(block)) {
 +				saw_pinned = true;
@@ -18532,6 +18543,7 @@ new file mode 100644
 +	}
 +
 +	memcpy((char *)data + slot * class->size, src, size);
++	block->last_store_ns = ktime_get_ns();
 +	if (class->size > size)
 +		memset((char *)data + slot * class->size + size, 0,
 +		       class->size - size);

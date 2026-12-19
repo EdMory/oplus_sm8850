@@ -93,6 +93,7 @@ on:
         description: '是否安装 Boeffla Wakelock Blocker '
         required: true
         type: boolean
+        default: 'true'
       intfp_enable:
         description: '是否安装 INTFP '
         required: true

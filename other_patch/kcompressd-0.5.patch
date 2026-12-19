@@ -1,50 +1,29 @@
-diff --git a/Documentation/admin-guide/sysctl/vm.rst b/Documentation/admin-guide/sysctl/vm.rst
-index f48eaa98d22d2b575f6e913f437b0d548daac3e6..a6021a9a6703ac04218b6af5badb57565441b354 100644
---- a/Documentation/admin-guide/sysctl/vm.rst
-+++ b/Documentation/admin-guide/sysctl/vm.rst
-@@ -40,6 +40,7 @@ Currently, these files are in /proc/sys/vm:
- - extfrag_threshold
- - highmem_is_dirtyable
- - hugetlb_shm_group
-+- kcompressd
- - laptop_mode
- - legacy_va_layout
- - lowmem_reserve_ratio
-@@ -347,6 +348,15 @@ hugetlb_shm_group contains group id that is allowed to create SysV
- shared memory segment using hugetlb page.
- 
- 
-+kcompressd
-+=========
-+
-+Maximum number of locked anonymous folios queued per node for asynchronous
-+swapout by kswapd. The default is 24 and the maximum is 256. Set this to 0
-+to keep new writes on the normal swap path. Queued work still drains. Offload is
-+available with zswap or a swap device advertising efficient synchronous writes.
-+
-+
- laptop_mode
- ===========
- 
+Subject: [PATCH] mm: hand isolated swap folios to kcompressd and track reclaim outcomes
+
+Based on Kcompressd-Unofficial 0.5. Replace the old patch.
+
 diff --git a/mm/page_io.c b/mm/page_io.c
-index cc03fce5b8b44f693c6a4406d8df28dfbb3d4e51..399cde8d0dc2e0ec6e624b5b30fc45a16a04ea2f 100644
 --- a/mm/page_io.c
 +++ b/mm/page_io.c
-@@ -25,6 +25,10 @@
+@@ -25,6 +25,12 @@
  #include <linux/sched/task.h>
  #include <linux/delayacct.h>
  #include <linux/zswap.h>
 +#include <linux/kfifo.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
 +#include <linux/kthread.h>
 +#include <linux/slab.h>
 +#include <linux/sysctl.h>
  #include "swap.h"
  
  #undef CREATE_TRACE_POINTS
-@@ -237,6 +241,159 @@ static void swap_zeromap_folio_clear(struct folio *folio)
+@@ -235,6 +241,215 @@
+ 		entry = page_swap_entry(folio_page(folio, i));
+ 		clear_bit(swp_offset(entry), sis->zeromap);
  	}
- }
- 
++}
++
 +/*
 + * Kcompressd-Unofficial, based on work by Masahito Suzuki and Qun-Wei Lin.
 + * Only the node's own kswapd produces work. Its start/stop lock serializes
@@ -52,8 +31,13 @@ index cc03fce5b8b44f693c6a4406d8df28dfbb3d4e51..399cde8d0dc2e0ec6e624b5b30fc45a1
 + */
 +#define KCOMPRESS_FIFO_SIZE 256
 +
++struct kc_item {
++	struct folio *folio;
++	bool isolated;
++};
++
 +struct kcompress_queue {
-+	DECLARE_KFIFO(folios, struct folio *, KCOMPRESS_FIFO_SIZE);
++	DECLARE_KFIFO(folios, struct kc_item, KCOMPRESS_FIFO_SIZE);
 +	spinlock_t lock;
 +	wait_queue_head_t wait;
 +	struct task_struct *worker;
@@ -62,9 +46,40 @@ index cc03fce5b8b44f693c6a4406d8df28dfbb3d4e51..399cde8d0dc2e0ec6e624b5b30fc45a1
 +static struct kcompress_queue *kcompress_queues[MAX_NUMNODES];
 +static int kcompressd_depth __read_mostly = 24;
 +
++static int kc_handoff __read_mostly = 1;
++static atomic64_t kc_queued, kc_full, kc_done, kc_taken, kc_reclaimed, kc_returned;
++
++#ifdef CONFIG_PROC_FS
++static int kc_show(struct seq_file *m, void *unused)
++{
++	seq_printf(m, "queued %lld\nqueue_full %lld\ncompleted %lld\n"
++		   "handoff %lld\nreclaimed %lld\nputback %lld\n",
++		   atomic64_read(&kc_queued), atomic64_read(&kc_full),
++		   atomic64_read(&kc_done), atomic64_read(&kc_taken),
++		   atomic64_read(&kc_reclaimed), atomic64_read(&kc_returned));
++	return 0;
++}
++
++static int __init kc_proc_init(void)
++{
++	proc_create_single("kcompressd_stat", 0444, NULL, kc_show);
++	return 0;
++}
++late_initcall(kc_proc_init);
++#endif
++
 +#ifdef CONFIG_SYSCTL
 +static int kcompressd_max_depth = KCOMPRESS_FIFO_SIZE;
 +static struct ctl_table kcompressd_sysctls[] = {
++	{
++		.procname = "kcompressd_handoff",
++		.data = &kc_handoff,
++		.maxlen = sizeof(kc_handoff),
++		.mode = 0644,
++		.proc_handler = proc_dointvec_minmax,
++		.extra1 = SYSCTL_ZERO,
++		.extra2 = SYSCTL_ONE,
++	},
 +	{
 +		.procname	= "kcompressd",
 +		.data		= &kcompressd_depth,
@@ -85,8 +100,9 @@ index cc03fce5b8b44f693c6a4406d8df28dfbb3d4e51..399cde8d0dc2e0ec6e624b5b30fc45a1
 +#endif
 +
 +/* Finish a queued write with a fresh wbc: the caller's swap plug is local. */
-+static void kcompress_write(struct folio *folio)
++static void kcompress_write(struct kc_item item)
 +{
++	struct folio *folio = item.folio;
 +	struct writeback_control wbc = {
 +		.sync_mode = WB_SYNC_NONE,
 +		.nr_to_write = SWAP_CLUSTER_MAX,
@@ -94,6 +110,20 @@ index cc03fce5b8b44f693c6a4406d8df28dfbb3d4e51..399cde8d0dc2e0ec6e624b5b30fc45a1
 +		.for_reclaim = 1,
 +	};
 +
++	if (item.isolated) {
++		int ret = swap_writepage(&folio->page, &wbc);
++
++		if (ret == AOP_WRITEPAGE_ACTIVATE)
++			folio_unlock(folio);
++		if (!folio_test_writeback(folio))
++			folio_clear_reclaim(folio);
++		if (kc_finish_reclaim(folio, !ret))
++			atomic64_inc(&kc_reclaimed);
++		else
++			atomic64_inc(&kc_returned);
++		atomic64_inc(&kc_done);
++		return;
++	}
 +	if (zswap_store(folio)) {
 +		folio_unlock(folio);
 +	} else if (!mem_cgroup_zswap_writeback_enabled(folio_memcg(folio))) {
@@ -104,19 +134,20 @@ index cc03fce5b8b44f693c6a4406d8df28dfbb3d4e51..399cde8d0dc2e0ec6e624b5b30fc45a1
 +		__swap_writepage(folio, &wbc);
 +	}
 +	folio_put(folio);
++	atomic64_inc(&kc_done);
 +}
 +
 +static int kcompressd_thread(void *data)
 +{
 +	struct kcompress_queue *q = data;
-+	struct folio *folio;
++	struct kc_item item;
 +
 +	current->flags |= PF_MEMALLOC | PF_KSWAPD;
 +	for (;;) {
 +		wait_event_idle(q->wait, kthread_should_stop() ||
 +				!kfifo_is_empty(&q->folios));
-+		while (kfifo_out_spinlocked(&q->folios, &folio, 1, &q->lock)) {
-+			kcompress_write(folio);
++		while (kfifo_out_spinlocked(&q->folios, &item, 1, &q->lock)) {
++			kcompress_write(item);
 +			cond_resched();
 +		}
 +		if (kthread_should_stop())
@@ -148,23 +179,26 @@ index cc03fce5b8b44f693c6a4406d8df28dfbb3d4e51..399cde8d0dc2e0ec6e624b5b30fc45a1
 +void kcompressd_stop(int nid)
 +{
 +	struct kcompress_queue *q = kcompress_queues[nid];
-+	struct folio *folio;
++	struct kc_item item;
 +
 +	if (!q)
 +		return;
 +	kthread_stop(q->worker);
 +	/* kthread_stop() may have preceded the first run of the worker. */
-+	while (kfifo_get(&q->folios, &folio))
-+		kcompress_write(folio);
++	while (kfifo_get(&q->folios, &item))
++		kcompress_write(item);
 +	kcompress_queues[nid] = NULL;
 +	kfree(q);
 +}
 +
-+static bool kcompressd_store(struct folio *folio)
++bool kc_enqueue(struct folio *folio, bool isolated)
 +{
 +	unsigned int depth = READ_ONCE(kcompressd_depth);
 +	struct kcompress_queue *q;
-+	struct folio *head;
++	struct kc_item item = { .folio = folio, .isolated = isolated };
++
++	if (isolated != !!READ_ONCE(kc_handoff))
++		return false;
 +
 +	if (!depth || !current_is_kswapd() || !folio_test_anon(folio) ||
 +	    current != READ_ONCE(folio_pgdat(folio)->kswapd))
@@ -176,67 +210,128 @@ index cc03fce5b8b44f693c6a4406d8df28dfbb3d4e51..399cde8d0dc2e0ec6e624b5b30fc45a1
 +				     __SWP_WRITE_SYNCHRONOUS_IO))
 +		return false;
 +
-+	/* On saturation the producer processes older folios before enqueue. */
 +	spin_lock(&q->lock);
-+	while (kfifo_len(&q->folios) >= depth) {
-+		if (WARN_ON_ONCE(!kfifo_get(&q->folios, &head))) {
-+			spin_unlock(&q->lock);
-+			return false;
-+		}
++	if (kfifo_len(&q->folios) >= depth) {
 +		spin_unlock(&q->lock);
-+		kcompress_write(head);
-+		spin_lock(&q->lock);
-+	}
-+	folio_get(folio);
-+	if (WARN_ON_ONCE(!kfifo_put(&q->folios, folio))) {
-+		spin_unlock(&q->lock);
-+		folio_put(folio);
++		atomic64_inc(&kc_full);
 +		return false;
 +	}
++	/* Handoff transfers the isolation reference; legacy offload borrows one. */
++	if (!isolated)
++		folio_get(folio);
++	if (WARN_ON_ONCE(!kfifo_put(&q->folios, item))) {
++		spin_unlock(&q->lock);
++		if (!isolated)
++			folio_put(folio);
++		return false;
++	}
++	atomic64_inc(&kc_queued);
++	if (isolated)
++		atomic64_inc(&kc_taken);
 +	spin_unlock(&q->lock);
 +	wake_up(&q->wait);
 +	return true;
-+}
-+
+ }
+ 
  /*
-  * We may have stale swap cache pages in memory: notice
-  * them here and get rid of the unnecessary final write.
-@@ -279,6 +436,8 @@ int swap_writepage(struct page *page, struct writeback_control *wbc)
+@@ -279,6 +494,8 @@
  		 */
  		swap_zeromap_folio_clear(folio);
  	}
-+	if (kcompressd_store(folio))
++	if (kc_enqueue(folio, false))
 +		return 0;
  	if (zswap_store(folio)) {
  		folio_unlock(folio);
  		return 0;
 diff --git a/mm/swap.h b/mm/swap.h
-index ad2f121de970d50647b3010e1ddf8d5af7daa1ac..54b9d225180e81c6be4df12f73cc307c24266381 100644
 --- a/mm/swap.h
 +++ b/mm/swap.h
-@@ -9,6 +9,8 @@ struct mempolicy;
+@@ -9,6 +9,10 @@
  #include <linux/blk_types.h> /* for bio_end_io_t */
  
  /* linux/mm/page_io.c */
++bool kc_enqueue(struct folio *folio, bool isolated);
++bool kc_finish_reclaim(struct folio *folio, bool success);
 +void kcompressd_start(int nid);
 +void kcompressd_stop(int nid);
  int sio_pool_init(void);
  struct swap_iocb;
  void swap_read_folio(struct folio *folio, struct swap_iocb **plug);
-@@ -107,6 +109,8 @@ static inline int swap_zeromap_batch(swp_entry_t entry, int max_nr,
+@@ -107,6 +111,9 @@
  }
  
  #else /* CONFIG_SWAP */
++static inline bool kc_enqueue(struct folio *folio, bool isolated) { return false; }
 +static inline void kcompressd_start(int nid) { }
 +static inline void kcompressd_stop(int nid) { }
  struct swap_iocb;
  static inline void swap_read_folio(struct folio *folio, struct swap_iocb **plug)
  {
 diff --git a/mm/vmscan.c b/mm/vmscan.c
-index 33275e025eb3cd4a8f02f558114dc0ea258bc113..66ebe065738d2f44647f36198c1797fb65bd49b4 100644
 --- a/mm/vmscan.c
 +++ b/mm/vmscan.c
-@@ -7674,6 +7674,7 @@ void __meminit kswapd_run(int nid)
+@@ -640,6 +640,7 @@
+ 	PAGE_ACTIVATE,
+ 	/* folio has been sent to the disk successfully, folio is unlocked */
+ 	PAGE_SUCCESS,
++	PAGE_HANDOFF,
+ 	/* folio is clean and locked */
+ 	PAGE_CLEAN,
+ } pageout_t;
+@@ -706,6 +707,13 @@
+ 			wbc.list = folio_list;
+ 
+ 		folio_set_reclaim(folio);
++		if (current_is_kswapd() && folio_test_swapcache(folio) &&
++		    !folio_test_large(folio) && !folio_mapped(folio) &&
++		    mapping->a_ops->writepage == swap_writepage) {
++			try_to_unmap_flush();
++			if (kc_enqueue(folio, true))
++				return PAGE_HANDOFF;
++		}
+ 		res = mapping->a_ops->writepage(&folio->page, &wbc);
+ 		if (res < 0)
+ 			handle_write_error(mapping, folio, res);
+@@ -861,6 +869,28 @@
+ 	}
+ 	return 0;
+ }
++
++#ifdef CONFIG_SWAP
++bool kc_finish_reclaim(struct folio *folio, bool success)
++{
++	bool freed = false;
++
++	trace_mm_vmscan_write_folio(folio);
++	node_stat_add_folio(folio, NR_VMSCAN_WRITE);
++	if (success && folio_trylock(folio)) {
++		if (folio_test_swapcache(folio) && !folio_mapped(folio) &&
++		    !folio_test_dirty(folio) && !folio_test_writeback(folio) &&
++		    !folio_test_mlocked(folio) && !folio_test_lru(folio))
++			freed = remove_mapping(folio_mapping(folio), folio) != 0;
++		folio_unlock(folio);
++	}
++	if (freed)
++		folio_put(folio);
++	else
++		folio_putback_lru(folio);
++	return freed;
++}
++#endif
+ 
+ /**
+  * folio_putback_lru - Put previously isolated folio onto appropriate LRU list.
+@@ -1475,6 +1505,9 @@
+ 					nr_pages = 1;
+ 				}
+ 				goto activate_locked;
++			case PAGE_HANDOFF:
++				stat->nr_pageout++;
++				continue;
+ 			case PAGE_SUCCESS:
+ 				if (nr_pages > 1 && !folio_test_large(folio)) {
+ 					sc->nr_scanned -= (nr_pages - 1);
+@@ -7674,6 +7707,7 @@
  
  	pgdat_kswapd_lock(pgdat);
  	if (!pgdat->kswapd) {
@@ -244,7 +339,7 @@ index 33275e025eb3cd4a8f02f558114dc0ea258bc113..66ebe065738d2f44647f36198c1797fb
  		pgdat->kswapd = kthread_run(kswapd, pgdat, "kswapd%d", nid);
  		if (IS_ERR(pgdat->kswapd)) {
  			/* failure at boot is fatal */
-@@ -7681,6 +7682,7 @@ void __meminit kswapd_run(int nid)
+@@ -7681,6 +7715,7 @@
  				   nid, PTR_ERR(pgdat->kswapd));
  			BUG_ON(system_state < SYSTEM_RUNNING);
  			pgdat->kswapd = NULL;
@@ -252,7 +347,7 @@ index 33275e025eb3cd4a8f02f558114dc0ea258bc113..66ebe065738d2f44647f36198c1797fb
  		}
  	}
  	pgdat_kswapd_unlock(pgdat);
-@@ -7700,6 +7702,7 @@ void __meminit kswapd_stop(int nid)
+@@ -7700,6 +7735,7 @@
  	if (kswapd) {
  		kthread_stop(kswapd);
  		pgdat->kswapd = NULL;

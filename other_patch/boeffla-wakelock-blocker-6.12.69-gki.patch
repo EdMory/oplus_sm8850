@@ -1,0 +1,340 @@
+Subject: [PATCH R2] PM: add opt-in Boeffla-style wakeup hold filtering for Android 6.12
+
+Keep hard events, active holds and wakeup accounting intact. Load the 1220
+preset in monitor mode by default. Inspired by andip71, engstk/op5 v1.1.0.
+
+diff --git a/drivers/Kconfig b/drivers/Kconfig
+--- a/drivers/Kconfig
++++ b/drivers/Kconfig
+@@ -13,6 +13,14 @@
+ 
+ source "drivers/base/Kconfig"
+ 
++config BOEFFLA_WL_BLOCKER
++	bool "Boeffla-style wakeup source filter"
++	depends on PM_SLEEP && SYSFS
++	help
++	  Load the 1220 wakeup source preset. Set mode to 2 to filter,
++	  1 to monitor (default) or 0 to disable using the mode attribute
++	  under /sys/class/misc/boeffla_wakelock_blocker/.
++
+ source "drivers/bus/Kconfig"
+ 
+ source "drivers/cache/Kconfig"
+diff --git a/drivers/base/power/wakeup.c b/drivers/base/power/wakeup.c
+--- a/drivers/base/power/wakeup.c
++++ b/drivers/base/power/wakeup.c
+@@ -30,6 +30,12 @@
+  * if wakeup events are registered during or immediately before the transition.
+  */
+ bool events_check_enabled __read_mostly;
++
++#ifdef CONFIG_BOEFFLA_WL_BLOCKER
++#include "boeffla_wl_blocker.h"
++#else
++static inline bool bwb_filter(struct wakeup_source *ws) { return false; }
++#endif
+ 
+ /* First wakeup IRQ seen by the kernel in the last cycle. */
+ static unsigned int wakeup_irq[2] __read_mostly;
+@@ -600,6 +606,8 @@
+ 		pm_system_wakeup();
+ }
+ 
++static void wakeup_source_deactivate(struct wakeup_source *ws);
++
+ /**
+  * __pm_stay_awake - Notify the PM core of a wakeup event.
+  * @ws: Wakeup source object associated with the source of the event.
+@@ -615,6 +623,13 @@
+ 
+ 	spin_lock_irqsave(&ws->lock, flags);
+ 
++	if (bwb_filter(ws)) {
++		/* Keep the wakeup_count handshake, as for a zero-time event. */
++		wakeup_source_report_event(ws, false);
++		wakeup_source_deactivate(ws);
++		spin_unlock_irqrestore(&ws->lock, flags);
++		return;
++	}
+ 	wakeup_source_report_event(ws, false);
+ 	del_timer(&ws->timer);
+ 	ws->timer_expires = 0;
+@@ -803,6 +818,8 @@
+ 
+ 	spin_lock_irqsave(&ws->lock, flags);
+ 
++	if (!hard && msec && bwb_filter(ws))
++		msec = 0;
+ 	wakeup_source_report_event(ws, hard);
+ 
+ 	if (!msec) {
+diff --git a/drivers/base/power/boeffla_wl_blocker.h b/drivers/base/power/boeffla_wl_blocker.h
+new file mode 100644
+--- /dev/null
++++ b/drivers/base/power/boeffla_wl_blocker.h
+@@ -0,0 +1,264 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Boeffla-style wakeup policy, inspired by andip71's v1.1.0 interface. */
++#include <linux/device.h>
++#include <linux/fs.h>
++#include <linux/init.h>
++#include <linux/jump_label.h>
++#include <linux/miscdevice.h>
++#include <linux/mutex.h>
++#include <linux/rcupdate.h>
++#include <linux/slab.h>
++#include <linux/suspend.h>
++
++#define BWB_NAMES 56
++#define BWB_LEN 63
++#define BWB_LIST 1024
++
++struct bwb_rule {
++	char name[BWB_LEN + 1];
++	atomic64_t hits;
++	atomic64_t blocked;
++};
++
++struct bwb_policy {
++	unsigned int mode;
++	unsigned int nr;
++	struct bwb_rule rules[BWB_NAMES];
++};
++
++static DEFINE_MUTEX(bwb_lock);
++static DEFINE_STATIC_KEY_FALSE(bwb_enabled);
++static struct bwb_policy __rcu *bwb_current;
++static char bwb_lists[2][BWB_LIST + 1];
++static unsigned int bwb_mode = 1;
++static const char bwb_preset[] __initconst =
++	"gauge;sscrpcd:2310;b0000000.qcom,cnss-peach;cne_wl_;radio-data-interface;"
++	"fastrpc-secure;eventpoll;event0;event8;event2;event3;9-0028;amd_lock;"
++	"lux_aod_lock;a600000.ssusb;qcom_rx_wakelock;wlan;wlan_wow_wl;NETLINK;IPA_WS;"
++	"[timerfd];wlan_ipa;wlan_pno_wl;DIAG_WS;qcom_sap_wakelock;pmo_wow_wl;"
++	"898000.qcom,qup_uart;rmnet_ctl;hal_bluetooth_lock;SensorsHAL_WAKEUP;"
++	"ena600000.ssusb;gesture_prox_lock;gnss_hal;prox_lock;IPA_CLIENT_APPS_LAN_CONS;"
++	"IPA_CLIENT_APPS_WAN_LOW_LAT_CONS;RMNET_SHS;IPA_CLIENT_APPS_WAN_COAL_CONS;"
++	"oplus_shaking_lock;8-0028;phone_prox_lock;qrtr_ws;rmnet_ipa%d;"
++	"wlan_ap_assoc_lost_wl;radio-data-interface;tftp_server_wakelock;"
++	"pedometer_minute_lock;wlan_roam_ho_wl;10-0028;vdev_start;event8;eventpoll";
++
++/* Called under ws->lock. Never shorten an existing driver's hold. */
++static bool bwb_filter(struct wakeup_source *ws)
++{
++	struct bwb_policy *p;
++	unsigned int lo = 0, hi;
++	bool block = false;
++
++	if (!static_branch_unlikely(&bwb_enabled))
++		return false;
++	if (!ws->name || ws->active || !rcu_is_watching())
++		return false;
++
++	rcu_read_lock();
++	p = rcu_dereference(bwb_current);
++	hi = p ? p->nr : 0;
++	while (lo < hi) {
++		unsigned int mid = (lo + hi) / 2;
++		struct bwb_rule *rule = &p->rules[mid];
++		int cmp = strcmp(ws->name, rule->name);
++
++		if (cmp < 0) {
++			hi = mid;
++		} else if (cmp > 0) {
++			lo = mid + 1;
++		} else {
++			atomic64_inc(&rule->hits);
++			block = p->mode == 2 && !READ_ONCE(events_check_enabled) &&
++				READ_ONCE(pm_suspend_target_state) == PM_SUSPEND_ON;
++			if (block)
++				atomic64_inc(&rule->blocked);
++			break;
++		}
++	}
++	rcu_read_unlock();
++	return block;
++}
++
++static int bwb_parse(struct bwb_policy *p, char *list)
++{
++	char *name;
++
++	while ((name = strsep(&list, ";"))) {
++		unsigned int pos, i;
++
++		name = strim(name);
++		if (!*name)
++			continue;
++		if (strlen(name) > BWB_LEN)
++			return -ENAMETOOLONG;
++		for (i = 0; name[i]; i++)
++			if ((unsigned char)name[i] < ' ' || name[i] == 127)
++				return -EINVAL;
++		for (pos = 0; pos < p->nr; pos++)
++			if (strcmp(name, p->rules[pos].name) <= 0)
++				break;
++		if (pos < p->nr && !strcmp(name, p->rules[pos].name))
++			continue;
++		if (p->nr == BWB_NAMES)
++			return -E2BIG;
++		for (i = p->nr; i > pos; i--)
++			strscpy(p->rules[i].name, p->rules[i - 1].name, BWB_LEN + 1);
++		strscpy(p->rules[pos].name, name, BWB_LEN + 1);
++		p->nr++;
++	}
++	return 0;
++}
++
++static ssize_t bwb_show(struct device *dev, struct device_attribute *attr, char *buf);
++static ssize_t bwb_store(struct device *dev, struct device_attribute *attr,
++			 const char *buf, size_t count);
++static DEVICE_ATTR(wakelock_blocker, 0644, bwb_show, bwb_store);
++static DEVICE_ATTR(wakelock_blocker_default, 0644, bwb_show, bwb_store);
++static DEVICE_ATTR(mode, 0644, bwb_show, bwb_store);
++
++static ssize_t bwb_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	ssize_t len;
++
++	mutex_lock(&bwb_lock);
++	if (attr == &dev_attr_mode)
++		len = sysfs_emit(buf, "%u\n", bwb_mode);
++	else
++		len = sysfs_emit(buf, "%s\n", bwb_lists[attr == &dev_attr_wakelock_blocker_default]);
++	mutex_unlock(&bwb_lock);
++	return len;
++}
++
++static ssize_t bwb_store(struct device *dev, struct device_attribute *attr,
++			 const char *buf, size_t count)
++{
++	struct bwb_policy *p, *old;
++	int idx = attr == &dev_attr_wakelock_blocker_default;
++	size_t written = count;
++	char *value, *tmp;
++	int ret = 0, i;
++
++	if (count && buf[count - 1] == '\n')
++		count--;
++	if (count > BWB_LIST || memchr(buf, '\0', count))
++		return -EINVAL;
++	value = kmemdup_nul(buf, count, GFP_KERNEL);
++	if (!value)
++		return -ENOMEM;
++	p = kzalloc(sizeof(*p), GFP_KERNEL);
++	if (!p) {
++		kfree(value);
++		return -ENOMEM;
++	}
++	mutex_lock(&bwb_lock);
++	p->mode = bwb_mode;
++	if (attr == &dev_attr_mode) {
++		idx = -1;
++		if (kstrtouint(value, 10, &p->mode) || p->mode > 2) {
++			ret = -EINVAL;
++			goto out;
++		}
++	}
++	for (i = 0; i < 2; i++) {
++		tmp = kstrdup(i == idx ? value : bwb_lists[i], GFP_KERNEL);
++		if (!tmp) {
++			ret = -ENOMEM;
++			goto out;
++		}
++		ret = bwb_parse(p, tmp);
++		kfree(tmp);
++		if (ret)
++			goto out;
++	}
++	/* Keep the worst-case stats output within one 4K sysfs page. */
++	if (idx >= 0 && strlen(value) + strlen(bwb_lists[1 - idx]) > 1600) {
++		ret = -E2BIG;
++		goto out;
++	}
++	if (idx >= 0)
++		strscpy(bwb_lists[idx], value, BWB_LIST + 1);
++	bwb_mode = p->mode;
++	old = rcu_replace_pointer(bwb_current, p, lockdep_is_held(&bwb_lock));
++	if (p->mode && p->nr)
++		static_branch_enable(&bwb_enabled);
++	else
++		static_branch_disable(&bwb_enabled);
++	if (old) {
++		synchronize_rcu();
++		kfree(old);
++	}
++	p = NULL;
++out:
++	mutex_unlock(&bwb_lock);
++	kfree(p);
++	kfree(value);
++	return ret ? ret : (ssize_t)written;
++}
++
++static ssize_t stats_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct bwb_policy *p;
++	unsigned int i;
++	ssize_t n = sysfs_emit(buf, "matched blocked name\n");
++
++	mutex_lock(&bwb_lock);
++	p = rcu_dereference_protected(bwb_current, lockdep_is_held(&bwb_lock));
++	for (i = 0; p && i < p->nr; i++) {
++		struct bwb_rule *r = &p->rules[i];
++
++		n += sysfs_emit_at(buf, n, "%lld %lld %s\n", atomic64_read(&r->hits),
++				   atomic64_read(&r->blocked), r->name);
++	}
++	mutex_unlock(&bwb_lock);
++	return n;
++}
++static DEVICE_ATTR_RO(stats);
++
++static struct attribute *bwb_attrs[] = {
++	&dev_attr_wakelock_blocker.attr,
++	&dev_attr_wakelock_blocker_default.attr,
++	&dev_attr_mode.attr,
++	&dev_attr_stats.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(bwb);
++
++static int bwb_open(struct inode *inode, struct file *file)
++{
++	return -ENODEV;
++}
++
++static const struct file_operations bwb_fops = {
++	.open = bwb_open,
++};
++
++static struct miscdevice bwb_device = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "boeffla_wakelock_blocker",
++	.fops = &bwb_fops,
++	.groups = bwb_groups,
++};
++
++static int __init bwb_init(void)
++{
++	ssize_t ret;
++
++	ret = bwb_store(NULL, &dev_attr_wakelock_blocker_default,
++			bwb_preset, sizeof(bwb_preset) - 1);
++	if (ret < 0)
++		return ret;
++	ret = misc_register(&bwb_device);
++	if (ret) {
++		struct bwb_policy *old;
++
++		mutex_lock(&bwb_lock);
++		static_branch_disable(&bwb_enabled);
++		old = rcu_replace_pointer(bwb_current, NULL, lockdep_is_held(&bwb_lock));
++		mutex_unlock(&bwb_lock);
++		synchronize_rcu();
++		kfree(old);
++	}
++	return ret;
++}
++late_initcall(bwb_init);

@@ -89,6 +89,10 @@ on:
         required: true
         type: boolean
         default: 'true'
+      wakelock_enable:
+        description: '是否安装 Boeffla Wakelock Blocker '
+        required: true
+        type: boolean
       intfp_enable:
         description: '是否安装 INTFP '
         required: true
@@ -492,9 +496,6 @@ jobs:
           echo "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_SCHED_CLUSTER=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_LLVM_POLLY=y" >> ./common/arch/arm64/configs/gki_defconfig
-          # 开启唤醒锁优化配置
-          echo "CONFIG_PM_WAKELOCKS_GC=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_PM_WAKELOCKS_LIMIT=50" >> ./common/arch/arm64/configs/gki_defconfig
           if [[ "${{ github.event.inputs.susfs_enable }}" == "false" ]]; then
             echo "CONFIG_KSU_SUSFS=n" >> ./common/arch/arm64/configs/gki_defconfig
           fi
@@ -628,6 +629,19 @@ jobs:
             #wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/${{ env.KERNEL_VERSION }}/droidspaces_patch/evdi_drm.patch
             #patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < evdi_drm.patch
             #echo "CONFIG_DRM_LINDROID_EVDI=y" >> ./arch/arm64/configs/gki_defconfig
+
+      - name: 安装Boeffla Wakelock Blocker
+        if: inputs.wakelock_enable
+        run: |
+          echo "正在安装Boeffla Wakelock Blocker…"
+          cd kernel_workspace/common
+          wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/boeffla-wakelock-blocker-6.12.69-gki.patch
+          patch -p1 -F 0 < boeffla-wakelock-blocker-6.12.69-gki.patch
+          echo "CONFIG_BOEFFLA_WL_BLOCKER=y" >> ./arch/arm64/configs/gki_defconfig
+          # 开启唤醒锁优化配置
+          echo "CONFIG_PM_WAKELOCKS_GC=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_PM_WAKELOCKS_LIMIT=50" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "Boeffla Wakelock Blocker安装完成"
 
       - name: 集成 INTFP 与 ISQRT 伪对数数学与平方根快速库
         if: inputs.intfp_enable

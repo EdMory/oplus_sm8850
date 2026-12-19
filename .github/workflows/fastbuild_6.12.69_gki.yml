@@ -490,7 +490,7 @@ jobs:
           # 开启编译优化配置
           echo "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y" >> ./common/arch/arm64/configs/gki_defconfig
-          echo "CONFIG_BLK_DEV_THROTTLING=y" >> ./common/arch/arm64/configs/gki_defconfig
+          echo "CONFIG_SCHED_CLUSTER=y" >> ./common/arch/arm64/configs/gki_defconfig
           # 开启唤醒锁优化配置
           echo "CONFIG_PM_WAKELOCKS_GC=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_PM_WAKELOCKS_LIMIT=50" >> ./common/arch/arm64/configs/gki_defconfig

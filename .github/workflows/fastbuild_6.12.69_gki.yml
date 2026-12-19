@@ -409,6 +409,7 @@ jobs:
           echo "CONFIG_CRYSTAL_HYBRIDSWAP_SDDC=y" >> ./arch/arm64/configs/gki_defconfig
           echo "CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_LZ4KD=y" >> ./arch/arm64/configs/gki_defconfig
           echo "CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_ZMS_NATIVE=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_ZMS_NATIVE=y" >> ./arch/arm64/configs/gki_defconfig
           # 默认压缩算法: lz4kds (私有 delta-capable backend)
           echo 'CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_DEF_COMP="lz4kds"' >> ./arch/arm64/configs/gki_defconfig
           # 锁定 primary compressor 防止 vendor userspace 覆盖

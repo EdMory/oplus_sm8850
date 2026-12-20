@@ -904,6 +904,8 @@ jobs:
           KCFLAGS+=" -Wno-error"
           KCFLAGS+=" -D__ANDROID_COMMON_KERNEL__"
           KCFLAGS+=" -mllvm -polly"
+          KCFLAGS+=" -mllvm -polly-tiling"
+          KCFLAGS+=" -mllvm -polly-invariant-load-hoisting"
           export KCFLAGS
           # 4. 配置其他工具及选项（非必须，防错冗余）
           export HOSTCC=clang

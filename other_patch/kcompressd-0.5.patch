@@ -1,6 +1,4 @@
-Subject: [PATCH] mm: hand isolated swap folios to kcompressd and track reclaim outcomes
-
-Based on Kcompressd-Unofficial 0.5. Replace the old patch.
+Subject: [PATCH R2] mm: batch kcompressd handoff and adapt queue limits to latency
 
 diff --git a/mm/page_io.c b/mm/page_io.c
 --- a/mm/page_io.c
@@ -18,7 +16,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
  #include "swap.h"
  
  #undef CREATE_TRACE_POINTS
-@@ -235,6 +241,215 @@
+@@ -235,6 +241,266 @@
  		entry = page_swap_entry(folio_page(folio, i));
  		clear_bit(swp_offset(entry), sis->zeromap);
  	}
@@ -29,14 +27,18 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 + * Only the node's own kswapd produces work. Its start/stop lock serializes
 + * queue creation and teardown, so the queue outlives its sole producer.
 + */
++#include <linux/pagevec.h>
 +#define KCOMPRESS_FIFO_SIZE 256
++#define KC_BATCH 8
 +
 +struct kc_item {
++	u64 queued_ns;
 +	struct folio *folio;
 +	bool isolated;
 +};
 +
 +struct kcompress_queue {
++	unsigned int window, inflight;
 +	DECLARE_KFIFO(folios, struct kc_item, KCOMPRESS_FIFO_SIZE);
 +	spinlock_t lock;
 +	wait_queue_head_t wait;
@@ -46,6 +48,8 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +static struct kcompress_queue *kcompress_queues[MAX_NUMNODES];
 +static int kcompressd_depth __read_mostly = 24;
 +
++static int kc_adaptive = 1;
++static atomic64_t kc_batches, kc_wait_ns, kc_work_ns, kc_slow, kc_peak;
 +static int kc_handoff __read_mostly = 1;
 +static atomic64_t kc_queued, kc_full, kc_done, kc_taken, kc_reclaimed, kc_returned;
 +
@@ -57,6 +61,9 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +		   atomic64_read(&kc_queued), atomic64_read(&kc_full),
 +		   atomic64_read(&kc_done), atomic64_read(&kc_taken),
 +		   atomic64_read(&kc_reclaimed), atomic64_read(&kc_returned));
++	seq_printf(m, "batches %lld\nwait_ns %lld\nwork_ns %lld\nslow_batches %lld\npeak_depth %lld\n",
++		atomic64_read(&kc_batches), atomic64_read(&kc_wait_ns),
++		atomic64_read(&kc_work_ns), atomic64_read(&kc_slow), atomic64_read(&kc_peak));
 +	return 0;
 +}
 +
@@ -72,6 +79,14 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +static int kcompressd_max_depth = KCOMPRESS_FIFO_SIZE;
 +static struct ctl_table kcompressd_sysctls[] = {
 +	{
++		.procname = "kcompressd_adaptive",
++		.data = &kc_adaptive,
++		.maxlen = sizeof(kc_adaptive),
++		.mode = 0644,
++		.proc_handler = proc_dointvec_minmax,
++		.extra1 = SYSCTL_ZERO,
++		.extra2 = SYSCTL_ONE,
++	}, {
 +		.procname = "kcompressd_handoff",
 +		.data = &kc_handoff,
 +		.maxlen = sizeof(kc_handoff),
@@ -100,7 +115,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +#endif
 +
 +/* Finish a queued write with a fresh wbc: the caller's swap plug is local. */
-+static void kcompress_write(struct kc_item item)
++static void kcompress_write(struct kc_item item, struct folio_batch *release)
 +{
 +	struct folio *folio = item.folio;
 +	struct writeback_control wbc = {
@@ -117,9 +132,13 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +			folio_unlock(folio);
 +		if (!folio_test_writeback(folio))
 +			folio_clear_reclaim(folio);
-+		if (kc_finish_reclaim(folio, !ret))
++		if (kc_finish_reclaim(folio, !ret)) {
++			if (release)
++				folio_batch_add(release, folio);
++			else
++				folio_put(folio);
 +			atomic64_inc(&kc_reclaimed);
-+		else
++		} else
 +			atomic64_inc(&kc_returned);
 +		atomic64_inc(&kc_done);
 +		return;
@@ -140,14 +159,37 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +static int kcompressd_thread(void *data)
 +{
 +	struct kcompress_queue *q = data;
-+	struct kc_item item;
++	struct kc_item items[KC_BATCH];
++	unsigned int nr;
 +
 +	current->flags |= PF_MEMALLOC | PF_KSWAPD;
 +	for (;;) {
 +		wait_event_idle(q->wait, kthread_should_stop() ||
 +				!kfifo_is_empty(&q->folios));
-+		while (kfifo_out_spinlocked(&q->folios, &item, 1, &q->lock)) {
-+			kcompress_write(item);
++		while ((nr = kfifo_out_spinlocked(&q->folios, items, KC_BATCH, &q->lock))) {
++			struct folio_batch release;
++			u64 start = ktime_get_ns(), elapsed;
++			unsigned int i;
++
++			folio_batch_init(&release);
++			for (i = 0; i < nr; i++) {
++				atomic64_add(ktime_get_ns() - items[i].queued_ns, &kc_wait_ns);
++				kcompress_write(items[i], &release);
++			}
++			if (folio_batch_count(&release))
++				folios_put(&release);
++			elapsed = ktime_get_ns() - start;
++			atomic64_inc(&kc_batches);
++			atomic64_add(elapsed, &kc_work_ns);
++			spin_lock(&q->lock);
++			q->inflight -= nr;
++			if (elapsed > nr * 500000ULL || start - items[0].queued_ns > 4000000ULL) {
++				q->window = max(2U, q->window / 2);
++				atomic64_inc(&kc_slow);
++			} else if (nr == KC_BATCH || q->inflight) {
++				q->window = min(q->window + 1, 256U);
++			}
++			spin_unlock(&q->lock);
 +			cond_resched();
 +		}
 +		if (kthread_should_stop())
@@ -163,6 +205,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +	q = kzalloc_node(sizeof(*q), GFP_KERNEL, nid);
 +	if (!q)
 +		return;
++	q->window = 24;
 +	INIT_KFIFO(q->folios);
 +	spin_lock_init(&q->lock);
 +	init_waitqueue_head(&q->wait);
@@ -186,7 +229,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +	kthread_stop(q->worker);
 +	/* kthread_stop() may have preceded the first run of the worker. */
 +	while (kfifo_get(&q->folios, &item))
-+		kcompress_write(item);
++		kcompress_write(item, NULL);
 +	kcompress_queues[nid] = NULL;
 +	kfree(q);
 +}
@@ -211,7 +254,9 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +		return false;
 +
 +	spin_lock(&q->lock);
-+	if (kfifo_len(&q->folios) >= depth) {
++	if (READ_ONCE(kc_adaptive))
++		depth = min(depth, q->window);
++	if (q->inflight >= depth) {
 +		spin_unlock(&q->lock);
 +		atomic64_inc(&kc_full);
 +		return false;
@@ -219,12 +264,16 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +	/* Handoff transfers the isolation reference; legacy offload borrows one. */
 +	if (!isolated)
 +		folio_get(folio);
++	item.queued_ns = ktime_get_ns();
 +	if (WARN_ON_ONCE(!kfifo_put(&q->folios, item))) {
 +		spin_unlock(&q->lock);
 +		if (!isolated)
 +			folio_put(folio);
 +		return false;
 +	}
++	q->inflight++;
++	if (q->inflight > atomic64_read(&kc_peak))
++		atomic64_set(&kc_peak, q->inflight);
 +	atomic64_inc(&kc_queued);
 +	if (isolated)
 +		atomic64_inc(&kc_taken);
@@ -234,7 +283,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
  }
  
  /*
-@@ -279,6 +494,8 @@
+@@ -279,6 +545,8 @@
  		 */
  		swap_zeromap_folio_clear(folio);
  	}
@@ -292,7 +341,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  		res = mapping->a_ops->writepage(&folio->page, &wbc);
  		if (res < 0)
  			handle_write_error(mapping, folio, res);
-@@ -861,6 +869,28 @@
+@@ -861,6 +869,26 @@
  	}
  	return 0;
  }
@@ -311,9 +360,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
 +			freed = remove_mapping(folio_mapping(folio), folio) != 0;
 +		folio_unlock(folio);
 +	}
-+	if (freed)
-+		folio_put(folio);
-+	else
++	if (!freed)
 +		folio_putback_lru(folio);
 +	return freed;
 +}
@@ -321,7 +368,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  
  /**
   * folio_putback_lru - Put previously isolated folio onto appropriate LRU list.
-@@ -1475,6 +1505,9 @@
+@@ -1475,6 +1503,9 @@
  					nr_pages = 1;
  				}
  				goto activate_locked;
@@ -331,7 +378,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  			case PAGE_SUCCESS:
  				if (nr_pages > 1 && !folio_test_large(folio)) {
  					sc->nr_scanned -= (nr_pages - 1);
-@@ -7674,6 +7707,7 @@
+@@ -7674,6 +7705,7 @@
  
  	pgdat_kswapd_lock(pgdat);
  	if (!pgdat->kswapd) {
@@ -339,7 +386,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  		pgdat->kswapd = kthread_run(kswapd, pgdat, "kswapd%d", nid);
  		if (IS_ERR(pgdat->kswapd)) {
  			/* failure at boot is fatal */
-@@ -7681,6 +7715,7 @@
+@@ -7681,6 +7713,7 @@
  				   nid, PTR_ERR(pgdat->kswapd));
  			BUG_ON(system_state < SYSTEM_RUNNING);
  			pgdat->kswapd = NULL;
@@ -347,7 +394,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  		}
  	}
  	pgdat_kswapd_unlock(pgdat);
-@@ -7700,6 +7735,7 @@
+@@ -7700,6 +7733,7 @@
  	if (kswapd) {
  		kthread_stop(kswapd);
  		pgdat->kswapd = NULL;

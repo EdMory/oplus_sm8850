@@ -1,4 +1,4 @@
-Subject: [PATCH R2] mm: batch kcompressd handoff and adapt queue limits to latency
+Subject: [PATCH R3] mm: adapt kcompressd batch budgets to memory pressure and CPU capacity
 
 diff --git a/mm/page_io.c b/mm/page_io.c
 --- a/mm/page_io.c
@@ -16,20 +16,35 @@ diff --git a/mm/page_io.c b/mm/page_io.c
  #include "swap.h"
  
  #undef CREATE_TRACE_POINTS
-@@ -235,6 +241,266 @@
- 		entry = page_swap_entry(folio_page(folio, i));
- 		clear_bit(swp_offset(entry), sis->zeromap);
- 	}
-+}
-+
-+/*
+@@ -238,6 +244,319 @@
+ }
+ 
+ /*
 + * Kcompressd-Unofficial, based on work by Masahito Suzuki and Qun-Wei Lin.
 + * Only the node's own kswapd produces work. Its start/stop lock serializes
 + * queue creation and teardown, so the queue outlives its sole producer.
 + */
 +#include <linux/pagevec.h>
 +#define KCOMPRESS_FIFO_SIZE 256
++#include <linux/psi.h>
++#include <linux/sched/loadavg.h>
++#include <linux/sched/topology.h>
 +#define KC_BATCH 8
++#define KC_BINS 14
++
++static atomic64_t kc_latency[KC_BINS], kc_pressure, kc_budget_hits;
++static atomic64_t kc_starts, kc_stops;
++static int kc_budget_us = 1500;
++static int __maybe_unused kc_budget_max = 10000;
++
++static bool kc_under_pressure(void)
++{
++#ifdef CONFIG_PSI
++	if (!static_branch_unlikely(&psi_disabled))
++		return READ_ONCE(psi_system.avg[PSI_MEM_SOME][0]) >= 5 * FIXED_1;
++#endif
++	return false;
++}
 +
 +struct kc_item {
 +	u64 queued_ns;
@@ -38,6 +53,8 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +};
 +
 +struct kcompress_queue {
++	struct kc_item batch[KC_BATCH];
++	struct folio_batch release;
 +	unsigned int window, inflight;
 +	DECLARE_KFIFO(folios, struct kc_item, KCOMPRESS_FIFO_SIZE);
 +	spinlock_t lock;
@@ -56,6 +73,8 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +#ifdef CONFIG_PROC_FS
 +static int kc_show(struct seq_file *m, void *unused)
 +{
++	unsigned int i;
++
 +	seq_printf(m, "queued %lld\nqueue_full %lld\ncompleted %lld\n"
 +		   "handoff %lld\nreclaimed %lld\nputback %lld\n",
 +		   atomic64_read(&kc_queued), atomic64_read(&kc_full),
@@ -64,6 +83,12 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +	seq_printf(m, "batches %lld\nwait_ns %lld\nwork_ns %lld\nslow_batches %lld\npeak_depth %lld\n",
 +		atomic64_read(&kc_batches), atomic64_read(&kc_wait_ns),
 +		atomic64_read(&kc_work_ns), atomic64_read(&kc_slow), atomic64_read(&kc_peak));
++	seq_printf(m, "pressure_batches %lld\nbudget_hits %lld\nstarts %lld\nstops %lld\n",
++		atomic64_read(&kc_pressure), atomic64_read(&kc_budget_hits),
++		atomic64_read(&kc_starts), atomic64_read(&kc_stops));
++	for (i = 0; i < KC_BINS - 1; i++)
++		seq_printf(m, "latency_lt_%uus %lld\n", 16U << i, atomic64_read(&kc_latency[i]));
++	seq_printf(m, "latency_ge_65536us %lld\n", atomic64_read(&kc_latency[KC_BINS - 1]));
 +	return 0;
 +}
 +
@@ -79,6 +104,14 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +static int kcompressd_max_depth = KCOMPRESS_FIFO_SIZE;
 +static struct ctl_table kcompressd_sysctls[] = {
 +	{
++		.procname = "kcompressd_budget_us",
++		.data = &kc_budget_us,
++		.maxlen = sizeof(kc_budget_us),
++		.mode = 0644,
++		.proc_handler = proc_dointvec_minmax,
++		.extra1 = SYSCTL_ONE,
++		.extra2 = &kc_budget_max,
++	}, {
 +		.procname = "kcompressd_adaptive",
 +		.data = &kc_adaptive,
 +		.maxlen = sizeof(kc_adaptive),
@@ -159,26 +192,42 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +static int kcompressd_thread(void *data)
 +{
 +	struct kcompress_queue *q = data;
-+	struct kc_item items[KC_BATCH];
++	struct kc_item *items = q->batch;
++	unsigned int limit = KC_BATCH;
 +	unsigned int nr;
 +
 +	current->flags |= PF_MEMALLOC | PF_KSWAPD;
++	atomic64_inc(&kc_starts);
 +	for (;;) {
 +		wait_event_idle(q->wait, kthread_should_stop() ||
 +				!kfifo_is_empty(&q->folios));
-+		while ((nr = kfifo_out_spinlocked(&q->folios, items, KC_BATCH, &q->lock))) {
-+			struct folio_batch release;
++		while ((nr = kfifo_out_spinlocked(&q->folios, items, limit, &q->lock))) {
++			bool pressure = kc_under_pressure();
++			unsigned long cap = arch_scale_cpu_capacity(raw_smp_processor_id());
++			u64 budget = READ_ONCE(kc_budget_us) * 1000ULL;
 +			u64 start = ktime_get_ns(), elapsed;
 +			unsigned int i;
 +
-+			folio_batch_init(&release);
++			if (pressure)
++				atomic64_inc(&kc_pressure);
++			if (cap < SCHED_CAPACITY_SCALE && !pressure)
++				budget = budget * 3 / 4;
++			folio_batch_init(&q->release);
 +			for (i = 0; i < nr; i++) {
 +				atomic64_add(ktime_get_ns() - items[i].queued_ns, &kc_wait_ns);
-+				kcompress_write(items[i], &release);
++				kcompress_write(items[i], &q->release);
++				atomic64_inc(&kc_latency[min_t(unsigned int, KC_BINS - 1,
++					fls64(div_u64(ktime_get_ns() - items[i].queued_ns, 16000)))]);
 +			}
-+			if (folio_batch_count(&release))
-+				folios_put(&release);
++			if (folio_batch_count(&q->release))
++				folios_put(&q->release);
 +			elapsed = ktime_get_ns() - start;
++			if (elapsed >= budget || need_resched()) {
++				limit = max(1U, nr / 2);
++				atomic64_inc(&kc_budget_hits);
++			} else {
++				limit = min_t(unsigned int, KC_BATCH, limit + (pressure ? 2 : 1));
++			}
 +			atomic64_inc(&kc_batches);
 +			atomic64_add(elapsed, &kc_work_ns);
 +			spin_lock(&q->lock);
@@ -186,7 +235,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +			if (elapsed > nr * 500000ULL || start - items[0].queued_ns > 4000000ULL) {
 +				q->window = max(2U, q->window / 2);
 +				atomic64_inc(&kc_slow);
-+			} else if (nr == KC_BATCH || q->inflight) {
++			} else if (nr >= limit || q->inflight || pressure) {
 +				q->window = min(q->window + 1, 256U);
 +			}
 +			spin_unlock(&q->lock);
@@ -227,6 +276,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +	if (!q)
 +		return;
 +	kthread_stop(q->worker);
++	atomic64_inc(&kc_stops);
 +	/* kthread_stop() may have preceded the first run of the worker. */
 +	while (kfifo_get(&q->folios, &item))
 +		kcompress_write(item, NULL);
@@ -280,10 +330,13 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +	spin_unlock(&q->lock);
 +	wake_up(&q->wait);
 +	return true;
- }
- 
- /*
-@@ -279,6 +545,8 @@
++}
++
++/*
+  * We may have stale swap cache pages in memory: notice
+  * them here and get rid of the unnecessary final write.
+  */
+@@ -279,6 +598,8 @@
  		 */
  		swap_zeromap_folio_clear(folio);
  	}

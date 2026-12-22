@@ -21,6 +21,8 @@ ACK range: b18aa09ef8e78438227d33ab5e938145332e0e03..e8f0748eedc3c7ed262c04ed4bb
            Merge 6.12.69 (exclusive) to Merge 6.12.122 (inclusive)
 Apply: patch --batch --forward -p1 -F 0 < cherrypick-6.12.69-lts.patch
 
+Additional SM8850 adaptation: MGLRU per-batch writeback accounting and throttling (1221).
+
 Additional Android 6.12 backport (separate from the ACK range):
   5c0a52353929daeb  mm: avoid unnecessary local LRU drains
 
@@ -10854,7 +10856,7 @@ index 95bf14f3915fe8bfd26792ffc7289b320a7797f2..e6d0b8cc222bb0d567113e10c34438c6
  
  	kasan_release_vmalloc(start, end, start, end, KASAN_VMALLOC_TLB_FLUSH);
 diff --git a/mm/vmscan.c b/mm/vmscan.c
-index 33275e025eb3cd4a8f02f558114dc0ea258bc113..909186914c7c844ab6310ac3f778018c937a3335 100644
+index 33275e025eb3cd4a8f02f558114dc0ea258bc113..a6516a246a3914d828e3ed30677b1b4b8931ff53 100755
 --- a/mm/vmscan.c
 +++ b/mm/vmscan.c
 @@ -884,6 +884,12 @@ enum folio_references {
@@ -11184,7 +11186,51 @@ index 33275e025eb3cd4a8f02f558114dc0ea258bc113..909186914c7c844ab6310ac3f778018c
  	success = lru_gen_del_folio(lruvec, folio, true);
  	VM_WARN_ON_ONCE_FOLIO(!success, folio);
  
-@@ -4853,11 +4858,9 @@ retry:
+@@ -4807,6 +4812,22 @@ static int isolate_folios(struct lruvec *lruvec, struct scan_control *sc, int sw
+ 	return 0;
+ }
+ 
++static void handle_reclaim_writeback(unsigned long taken, struct pglist_data *pgdat,
++				     struct scan_control *sc, struct reclaim_stat *stat)
++{
++	if (taken && stat->nr_unqueued_dirty == taken) {
++		wakeup_flusher_threads(WB_REASON_VMSCAN);
++		if (!writeback_throttling_sane(sc))
++			reclaim_throttle(pgdat, VMSCAN_THROTTLE_WRITEBACK);
++	}
++	sc->nr.dirty += stat->nr_dirty;
++	sc->nr.congested += stat->nr_congested;
++	sc->nr.unqueued_dirty += stat->nr_unqueued_dirty;
++	sc->nr.writeback += stat->nr_writeback;
++	sc->nr.immediate += stat->nr_immediate;
++	sc->nr.taken += taken;
++}
++
+ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swappiness)
+ {
+ 	int type;
+@@ -4820,6 +4841,7 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
+ 	struct reclaim_stat stat;
+ 	struct lru_gen_mm_walk *walk;
+ 	bool skip_retry = false;
++	unsigned long taken;
+ 	struct lru_gen_folio *lrugen = &lruvec->lrugen;
+ 	struct mem_cgroup *memcg = lruvec_memcg(lruvec);
+ 	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
+@@ -4838,8 +4860,11 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
+ 	if (list_empty(&list))
+ 		return scanned;
+ retry:
++	taken = 0;
++	list_for_each_entry(folio, &list, lru)
++		taken += folio_nr_pages(folio);
+ 	reclaimed = shrink_folio_list(&list, pgdat, sc, &stat, false);
+-	sc->nr.unqueued_dirty += stat.nr_unqueued_dirty;
++	handle_reclaim_writeback(taken, pgdat, sc, &stat);
+ 	sc->nr_reclaimed += reclaimed;
+ 	trace_mm_vmscan_lru_shrink_inactive(pgdat->node_id,
+ 			scanned, reclaimed, &stat, sc->priority,
+@@ -4853,11 +4878,9 @@ retry:
  		if (bypass)
  			continue;
  
@@ -11198,7 +11244,7 @@ index 33275e025eb3cd4a8f02f558114dc0ea258bc113..909186914c7c844ab6310ac3f778018c
  
  		/* retry folios that may have missed folio_rotate_reclaimable() */
  		if (!skip_retry && !folio_test_active(folio) && !folio_mapped(folio) &&
-@@ -4873,7 +4876,7 @@ retry:
+@@ -4873,7 +4896,7 @@ retry:
  
  	spin_lock_irq(&lruvec->lru_lock);
  
@@ -11207,7 +11253,7 @@ index 33275e025eb3cd4a8f02f558114dc0ea258bc113..909186914c7c844ab6310ac3f778018c
  
  	walk = current->reclaim_state->mm_walk;
  	if (walk && walk->batched) {
-@@ -4950,13 +4953,15 @@ static long get_nr_to_scan(struct lruvec *lruvec, struct scan_control *sc, int s
+@@ -4950,13 +4973,15 @@ static long get_nr_to_scan(struct lruvec *lruvec, struct scan_control *sc, int s
  
  	success = should_run_aging(lruvec, max_seq, swappiness, &nr_to_scan);
  
@@ -11229,33 +11275,21 @@ index 33275e025eb3cd4a8f02f558114dc0ea258bc113..909186914c7c844ab6310ac3f778018c
  
  	trace_android_vh_mglru_aging_bypass(lruvec, max_seq,
  		swappiness, &bypass, &young);
-@@ -5039,9 +5044,24 @@ static bool try_to_shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
- 	 * If too many file cache in the coldest generation can't be evicted
- 	 * due to being dirty, wake up the flusher.
- 	 */
--	if (sc->nr.unqueued_dirty && sc->nr.unqueued_dirty == sc->nr.file_taken)
-+	if (sc->nr.unqueued_dirty && sc->nr.unqueued_dirty == sc->nr.file_taken) {
-+		struct pglist_data *pgdat = lruvec_pgdat(lruvec);
-+
- 		wakeup_flusher_threads(WB_REASON_VMSCAN);
+@@ -5035,13 +5060,6 @@ static bool try_to_shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
+ 		cond_resched();
+ 	}
  
-+		/*
-+		 * For cgroupv1 dirty throttling is achieved by waking up
-+		 * the kernel flusher here and later waiting on folios
-+		 * which are in writeback to finish (see shrink_folio_list()).
-+		 *
-+		 * Flusher may not be able to issue writeback quickly
-+		 * enough for cgroupv1 writeback throttling to work
-+		 * on a large system.
-+		 */
-+		if (!writeback_throttling_sane(sc))
-+			reclaim_throttle(pgdat, VMSCAN_THROTTLE_WRITEBACK);
-+	}
-+
+-	/*
+-	 * If too many file cache in the coldest generation can't be evicted
+-	 * due to being dirty, wake up the flusher.
+-	 */
+-	if (sc->nr.unqueued_dirty && sc->nr.unqueued_dirty == sc->nr.file_taken)
+-		wakeup_flusher_threads(WB_REASON_VMSCAN);
+-
  	/* whether this lruvec should be rotated */
  	return nr_to_scan < 0;
  }
-@@ -5054,7 +5074,13 @@ static int shrink_one(struct lruvec *lruvec, struct scan_control *sc)
+@@ -5054,7 +5072,13 @@ static int shrink_one(struct lruvec *lruvec, struct scan_control *sc)
  	struct mem_cgroup *memcg = lruvec_memcg(lruvec);
  	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
  
@@ -11270,7 +11304,7 @@ index 33275e025eb3cd4a8f02f558114dc0ea258bc113..909186914c7c844ab6310ac3f778018c
  	if (mem_cgroup_below_min(NULL, memcg))
  		return MEMCG_LRU_YOUNG;
  
-@@ -5079,7 +5105,7 @@ static int shrink_one(struct lruvec *lruvec, struct scan_control *sc)
+@@ -5079,7 +5103,7 @@ static int shrink_one(struct lruvec *lruvec, struct scan_control *sc)
  	if (success && mem_cgroup_online(memcg))
  		return MEMCG_LRU_YOUNG;
  
@@ -11279,7 +11313,7 @@ index 33275e025eb3cd4a8f02f558114dc0ea258bc113..909186914c7c844ab6310ac3f778018c
  		return 0;
  
  	/* one retry if offlined or too small */
-@@ -5209,11 +5235,14 @@ static void lru_gen_shrink_node(struct pglist_data *pgdat, struct scan_control *
+@@ -5209,11 +5233,14 @@ static void lru_gen_shrink_node(struct pglist_data *pgdat, struct scan_control *
  	if (current_is_kswapd())
  		sc->nr_reclaimed = 0;
  
@@ -11299,7 +11333,7 @@ index 33275e025eb3cd4a8f02f558114dc0ea258bc113..909186914c7c844ab6310ac3f778018c
  	if (current_is_kswapd())
  		sc->nr_reclaimed += reclaimed;
  
-@@ -5965,7 +5994,7 @@ static void shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
+@@ -5965,7 +5992,7 @@ static void shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
  			}
  		}
  

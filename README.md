@@ -21,7 +21,7 @@
 - [x] 引入[Optprobe](https://lkml.rescloud.iu.edu/hypermail/linux/kernel/2503.3/02174.html)
 - [x] LZ4 1.11.1 & ZSTD 1.5.8 算法更新&优化补丁(来自[@ferstar](https://github.com/ferstar), 移植by [@Xiaomichael](https://github.com/Xiaomichael), 6.12版本补丁重制by [@cctv18](https://github.com/cctv18))
 - [x] 移植[LZ4KDR](https://github.com/firelzrd/zram-ir/blob/main/patches/0001-6.12.74-lz4kdr-v1.5.patch)支持到6.12内核(可选补丁)
-- [x] 可选加入 [BBR](https://github.com/CachyOS/linux/commits/6.16/bbr3) ,[BRUTAL](https://github.com/HyNetworks/tcp-brutal) ,[ROCCET](https://lkml.iu.edu/hypermail/linux/kernel/2610.1/00601.html#1) 及一系列 TCP 拥塞控制算法，设置ROCCET为默认拥塞算法，FQ_CODEL为默认队列算法以优化网络延迟环境下的表现
+- [x] 可选加入 [BBR](https://github.com/CachyOS/linux/commits/6.16/bbr3), [BRUTAL](https://github.com/HyNetworks/tcp-brutal), [ROCCET](https://lkml.iu.edu/hypermail/linux/kernel/2610.1/00601.html#1) 及一系列 TCP 拥塞控制算法，设置ROCCET为默认拥塞算法，FQ_CODEL为默认队列算法以优化网络延迟环境下的表现
 - [x] 移植[LE9UO](https://github.com/brokestar233/android_kernel_common_sm8850/commit/ba01e007572c91596e7ef0b78d2b16932f94adb3),[Kcompressd-Unofficial](https://github.com/brokestar233/android_kernel_common_sm8850/commit/8cb44929a08b2ca19a7711f3b510d5451726bb3a)支持到6.12内核(可选补丁)
 - [x] [INTFP](https://github.com/firelzrd/intfp),[ISQRT](https://github.com/firelzrd/isqrt)移植(可选补丁)
 - [x] [ADIOS](https://github.com/firelzrd/adios),[BORE](https://github.com/firelzrd/bore),[Cambyses](https://github.com/firelzrd/cambyses)移植(可选补丁)

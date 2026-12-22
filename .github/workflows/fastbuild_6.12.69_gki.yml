@@ -73,7 +73,7 @@ on:
         description: '是否开启 Re-Kernel 支持(与Freezer/NoActive等LSP模块配合, 提升应用冻结能力)'
         required: true
         type: boolean
-        default: 'true'
+        default: 'false'
       baseband_guard:
         description: '是否开启 BBG (内核级分区保护，有效防止格机)'
         required: true

@@ -1,9 +1,9 @@
-Subject: [PATCH R2.4] zram: batch ZMS pair writeback and bound pending-free scans
+Subject: [PATCH R2.5] zram: streamline SDDC reads and provision dedicated HybridSwap storage
 
-Queue up to eight frozen pairs per plug, retain errors per pair and fall
-back synchronously only for unsubmitted writes. Share BIO completion
-handling with reads. Track pair pressure from the dirty queue, avoid
-empty reclaim scans and keep only the active class in pair mode.
+Support opt-in delayed GPT partition binding on zram0 and respect manual
+policy settings. Profile resident reads, use CRC32 for page diagnostics,
+inline small pair maps, and select GC sources by refill cost. Provide a
+bounded ZMS write/evict/read verification path for an empty store.
 
 diff --git a/drivers/Kconfig b/drivers/Kconfig
 --- a/drivers/Kconfig
@@ -63,7 +63,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/Kconfig b/drivers/cryst
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/Kconfig
-@@ -0,0 +1,241 @@
+@@ -0,0 +1,250 @@
 +# SPDX-License-Identifier: GPL-2.0
 +
 +config CRYSTAL_HYBRIDSWAP
@@ -153,6 +153,15 @@ new file mode 100644
 +	  policy writeback can move idle or incompressible zram objects to the
 +	  configured backing device without reintroducing the old extent data
 +	  plane.
++
++config CRYSTAL_HYBRIDSWAP_AUTO_BIND
++	bool "Automatically use the dedicated hybridswap partition on zram0"
++	depends on CRYSTAL_HYBRIDSWAP_ZMS_PAIR
++	default n
++	help
++	  Enable only when the GPT partition named hybridswap is dedicated
++	  to disposable swap data. After zram0 comes online the kernel will
++	  claim this partition for writeback and enable HybridSwap policy.
 +
 +config CRYSTAL_HYBRIDSWAP_ZRAM_TRACK_ENTRY_ACTIME
 +	bool "Track zram entry access time for Crystal Hybridswap"
@@ -340,7 +349,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/core.c b/drivers/crysta
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/core.c
-@@ -0,0 +1,3439 @@
+@@ -0,0 +1,3458 @@
 +// SPDX-License-Identifier: GPL-2.0
 +#define pr_fmt(fmt) "crystal_hybridswap: " fmt
 +
@@ -1040,7 +1049,7 @@ new file mode 100644
 +	crystal_hybridswap_update_quota_stats_locked(quota, effective_quota);
 +}
 +
-+static s64 crystal_hybridswap_quota_remaining_pages(bool use_dev_life,
++s64 crystal_hybridswap_quota_remaining_pages(bool use_dev_life,
 +		bool account_scale)
 +{
 +	unsigned long now = jiffies;
@@ -1878,9 +1887,24 @@ new file mode 100644
 +	return max_t(unsigned long, 1, msecs_to_jiffies(msecs));
 +}
 +
++static bool chs_default_watermarks;
++
++void chs_use_default_watermarks(bool on)
++{
++	WRITE_ONCE(chs_default_watermarks, on);
++}
++
++static bool chs_need_default_watermarks(void)
++{
++	return READ_ONCE(chs_default_watermarks) &&
++		!atomic64_read(&chs.stats.avail_buffers_writes) &&
++		!atomic_read(&chs.erm_avail_buffer_valid);
++}
++
 +static bool crystal_hybridswap_auto_policy_configured(void)
 +{
-+	return atomic64_read(&chs.stats.avail_buffers_last_avail) > 0 ||
++	return chs_need_default_watermarks() ||
++		atomic64_read(&chs.stats.avail_buffers_last_avail) > 0 ||
 +		atomic64_read(&chs.stats.avail_buffers_last_min) > 0 ||
 +		atomic64_read(&chs.stats.avail_buffers_last_high) > 0 ||
 +		atomic64_read(&chs.stats.avail_buffers_last_free_swap_threshold) > 0 ||
@@ -2052,6 +2076,10 @@ new file mode 100644
 +	avail = atomic64_read(&chs.stats.avail_buffers_last_avail);
 +	base_min_avail = atomic64_read(&chs.stats.avail_buffers_last_min);
 +	base_high_avail = atomic64_read(&chs.stats.avail_buffers_last_high);
++	if (!avail && !base_min_avail && !base_high_avail && chs_need_default_watermarks()) {
++		base_min_avail = 512;
++		base_high_avail = 768;
++	}
 +	avail_buffer_view.base_min = base_min_avail;
 +	avail_buffer_view.base_high = base_high_avail;
 +	chs_update_avail_buffer_view(&avail_buffer_view);
@@ -3784,7 +3812,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/crystal_hybridswap_inte
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/crystal_hybridswap_internal.h
-@@ -0,0 +1,853 @@
+@@ -0,0 +1,856 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef _CRYSTAL_HYBRIDSWAP_INTERNAL_H
 +#define _CRYSTAL_HYBRIDSWAP_INTERNAL_H
@@ -4537,6 +4565,9 @@ new file mode 100644
 +	CHS_PARAM_QUOTA_DAY,
 +	CHS_PARAM_ZRAM_INCREASE,
 +};
++s64 crystal_hybridswap_quota_remaining_pages(bool use_dev_life, bool account_scale);
++void chs_auto_switch(bool on);
++void chs_use_default_watermarks(bool on);
 +int chs_param_store(struct device *dev, enum chs_param_id id,
 +		    const char *buf, size_t len);
 +
@@ -7331,7 +7362,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/param.c b/drivers/cryst
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/param.c
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,157 @@
 +// SPDX-License-Identifier: GPL-2.0
 +#define pr_fmt(fmt) "crystal_hybridswap: " fmt
 +
@@ -7354,6 +7385,20 @@ new file mode 100644
 + * 行为等价红线：各参数的解析规则、错误码与日志逐字保持原样。
 + */
 +
++static DEFINE_MUTEX(chs_switch_lock);
++static bool chs_manual_switch;
++
++void chs_auto_switch(bool on)
++{
++	mutex_lock(&chs_switch_lock);
++	chs_use_default_watermarks(on);
++	if (!chs_manual_switch) {
++		crystal_hybridswap_set_enabled(on);
++		crystal_hybridswap_set_core_enabled(on);
++	}
++	mutex_unlock(&chs_switch_lock);
++}
++
 +/**
 + * chs_param_store() - 调优参数写唯一入口
 + * @dev:  发起写入的 zram device（部分参数按设备定位状态）
@@ -7369,17 +7414,7 @@ new file mode 100644
 +	int ret;
 +
 +	switch (id) {
-+	case CHS_PARAM_ENABLE: {
-+		unsigned long val;
-+
-+		ret = kstrtoul(buf, 0, &val);
-+		if (ret)
-+			return ret;
-+
-+		crystal_hybridswap_set_enabled(!!val);
-+		crystal_hybridswap_set_core_enabled(!!val);
-+		return 0;
-+	}
++	case CHS_PARAM_ENABLE:
 +	case CHS_PARAM_CORE_ENABLE: {
 +		unsigned long val;
 +
@@ -7387,7 +7422,12 @@ new file mode 100644
 +		if (ret)
 +			return ret;
 +
++		mutex_lock(&chs_switch_lock);
++		chs_manual_switch = true;
++		if (id == CHS_PARAM_ENABLE)
++			crystal_hybridswap_set_enabled(!!val);
 +		crystal_hybridswap_set_core_enabled(!!val);
++		mutex_unlock(&chs_switch_lock);
 +		return 0;
 +	}
 +	case CHS_PARAM_SWAPD_PAUSE: {
@@ -7713,7 +7753,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
-@@ -0,0 +1,4864 @@
+@@ -0,0 +1,4819 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <linux/cgroup.h>
@@ -7725,7 +7765,6 @@ new file mode 100644
 +#include <linux/byteorder/generic.h>
 +#include <linux/highmem.h>
 +#include <linux/idr.h>
-+#include <linux/jhash.h>
 +#include <linux/crc32.h>
 +#include <linux/module.h>
 +#include <linux/limits.h>
@@ -7779,7 +7818,6 @@ new file mode 100644
 +#define CRYSTAL_SDDC_ALIAS_VERSION_SHIFT	(CRYSTAL_SDDC_ALIAS_SIZE_BITS * 2)
 +#define CRYSTAL_SDDC_OBSERVE_BUDGET	64
 +
-+static bool crystal_sddc_direct_wire = true;
 +static bool crystal_sddc_delta_dups = true;
 +static bool crystal_sddc_disable;
 +static bool crystal_sddc_ref_cells = true;
@@ -8302,7 +8340,7 @@ new file mode 100644
 +	 * this function is still touching its waitqueue. */
 +	spin_lock(&sddc->active_lock);
 +	idle = atomic_dec_and_test(&sddc->active_ops);
-+	if (idle)
++	if (idle && READ_ONCE(sddc->stopping))
 +		wake_up_all(&sddc->active_wait);
 +	spin_unlock(&sddc->active_lock);
 +}
@@ -8346,13 +8384,9 @@ new file mode 100644
 +
 +static u32 crystal_sddc_page_hash(const void *page_data)
 +{
-+	u32 hash = jhash(page_data, PAGE_SIZE,
-+			 CRYSTAL_SDDC_HASH_SEED ^ PAGE_SIZE);
++	u32 hash = crc32_le(CRYSTAL_SDDC_HASH_SEED ^ PAGE_SIZE, page_data, PAGE_SIZE);
 +
-+	/*
-+	 * Reserve zero for "hash not initialised". jhash may theoretically
-+	 * return zero, so normalise it to keep diagnostic coverage unambiguous.
-+	 */
++	/* Zero denotes an uninitialised diagnostic checksum. */
 +	return hash ?: 1;
 +}
 +
@@ -8399,6 +8433,7 @@ new file mode 100644
 +		const char *path)
 +{
 +	u32 actual_hash;
++	u64 start;
 +
 +	if (!sddc || !page_data)
 +		return;
@@ -8408,7 +8443,10 @@ new file mode 100644
 +	}
 +
 +	atomic64_inc(&sddc->stats.integrity_checks);
++	start = READ_ONCE(sddc->zram->read_profile) ? ktime_get_ns() : 0;
 +	actual_hash = crystal_sddc_page_hash(page_data);
++	if (start)
++		crystal_read_record(sddc->zram, CR_READ_HASH, start);
 +	if (actual_hash == expected_hash)
 +		return;
 +
@@ -9777,17 +9815,19 @@ new file mode 100644
 +
 +	{
 +		unsigned int proof_len = PAGE_SIZE;
++		const void *proof;
 +		int proof_ret;
 +
 +		zstrm = zcomp_stream_get(sddc->zram->comps[target->prio]);
 +		if (!zstrm)
 +			goto out;
-+		proof_ret = zcomp_decompress_delta(zstrm, delta, delta_len,
-+				workspace->ref_data, source->key.size,
-+				workspace->proof, &proof_len);
++		proof_ret = zcomp_decompress_delta_borrowed(zstrm, delta, delta_len,
++				workspace->ref_data, source->key.size, &proof, &proof_len);
++		if (!proof_ret && (!proof || proof_len != target->size ||
++				   memcmp(proof, target_data, target->size)))
++			proof_ret = -EIO;
 +		zcomp_stream_put(sddc->zram->comps[target->prio]);
-+		if (proof_ret || proof_len != target->size ||
-+		    memcmp(workspace->proof, target_data, target->size)) {
++		if (proof_ret) {
 +			atomic64_inc(&sddc->stats.delta_proof_failures);
 +			goto out;
 +		}
@@ -10296,7 +10336,7 @@ new file mode 100644
 +	atomic64_inc(&sddc->stats.memcg_transfers);
 +}
 +
-+static void sddc_touch(struct crystal_sddc_ref *obj, u64 id)
++static void sddc_touch(struct crystal_sddc_ref *obj, u32 index)
 +{
 +	struct crystal_sddc *sddc = obj->sddc;
 +	unsigned long flags;
@@ -10309,6 +10349,8 @@ new file mode 100644
 +		atomic64_sub(obj->size, &sddc->cold_bytes);
 +	}
 +	if (READ_ONCE(obj->orphan)) {
++		u64 id = zram_slot_memcg_id(sddc->zram, index);
++
 +		atomic64_inc(&sddc->stats.orphan_hits);
 +		if (id)
 +			obj->consumer = id;
@@ -10900,6 +10942,7 @@ new file mode 100644
 +static bool crystal_sddc_delta_ref_valid(struct crystal_sddc *sddc,
 +		const struct crystal_sddc_ref *ref);
 +
++/* Callers validate the slot or native wire and retain a reference through decode. */
 +static int crystal_sddc_restore(struct crystal_sddc *sddc,
 +				struct crystal_sddc_ref *ref,
 +				enum crystal_sddc_kind kind, const void *wire,
@@ -10910,21 +10953,22 @@ new file mode 100644
 +	struct zcomp *comp = NULL;
 +	struct zcomp_strm *zstrm = NULL;
 +	const void *restored_stream = NULL;
-+	unsigned int stream_size;
++	unsigned int stream_size = PAGE_SIZE;
 +	size_t output_size;
 +	void *ref_data;
 +	bool delta;
 +	int ret = 0;
 +
-+	if (!dst || !size || !crystal_sddc_ref_valid_for_kind(sddc, ref, kind))
-+		return -EIO;
 +	delta = kind == CRYSTAL_SDDC_DELTA;
-+	if (!delta && kind != CRYSTAL_SDDC_REF && kind != CRYSTAL_SDDC_ALIAS)
-+		return -EIO;
-+	if (delta && !crystal_sddc_delta_header_valid(ref, header, wire_size))
-+		return -EIO;
++	if (!delta && ref->size == PAGE_SIZE) {
++		ref_data = zs_map_object(sddc->zram->mem_pool, ref->handle, ZS_MM_RO);
++		memcpy(dst, ref_data, PAGE_SIZE);
++		zs_unmap_object(sddc->zram->mem_pool, ref->handle);
++		*size = PAGE_SIZE;
++		return 0;
++	}
 +
-+	if (delta || (full_page && ref->size != PAGE_SIZE)) {
++	if (delta || full_page) {
 +		comp = sddc->zram->comps[ref->prio];
 +		if (!comp || (delta && !zcomp_supports_delta(comp)))
 +			return -EIO;
@@ -10945,12 +10989,11 @@ new file mode 100644
 +	}
 +
 +#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_LZ4KD)
-+	if (READ_ONCE(crystal_sddc_direct_wire) && zstrm->backend_data &&
++	if (zstrm->backend_data &&
 +	    !strcmp(comp->name, "lz4kds")) {
 +		ret = crystal_sddc_codec_stage_ref(zstrm->backend_data,
 +				ref_data, ref->size);
 +		zs_unmap_object(sddc->zram->mem_pool, ref->handle);
-+		stream_size = PAGE_SIZE;
 +		if (!ret)
 +			ret = crystal_sddc_codec_decode_staged(zstrm->backend_data,
 +				(const u8 *)wire + sizeof(*header),
@@ -11016,7 +11059,7 @@ new file mode 100644
 +	*ref = crystal_sddc_resident_pin_locked(sddc, index, *kind);
 +	if (!*ref)
 +		return -EIO;
-+	sddc_touch(*ref, zram_slot_memcg_id(zram, index));
++	sddc_touch(*ref, index);
 +	if (target_size)
 +		*target_size = crystal_sddc_target_size(slot);
 +	if (gen)
@@ -11044,48 +11087,6 @@ new file mode 100644
 +	return 0;
 +}
 +
-+int crystal_sddc_read_page(struct zram *zram, struct page *page, u32 index)
-+{
-+	struct crystal_sddc_ref *ref = NULL;
-+	struct crystal_sddc *sddc;
-+	enum crystal_sddc_kind kind;
-+	void *dst;
-+	size_t size;
-+	u32 wire_size;
-+	u32 page_hash = 0;
-+	u32 target_size = 0;
-+	u32 gen = 0;
-+	int ret;
-+
-+	sddc = crystal_sddc_manager_get(zram);
-+	if (!sddc)
-+		return -EAGAIN;
-+
-+	dst = kmap_local_page(page);
-+	crystal_sddc_slot_lock(zram, index);
-+	ret = crystal_sddc_capture_locked(sddc, index, NULL, &kind, &ref, dst,
-+					  &wire_size, &page_hash,
-+					  &target_size, &gen);
-+	crystal_sddc_slot_unlock(zram, index);
-+	if (!ret)
-+		ret = crystal_sddc_restore(sddc, ref, kind, dst, wire_size, dst,
-+					   &size, true);
-+	if (!ret) {
-+		if (size == PAGE_SIZE)
-+			crystal_sddc_check_page_hash(sddc, index, gen,
-+				ref, kind, ref->size, target_size, wire_size,
-+				page_hash, dst, "resident_read");
-+		else
-+			atomic64_inc(&sddc->stats.integrity_skipped);
-+	}
-+	kunmap_local(dst);
-+	if (ret && ret != -EAGAIN)
-+		atomic64_inc(&sddc->stats.decode_failures);
-+	crystal_sddc_ref_put(ref);
-+	crystal_sddc_manager_put(sddc);
-+	return ret;
-+}
-+
 +int crystal_sddc_read_page_locked(struct zram *zram, struct page *page,
 +		u32 index)
 +{
@@ -11098,6 +11099,7 @@ new file mode 100644
 +	u32 page_hash = 0;
 +	u32 target_size = 0;
 +	u32 gen = 0;
++	u64 start;
 +	int ret;
 +
 +	if (!zram)
@@ -11112,18 +11114,22 @@ new file mode 100644
 +		return -EAGAIN;
 +	}
 +
++	start = READ_ONCE(zram->read_profile) ? ktime_get_ns() : 0;
 +	dst = kmap_local_page(page);
 +	ret = crystal_sddc_capture_locked(sddc, index, NULL, &kind, &ref, dst,
 +					  &wire_size, &page_hash,
 +					  &target_size, &gen);
 +	crystal_sddc_slot_unlock(zram, index);
-+	kunmap_local(dst);
 +	if (ret)
 +		goto out;
-+
-+	dst = kmap_local_page(page);
-+	ret = crystal_sddc_restore(sddc, ref, kind, dst, wire_size, dst, &size,
-+					 true);
++	if (start) {
++		crystal_read_record(zram, CR_READ_CAPTURE, start);
++		start = ktime_get_ns();
++	}
++	ret = crystal_sddc_restore(sddc, ref, kind, dst, wire_size, dst, &size, true);
++	if (start)
++		crystal_read_record(zram, kind == CRYSTAL_SDDC_DELTA ? CR_READ_DELTA :
++			kind == CRYSTAL_SDDC_ALIAS ? CR_READ_ALIAS : CR_READ_REF, start);
 +	if (!ret) {
 +		if (size == PAGE_SIZE)
 +			crystal_sddc_check_page_hash(sddc, index, gen,
@@ -11132,9 +11138,8 @@ new file mode 100644
 +		else
 +			atomic64_inc(&sddc->stats.integrity_skipped);
 +	}
-+	kunmap_local(dst);
-+
 +out:
++	kunmap_local(dst);
 +	if (ret && ret != -EAGAIN)
 +		atomic64_inc(&sddc->stats.decode_failures);
 +	crystal_sddc_ref_put(ref);
@@ -11619,16 +11624,6 @@ new file mode 100644
 +	stats->pending = sddc->pending;
 +	spin_unlock(&sddc->state_lock);
 +	crystal_sddc_manager_put(sddc);
-+}
-+
-+bool crystal_sddc_debug_snapshot(struct zram *zram,
-+		struct crystal_sddc_stats_snapshot *stats)
-+{
-+	if (!stats)
-+		return false;
-+
-+	crystal_sddc_get_stats(zram, stats);
-+	return stats->enabled;
 +}
 +
 +void crystal_sddc_queue_observation(struct zram *zram,
@@ -12582,7 +12577,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.h b/d
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.h
-@@ -0,0 +1,342 @@
+@@ -0,0 +1,326 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +#ifndef _CRYSTAL_SDDC_H_
 +#define _CRYSTAL_SDDC_H_
@@ -12753,8 +12748,6 @@ new file mode 100644
 +		struct crystal_sddc_snapshot *snapshot);
 +bool crystal_sddc_snapshot_matches_locked(struct zram *zram, u32 index,
 +		const struct crystal_sddc_snapshot *snapshot);
-+int crystal_sddc_read_page(struct zram *zram, struct page *page, u32 index);
-+/* Called with the zram slot locked; always drops that lock before return. */
 +int crystal_sddc_read_page_locked(struct zram *zram, struct page *page,
 +		u32 index);
 +int crystal_sddc_flatten(struct zram *zram, u32 index,
@@ -12787,8 +12780,6 @@ new file mode 100644
 +		size_t size, bool add);
 +bool crystal_sddc_zram_memory_limit_ok(struct zram *zram);
 +void crystal_sddc_get_stats(struct zram *zram,
-+		struct crystal_sddc_stats_snapshot *stats);
-+bool crystal_sddc_debug_snapshot(struct zram *zram,
 +		struct crystal_sddc_stats_snapshot *stats);
 +#else
 +static inline int crystal_sddc_create(struct zram *zram,
@@ -12827,12 +12818,6 @@ new file mode 100644
 +		u32 index, const struct crystal_sddc_snapshot *snapshot)
 +{
 +	return true;
-+}
-+
-+static inline int crystal_sddc_read_page(struct zram *zram,
-+		struct page *page, u32 index)
-+{
-+	return -EAGAIN;
 +}
 +
 +static inline int crystal_sddc_read_page_locked(struct zram *zram,
@@ -12916,12 +12901,6 @@ new file mode 100644
 +	memset(stats, 0, sizeof(*stats));
 +}
 +
-+static inline bool crystal_sddc_debug_snapshot(struct zram *zram,
-+		struct crystal_sddc_stats_snapshot *stats)
-+{
-+	memset(stats, 0, sizeof(*stats));
-+	return false;
-+}
 +#endif
 +
 +#endif /* _CRYSTAL_SDDC_H_ */
@@ -16451,7 +16430,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
-@@ -0,0 +1,4736 @@
+@@ -0,0 +1,4875 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Zsmalloc-inspired volatile backing storage for Crystal zram writeback.
@@ -16573,7 +16552,10 @@ new file mode 100644
 +	int read_ret;
 +	DECLARE_BITMAP(bitmap, 128);
 +	DECLARE_BITMAP(starts, 128);
-+	u32 *slot_handles;
++	union {
++		u32 *slot_handles;
++		u32 inline_ids[2];
++	};
 +#else
 +	int read_ret;
 +	unsigned int occupied, pages, slots, used, class_size;
@@ -17905,14 +17887,22 @@ new file mode 100644
 +		zms->open[zp_key(b->group, b->stream)] = b;
 +}
 +
++#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR)
++static u32 *zp_map(struct zms_block *b)
++{
++	return b->capacity == 2 ? b->inline_ids : b->slot_handles;
++}
++#endif
++
 +static unsigned long zp_at(struct zms_block *b, unsigned int slot)
 +{
 +#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR)
 +	if (!test_bit(slot, b->starts))
 +		return 0;
-+	slot = slot ? bitmap_weight(b->starts, slot) : 0;
-+#endif
++	return zp_map(b)[slot ? bitmap_weight(b->starts, slot) : 0];
++#else
 +	return b->slot_handles[slot];
++#endif
 +}
 +
 +static bool zp_grow(struct zms *zms, struct zms_block *b, gfp_t gfp)
@@ -17924,10 +17914,18 @@ new file mode 100644
 +		return true;
 +	if (b->capacity == 128)
 +		return false;
-+	map = krealloc_array(b->slot_handles, 2 * b->capacity, sizeof(*map), gfp);
-+	if (!map)
-+		return false;
-+	atomic64_add(b->capacity * 4, &zms->reverse_bytes);
++	if (b->capacity == 2) {
++		map = kmalloc_array(4, sizeof(*map), gfp);
++		if (!map)
++			return false;
++		memcpy(map, b->inline_ids, sizeof(b->inline_ids));
++		atomic64_add(4 * sizeof(*map), &zms->reverse_bytes);
++	} else {
++		map = krealloc_array(b->slot_handles, 2 * b->capacity, sizeof(*map), gfp);
++		if (!map)
++			return false;
++		atomic64_add(b->capacity * sizeof(*map), &zms->reverse_bytes);
++	}
 +	b->slot_handles = map;
 +	b->capacity *= 2;
 +#endif
@@ -17939,7 +17937,7 @@ new file mode 100644
 +#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR)
 +	unsigned int at = slot ? bitmap_weight(b->starts, slot) : 0;
 +	unsigned int n = bitmap_weight(b->starts, 128);
-+	u32 *m = b->slot_handles + at;
++	u32 *m = zp_map(b) + at;
 +
 +	if (handle) {
 +		memmove(m + 1, m, (n - at) * sizeof(*m));
@@ -18192,6 +18190,10 @@ new file mode 100644
 +	if (!ZMS_PAIR || b->dirty || !zms_block_data_load(b) ||
 +	    b->res)
 +		return;
++	if (!READ_ONCE(zms->cache_mb)) {
++		zms_release_block_data_locked(zms, b);
++		return;
++	}
 +	WRITE_ONCE(b->referenced, false);
 +	b->res = kzalloc(sizeof(*b->res), GFP_NOWAIT | __GFP_NOWARN);
 +	if (!b->res) {
@@ -18207,6 +18209,8 @@ new file mode 100644
 +
 +		if (list_empty(head) || zms->protected_pages > (READ_ONCE(zms->cache_mb) * 256UL) / 2)
 +			head = &zms->protected;
++		if (list_empty(head))
++			break;
 +		v = list_first_entry(head, struct zp_resident, link)->owner;
 +		if (!zms_block_freeze(v)) {
 +			list_move_tail(&v->res->link, head);
@@ -18780,15 +18784,15 @@ new file mode 100644
 +
 +	zp_uncache(zms, block);
 +	zms_clear_dirty_locked(zms, block);
-+#if !IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR)
-+	bitmap_free(block->bitmap);
-+#endif
-+
 +#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR)
-+	if (block->slot_handles)
-+		atomic64_sub(block->capacity * 4, &zms->reverse_bytes);
-+#endif
++	if (block->capacity > 2) {
++		atomic64_sub(block->capacity * sizeof(u32), &zms->reverse_bytes);
++		kfree(block->slot_handles);
++	}
++#else
++	bitmap_free(block->bitmap);
 +	kvfree(block->slot_handles);
++#endif
 +	data = zms_block_data_load(block);
 +	if (data)
 +		zms_block_data_clear(zms, block);
@@ -18927,16 +18931,12 @@ new file mode 100644
 +	block->bitmap = bitmap_zalloc(block->slots, gfp);
 +	if (!block->bitmap)
 +		goto err_block;
-+#else
-+	block->capacity = 8;
-+#endif
-+	block->slot_handles = kvmalloc_array(ZMS_PAIR ? 8 : block->slots,
-+					     sizeof(*block->slot_handles),
-+					     gfp | __GFP_ZERO);
++	block->slot_handles = kvcalloc(block->slots, sizeof(*block->slot_handles), gfp);
 +	if (!block->slot_handles)
 +		goto err_block;
-+	if (ZMS_PAIR)
-+		atomic64_add(32, &zms->reverse_bytes);
++#else
++	block->capacity = 2;
++#endif
 +
 +	block->valid_mask = 3;
 +	zms_block_data_publish(block, zp_alloc(zms, block, gfp));
@@ -19321,8 +19321,21 @@ new file mode 100644
 +	zms_reclaim_pending(zms, 0);
 +}
 +
++bool zms_gc_pressure(struct zms *zms)
++{
++	unsigned long used;
++
++	if (!ZMS_PAIR)
++		return true;
++	used = ZMS_BLOCK_RESERVED + 2UL * atomic_long_read(&zms->live_pairs);
++	return READ_ONCE(zms->gc_budget) &&
++		used * 100ULL >= zms->nr_blocks * (100ULL - READ_ONCE(zms->gc_free));
++}
++
 +static struct zms_block *zms_compact_source_locked(struct zms *zms, struct zms_class *class)
 +{
++	struct zms_block *best = NULL;
++	unsigned int best_reads = 3, eligible = 0, reads;
 +	enum zms_fullness fullness;
 +
 +	for (fullness = ZMS_FG_LOW; fullness <= ZMS_FG_MID; fullness++) {
@@ -19331,12 +19344,22 @@ new file mode 100644
 +		list_for_each_entry(block, &class->fullness[fullness], list) {
 +			if (ZMS_PAIR && block->occupied * 100 > block->slots * READ_ONCE(zms->gc_src))
 +				continue;
-+			if (!zms_block_pinned(block))
++			if (zms_block_pinned(block))
++				continue;
++			if (!ZMS_PAIR)
 +				return block;
++			reads = hweight8(zp_live_mask(block) & ~READ_ONCE(block->valid_mask));
++			if (!best || reads < best_reads ||
++			    (reads == best_reads && block->occupied < best->occupied)) {
++				best = block;
++				best_reads = reads;
++			}
++			if ((!reads && block->used == 1) || ++eligible == 16)
++				return best;
 +		}
 +	}
 +
-+	return NULL;
++	return best;
 +}
 +
 +struct zp_gc_cand {
@@ -19404,7 +19427,7 @@ new file mode 100644
 +	struct zp_gc_cand best = {};
 +	unsigned int examined = 0;
 +
-+	if (zp_gc_eligible(hint, src)) {
++	if (zp_gc_eligible(hint, src) && !(zp_live_mask(hint) & ~READ_ONCE(hint->valid_mask))) {
 +		atomic64_inc(&zms->gc_target_reuses);
 +		return hint;
 +	}
@@ -19439,7 +19462,7 @@ new file mode 100644
 +						 struct zms_block *block,
 +						 unsigned long slot)
 +{
-+	if (!block || slot >= block->slots || !block->slot_handles)
++	if (!block || slot >= block->slots || (!ZMS_PAIR && !block->slot_handles))
 +		return 0;
 +
 +	return zp_at(block, slot);
@@ -19546,8 +19569,12 @@ new file mode 100644
 +	if (ZMS_PAIR) {
 +		if (!target->dirty && !target->res)
 +			zms_drop_block_data(zms, target);
-+		if (!source->dirty && !source->res)
-+			zms_drop_block_data(zms, source);
++		if (!source->dirty && !source->res) {
++			if (!ret && source->used)
++				zp_cache(zms, source);
++			else
++				zms_drop_block_data(zms, source);
++		}
 +	}
 +	zms_block_unfreeze(zms, target);
 +	if (ret || source->used)
@@ -19581,8 +19608,7 @@ new file mode 100644
 +	if (ZMS_PAIR && zms_read_cost(zms))
 +		budget = budget ? max(4U, round_down(budget / 2, 4U)) : 0;
 +
-+	if (ZMS_PAIR && zms_stat_read_positive(zms, ZMS_STAT_USED_BLOCKS) * 100ULL <
-+	    zms->nr_blocks * (100ULL - READ_ONCE(zms->gc_free)))
++	if (ZMS_PAIR && !zms_gc_pressure(zms))
 +		return 0;
 +
 +	while ((!ZMS_PAIR || budget >= 4) &&
@@ -19625,8 +19651,11 @@ new file mode 100644
 +		if (!source->used) {
 +			if (!zms_free_empty_block_locked(zms, class, source))
 +				return -EAGAIN;
-+			if (ZMS_PAIR)
++			if (ZMS_PAIR) {
 +				atomic64_inc(&zms->freed);
++				if (!zms_gc_pressure(zms))
++					break;
++			}
 +		} else {
 +			if (!ZMS_PAIR && !source->dirty)
 +				zms_drop_block_data(zms, source);
@@ -20143,7 +20172,8 @@ new file mode 100644
 +		stats->load_resident_hit_pct =
 +			div64_u64((u64)stats->load_resident_hits * 100,
 +				  load_total);
-+	stats->used_blocks = zms_stat_read_positive(zms, ZMS_STAT_USED_BLOCKS);
++	stats->used_blocks = ZMS_PAIR ? ZMS_BLOCK_RESERVED + 2UL * atomic_long_read(&zms->live_pairs) :
++		zms_stat_read_positive(zms, ZMS_STAT_USED_BLOCKS);
 +	stats->pending_free = READ_ONCE(zms->pending_count);
 +	stats->objects = zms_stat_read_positive(zms, ZMS_STAT_OBJECTS);
 +	stats->stored_bytes = zms_stat_read_positive(zms, ZMS_STAT_STORED_BYTES);
@@ -21185,6 +21215,94 @@ new file mode 100644
 +	return ret;
 +}
 +
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++/* Exercise allocated ZMS objects only. Never address a physical sector directly. */
++int zms_pair_probe(struct zms *zms)
++{
++	struct zms_store_item *store;
++	struct zms_load_item *load;
++	struct zms_io io;
++	struct zms_class *class = &zms->classes[0];
++	unsigned int i;
++	int ret = -ENOMEM;
++	u8 *data;
++	s64 writes, reads;
++
++	if (zms->nr_handles < ZP_BATCH || zms_dirty_pages(zms) ||
++	    atomic_long_read(&zms->live_pairs))
++		return -EBUSY;
++	store = kcalloc(ZP_BATCH, sizeof(*store), GFP_NOIO);
++	load = kcalloc(ZP_BATCH, sizeof(*load), GFP_NOIO);
++	data = kvzalloc(2 * ZP_BATCH * PAGE_SIZE, GFP_NOIO);
++	if (!store || !load || !data)
++		goto free;
++	for (i = 0; i < ZP_BATCH; i++) {
++		store[i].handle = i + 1;
++		store[i].src = data + i * PAGE_SIZE;
++		store[i].size = PAGE_SIZE;
++		store[i].group = U32_MAX;
++		memset(data + i * PAGE_SIZE, i + 1, PAGE_SIZE);
++	}
++	writes = atomic64_read(&zms->flush_batch_bios);
++	reads = atomic64_read(&zms->batch_bios);
++	ret = zms_store_batch(zms, store, ZP_BATCH, GFP_NOIO, &io);
++	if (ret)
++		goto release;
++	ret = zms_flush_all(zms, GFP_NOIO, &io);
++	if (ret)
++		goto release;
++	if (io.write_failed || io.write_submitted < ZP_BATCH ||
++	    writes == atomic64_read(&zms->flush_batch_bios)) {
++		ret = -EAGAIN;
++		goto release;
++	}
++	mutex_lock(&class->lock);
++	for (i = 0; i < ZP_BATCH; i++) {
++		struct zms_handle_entry *e = zp_entry(zms, zp_id(store[i].handle));
++		struct zms_block *b = ZBLOCK(zms, e);
++
++		if (!b || b->dirty || !zms_block_freeze(b)) {
++			ret = -EBUSY;
++			break;
++		}
++		zp_uncache(zms, b);
++		zms_block_data_clear(zms, b);
++		zms_block_unfreeze(zms, b);
++		load[i].handle = store[i].handle;
++		load[i].expected_size = PAGE_SIZE;
++		load[i].dst = data + (ZP_BATCH + i) * PAGE_SIZE;
++	}
++	mutex_unlock(&class->lock);
++	if (ret)
++		goto release;
++	ret = zms_load_batch(zms, load, ZP_BATCH, GFP_NOIO, &io);
++	if (ret)
++		goto release;
++	if (io.read_failed || io.read_submitted < ZP_BATCH ||
++	    reads == atomic64_read(&zms->batch_bios)) {
++		ret = -EIO;
++		goto release;
++	}
++	for (i = 0; i < ZP_BATCH; i++) {
++		if (load[i].ret || load[i].loaded_size != PAGE_SIZE ||
++		    memcmp(load[i].dst, store[i].src, PAGE_SIZE)) {
++			ret = -EIO;
++			break;
++		}
++	}
++release:
++	for (i = 0; i < ZP_BATCH; i++)
++		if (!store[i].ret)
++			zms_free(zms, store[i].handle);
++	flush_work(&zms->free_work);
++free:
++	kvfree(data);
++	kfree(store);
++	kfree(load);
++	return ret;
++}
++#endif
++
 +MODULE_AUTHOR("whitewhale");
 +MODULE_DESCRIPTION("Crystal ZMS packed compressed-object backing store");
 +MODULE_LICENSE("GPL");
@@ -21192,7 +21310,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.h b/drivers/crystal
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.h
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,217 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef _CRYSTAL_HYBRIDSWAP_ZMS_H_
 +#define _CRYSTAL_HYBRIDSWAP_ZMS_H_
@@ -21379,6 +21497,8 @@ new file mode 100644
 +int zms_tune(struct zms *zms, const char *key, unsigned int *val, bool write);
 +unsigned int zms_pair_limit(struct zms *zms, unsigned int limit);
 +ssize_t zms_policy_stats(struct zms *zms, char *buf);
++int zms_pair_probe(struct zms *zms);
++bool zms_gc_pressure(struct zms *zms);
 +unsigned int zms_read_cost(struct zms *zms);
 +int zms_get_stats(struct zms *zms, struct zms_stats *stats);
 +
@@ -22394,7 +22514,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c b/drivers/cr
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
-@@ -0,0 +1,6489 @@
+@@ -0,0 +1,6663 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -23020,9 +23140,13 @@ new file mode 100644
 +	struct zram_memcg_account after;
 +	unsigned long flags;
 +
-+	spin_lock_irqsave(&zram->memcg_stats_lock, flags);
 +	zram->table[index].memcg_key = key;
 +	zram_memcg_account_snapshot(zram, index, &after);
++	if (before->entry == after.entry && before->wb == after.wb &&
++	    before->same == after.same && before->huge == after.huge &&
++	    before->sddc == after.sddc && before->size == after.size)
++		return;
++	spin_lock_irqsave(&zram->memcg_stats_lock, flags);
 +	zram_memcg_apply_locked(zram, before, false);
 +	zram_memcg_apply_locked(zram, &after, true);
 +	spin_unlock_irqrestore(&zram->memcg_stats_lock, flags);
@@ -23474,6 +23598,10 @@ new file mode 100644
 +		return 5;
 +	}
 +
++	if (file == zram->bdev_file) {
++		ret = sysfs_emit(buf, "/dev/block/%pg\n", zram->bdev);
++		goto out;
++	}
 +	p = file_path(file, buf, PAGE_SIZE - 1);
 +	if (IS_ERR(p)) {
 +		ret = PTR_ERR(p);
@@ -23507,8 +23635,32 @@ new file mode 100644
 +	return false;
 +}
 +
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++#define CHS_PART_LABEL "hybridswap"
++#define CHS_PART_PATH "/dev/block/by-name/" CHS_PART_LABEL
++
++static bool chs_dedicated_partition(struct block_device *bdev)
++{
++	return bdev_is_partition(bdev) && bdev->bd_meta_info &&
++		!strcmp(bdev->bd_meta_info->volname, CHS_PART_LABEL) &&
++		!(bdev->bd_disk->flags & GENHD_FL_REMOVABLE) && !bdev_read_only(bdev);
++}
++
++static int chs_find_partition(struct device *dev, void *data)
++{
++	dev_t *found = data;
++
++	if (!chs_dedicated_partition(dev_to_bdev(dev)))
++		return 0;
++	if (*found)
++		return -EEXIST;
++	*found = dev->devt;
++	return 0;
++}
++#endif
++
 +static int zram_set_backing_dev(struct zram *zram, const char *buf, size_t len,
-+					bool allow_late)
++					bool allow_late, dev_t auto_dev)
 +{
 +	char *file_name, *path;
 +	size_t copy;
@@ -23532,6 +23684,11 @@ new file mode 100644
 +
 +	down_write(&zram->init_lock);
 +	late_bind = init_done(zram);
++	if (auto_dev && (!late_bind || zram->backing_dev ||
++	    strcmp(zram->comp_algs[ZRAM_PRIMARY_COMP], "lz4kds"))) {
++		err = -EBUSY;
++		goto out;
++	}
 +	if (late_bind && !allow_late) {
 +		pr_info("Can't setup backing device for initialized device\n");
 +		err = -EBUSY;
@@ -23567,6 +23724,25 @@ new file mode 100644
 +		goto out;
 +	}
 +
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++	if (auto_dev) {
++		bdev_file = bdev_file_open_by_dev(auto_dev, BLK_OPEN_READ | BLK_OPEN_WRITE |
++						  BLK_OPEN_RESTRICT_WRITES, zram, NULL);
++		if (IS_ERR(bdev_file)) {
++			err = PTR_ERR(bdev_file);
++			bdev_file = NULL;
++			goto out;
++		}
++		bdev = file_bdev(bdev_file);
++		if (!chs_dedicated_partition(bdev)) {
++			err = -ENODEV;
++			goto out;
++		}
++		backing_dev = get_file(bdev_file);
++		inode = bdev_file->f_mapping->host;
++		goto opened;
++	}
++#endif
 +	backing_dev = filp_open(path, O_RDWR | O_LARGEFILE, 0);
 +	if (IS_ERR(backing_dev)) {
 +		err = PTR_ERR(backing_dev);
@@ -23601,6 +23777,9 @@ new file mode 100644
 +	}
 +	bdev = file_bdev(bdev_file);
 +
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++opened:
++#endif
 +	backing_pages = i_size_read(inode) >> PAGE_SHIFT;
 +	/* Refuse to use zero sized device (also prevents self reference) */
 +	if (!backing_pages) {
@@ -23642,6 +23821,9 @@ new file mode 100644
 +	zram->bdev_file = bdev_file;
 +	zram->backing_dev = backing_dev;
 +	zram->zms = zms;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++	zram->auto_bound = !!auto_dev;
++#endif
 +	zram_zms_start_gc(zram);
 +	up_write(&zram->init_lock);
 +
@@ -23669,6 +23851,76 @@ new file mode 100644
 +	return err;
 +}
 +
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++static void zram_bind_workfn(struct work_struct *work)
++{
++	struct zram *zram = container_of(to_delayed_work(work), struct zram, bind_work);
++	dev_t dev = 0;
++	int ret;
++
++	if (!zram_try_get(zram))
++		return;
++	WRITE_ONCE(zram->bind_attempts, zram->bind_attempts + 1);
++	ret = class_for_each_device(&block_class, NULL, &dev, chs_find_partition);
++	if (!ret && !dev)
++		ret = -ENODEV;
++	if (!ret)
++		ret = zram_set_backing_dev(zram, CHS_PART_PATH, strlen(CHS_PART_PATH), true, dev);
++	if (!ret) {
++		crystal_hybridswap_record_loop_device_bind(0);
++		crystal_hybridswap_set_loop_device(CHS_PART_PATH, strlen(CHS_PART_PATH));
++		chs_auto_switch(true);
++	} else if ((ret == -ENODEV || ret == -ENXIO) && zram->bind_attempts < 6) {
++		queue_delayed_work(system_unbound_wq, &zram->bind_work, 5 * HZ);
++	}
++	WRITE_ONCE(zram->bind_result, ret);
++	zram_put(zram);
++}
++
++static ssize_t hybridswap_autobind_show(struct device *dev,
++		struct device_attribute *attr, char *buf)
++{
++	struct zram *zram = dev_to_zram(dev);
++	ssize_t n;
++
++	down_read(&zram->init_lock);
++	n = sysfs_emit(buf, "attempts: %u\nret: %d\nauto_bound: %u\n",
++		READ_ONCE(zram->bind_attempts), READ_ONCE(zram->bind_result), zram->auto_bound);
++	up_read(&zram->init_lock);
++	return n;
++}
++static DEVICE_ATTR_RO(hybridswap_autobind);
++
++static ssize_t zms_pair_probe_store(struct device *dev, struct device_attribute *attr,
++				    const char *buf, size_t len)
++{
++	struct zram *zram = dev_to_zram(dev);
++	int ret;
++
++	if (!capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	if (!sysfs_streq(buf, "verify32"))
++		return -EINVAL;
++	if (!down_write_trylock(&zram->init_lock))
++		return -EBUSY;
++	if (!zram->auto_bound || !zram->zms || !init_done(zram))
++		ret = -ENODEV;
++	else if (crystal_hybridswap_system_sleeping() || !crystal_hybridswap_core_enabled() ||
++		 !crystal_hybridswap_enabled())
++		ret = -EBUSY;
++	else if (READ_ONCE(zram->wb_limit_enable) ||
++		 crystal_hybridswap_quota_remaining_pages(true, false) < 32)
++		ret = -EDQUOT;
++	else
++		ret = zms_pair_probe(zram->zms);
++	up_write(&zram->init_lock);
++	if (ret)
++		return ret;
++	return len;
++}
++static DEVICE_ATTR_WO(zms_pair_probe);
++#endif
++
 +int zram_bind_backing_dev(struct device *dev, const char *buf, size_t len)
 +{
 +	struct zram *zram;
@@ -23678,7 +23930,7 @@ new file mode 100644
 +	if (!zram)
 +		return -ENODEV;
 +
-+	ret = zram_set_backing_dev(zram, buf, len, true);
++	ret = zram_set_backing_dev(zram, buf, len, true, 0);
 +	zram_put(zram);
 +	return ret;
 +}
@@ -23692,7 +23944,7 @@ new file mode 100644
 +	zram = zram_get_from_dev(dev);
 +	if (!zram)
 +		return -ENODEV;
-+	err = zram_set_backing_dev(zram, buf, len, false);
++	err = zram_set_backing_dev(zram, buf, len, false, 0);
 +	zram_put(zram);
 +	return err ? err : len;
 +}
@@ -23796,10 +24048,20 @@ new file mode 100644
 +			return 0;
 +		}
 +	}
-+	if (!zram_zms_gc_should_run(&stats))
++	if (ZMS_PAIR) {
++		if (!stats.pending_free && !zms_gc_pressure(zram->zms)) {
++			if (delay && stats.dirty_blocks) {
++				ret = zms_flush_all(zram->zms, GFP_NOIO, &io);
++				zram_record_zms_io(zram, 0, &io);
++				return ret;
++			}
++			return 0;
++		}
++	} else if (!zram_zms_gc_should_run(&stats)) {
 +		return 0;
++	}
 +
-+	if (stats.dirty_blocks) {
++	if (!ZMS_PAIR && stats.dirty_blocks) {
 +		flush_ret = zms_flush_all(zram->zms, GFP_NOIO, &io);
 +		zram_record_zms_io(zram, 0, &io);
 +		if (flush_ret) {
@@ -24826,22 +25088,11 @@ new file mode 100644
 +	u64 writeback = 0;
 +	u64 resident;
 +	u64 total;
-+	u64 mem_used_pages = 0;
-+	struct crystal_sddc_stats_snapshot sddc_stats;
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
-+	struct zms_stats zms_stats;
-+#endif
-+	bool sddc_valid;
-+	bool zms_valid = false;
 +
 +	if (!dev || !snapshot)
 +		return -EINVAL;
 +
 +	memset(snapshot, 0, sizeof(*snapshot));
-+	memset(&sddc_stats, 0, sizeof(sddc_stats));
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
-+	memset(&zms_stats, 0, sizeof(zms_stats));
-+#endif
 +	zram = dev_to_zram(dev);
 +
 +	down_read(&zram->init_lock);
@@ -24852,12 +25103,9 @@ new file mode 100644
 +
 +	stored = atomic64_read(&zram->stats.pages_stored);
 +	same = atomic64_read(&zram->stats.same_pages);
-+	mem_used_pages = zs_get_total_pages(zram->mem_pool);
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
 +	writeback = atomic64_read(&zram->stats.bd_count);
 +	snapshot->backing_dev = zram->backing_dev != NULL;
-+	if (zram->zms && !zms_get_stats(zram->zms, &zms_stats))
-+		zms_valid = true;
 +	spin_lock(&zram->wb_limit_lock);
 +	snapshot->wb_limit_enabled = zram->wb_limit_enable;
 +	snapshot->wb_limit_pages = zram->bd_wb_limit;
@@ -24887,24 +25135,6 @@ new file mode 100644
 +	snapshot->resident_ratio = crystal_hybridswap_u64_percent(resident, total);
 +	snapshot->valid = total > 0;
 +
-+	sddc_valid = crystal_sddc_debug_snapshot(zram, &sddc_stats);
-+	chs_log_ratelimited(CHS_LOG_INFO,
-+		"sddc_native_debug event=pressure dev=%llu valid=%u stored=%llu same=%llu writeback=%llu resident=%llu total=%llu ratio=%u mem_used_pages=%llu sddc_enabled=%u refs=%llu ref_bytes=%llu wb_deltas=%llu wb_aliases=%llu wb_delta_bytes=%llu wb_alias_bytes=%llu zms_valid=%u zms_dirty_pages=%lu zms_used_blocks=%lu zms_objects=%lu\n",
-+		snapshot->device_id, snapshot->valid, stored, same, writeback,
-+		resident, total, snapshot->resident_ratio, mem_used_pages,
-+		sddc_valid, sddc_stats.refs, sddc_stats.ref_bytes,
-+		sddc_stats.wb_deltas, sddc_stats.wb_aliases,
-+		sddc_stats.wb_delta_bytes, sddc_stats.wb_alias_bytes,
-+		zms_valid,
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
-+		zms_valid ? zms_stats.dirty_pages : 0,
-+		zms_valid ? zms_stats.used_blocks : 0,
-+		zms_valid ? zms_stats.objects : 0
-+#else
-+		0UL, 0UL, 0UL
-+#endif
-+		);
-+
 +	return snapshot->valid ? 0 : -ENODATA;
 +}
 +
@@ -24931,7 +25161,6 @@ new file mode 100644
 +	{
 +		struct zms_stats zms_stats;
 +
-+		memset(&zms_stats, 0, sizeof(zms_stats));
 +		if (zram->zms && !zms_get_stats(zram->zms, &zms_stats)) {
 +			u64 physical_write_bytes;
 +
@@ -26408,8 +26637,6 @@ new file mode 100644
 +	int ret;
 +
 +retry:
-+	memset(&wb_ref, 0, sizeof(wb_ref));
-+	native_sddc_pinned = false;
 +	zram_slot_lock(zram, index);
 +	if (zram_test_flag(zram, index, ZRAM_UNDER_WB)) {
 +		zram_slot_unlock(zram, index);
@@ -26427,9 +26654,12 @@ new file mode 100644
 +			if (ret == -EAGAIN)
 +				goto retry;
 +		} else {
-+			/* Ordinary zspool reads retain the slot lock. */
++			u64 start = READ_ONCE(zram->read_profile) ? ktime_get_ns() : 0;
++
 +			ret = zram_read_from_zspool(zram, page, index);
 +			zram_slot_unlock(zram, index);
++			if (start)
++				crystal_read_record(zram, CR_READ_PLAIN, start);
 +		}
 +	} else {
 +		/*
@@ -26437,6 +26667,8 @@ new file mode 100644
 +		 * device. Snapshot the ZMS handle while locked so a concurrent
 +		 * slot rewrite cannot redirect this read to a different object.
 +		 */
++		memset(&wb_ref, 0, sizeof(wb_ref));
++		native_sddc_pinned = false;
 +		retry_read = false;
 +		zram_set_flag(zram, index, ZRAM_UNDER_WB);
 +		handle = zram_get_element(zram, index);
@@ -28149,8 +28381,14 @@ new file mode 100644
 +static void zram_reset_device(struct zram *zram)
 +{
 +	u64 disksize;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++	bool was_auto;
++#endif
 +
 +	mutex_lock(&zram->sddc_lifecycle_lock);
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++	cancel_delayed_work_sync(&zram->bind_work);
++#endif
 +	crystal_sddc_stop(zram);
 +	down_write(&zram->init_lock);
 +
@@ -28170,9 +28408,19 @@ new file mode 100644
 +	zram->prefetch_last_fault_memcg_id = 0;
 +	zram->prefetch_fault_valid = false;
 +	reset_bdev(zram);
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++	was_auto = zram->auto_bound;
++	zram->auto_bound = false;
++#endif
 +
 +	comp_algorithm_set(zram, ZRAM_PRIMARY_COMP, default_compressor);
 +	up_write(&zram->init_lock);
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++	if (was_auto) {
++		chs_auto_switch(false);
++		crystal_hybridswap_set_loop_device("", 0);
++	}
++#endif
 +	mutex_unlock(&zram->sddc_lifecycle_lock);
 +}
 +
@@ -28275,6 +28523,14 @@ new file mode 100644
 +	zram->disksize = disksize;
 +	WRITE_ONCE(zram->direct_io, 3);
 +	set_capacity_and_notify(zram->disk, zram->disksize >> SECTOR_SHIFT);
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++	if (!zram_dev_id(zram) && !zram->backing_dev &&
++	    !strcmp(zram->comp_algs[ZRAM_PRIMARY_COMP], "lz4kds")) {
++		WRITE_ONCE(zram->bind_attempts, 0);
++		WRITE_ONCE(zram->bind_result, -EINPROGRESS);
++		queue_delayed_work(system_unbound_wq, &zram->bind_work, 20 * HZ);
++	}
++#endif
 +	up_write(&zram->init_lock);
 +	mutex_unlock(&zram->sddc_lifecycle_lock);
 +
@@ -28488,6 +28744,32 @@ new file mode 100644
 +	return true;
 +}
 +
++static ssize_t read_profile_show(struct device *dev, struct device_attribute *attr,
++				 char *buf)
++{
++	struct zram *zram = dev_to_zram(dev);
++	static const char * const names[] = { "plain", "ref", "alias", "delta", "hash", "capture" };
++	int n, i;
++
++	n = sysfs_emit(buf, "enabled: %u\n", READ_ONCE(zram->read_profile));
++	for (i = 0; i < ARRAY_SIZE(names); i++)
++		n += sysfs_emit_at(buf, n, "%s_count: %lld\n%s_ns: %lld\n", names[i],
++			atomic64_read(&zram->read_count[i]), names[i], atomic64_read(&zram->read_ns[i]));
++	return n;
++}
++
++static ssize_t read_profile_store(struct device *dev, struct device_attribute *attr,
++				  const char *buf, size_t len)
++{
++	bool on;
++
++	if (kstrtobool(buf, &on))
++		return -EINVAL;
++	WRITE_ONCE(dev_to_zram(dev)->read_profile, on);
++	return len;
++}
++static DEVICE_ATTR_RW(read_profile);
++
 +static ssize_t direct_swap_show(struct device *dev, struct device_attribute *attr, char *buf)
 +{
 +	struct zram *zram = dev_to_zram(dev);
@@ -28519,6 +28801,7 @@ new file mode 100644
 +static DEVICE_ATTR_RO(direct_swap_stat);
 +
 +static struct attribute *zram_disk_attrs[] = {
++	&dev_attr_read_profile.attr,
 +	&dev_attr_direct_swap.attr,
 +	&dev_attr_direct_swap_stat.attr,
 +	&dev_attr_disksize.attr,
@@ -28534,6 +28817,10 @@ new file mode 100644
 +	&dev_attr_comp_algorithm.attr,
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
 +	&dev_attr_backing_dev.attr,
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++	&dev_attr_hybridswap_autobind.attr,
++	&dev_attr_zms_pair_probe.attr,
++#endif
 +	&dev_attr_writeback.attr,
 +	&dev_attr_writeback_limit.attr,
 +	&dev_attr_writeback_limit_enable.attr,
@@ -28598,6 +28885,9 @@ new file mode 100644
 +	zram->removing = false;
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
 +	spin_lock_init(&zram->wb_limit_lock);
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++	INIT_DELAYED_WORK(&zram->bind_work, zram_bind_workfn);
++#endif
 +	INIT_WORK(&zram->zms_gc_work, zram_zms_gc_workfn);
 +	INIT_DELAYED_WORK(&zram->zms_gc_periodic_work,
 +			  zram_zms_gc_periodic_workfn);
@@ -28660,6 +28950,7 @@ new file mode 100644
 +
 +out_del_disk:
 +	del_gendisk(zram->disk);
++	zram_reset_device(zram);
 +out_cleanup_disk:
 +	put_disk(zram->disk);
 +out_free_idr:
@@ -28685,6 +28976,9 @@ new file mode 100644
 +	mutex_unlock(&zram->disk->open_mutex);
 +
 +	zram_begin_remove(zram);
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++	cancel_delayed_work_sync(&zram->bind_work);
++#endif
 +	zram_debugfs_unregister(zram);
 +	crystal_hybridswap_private_zram_unregister(disk_to_dev(zram->disk));
 +	zram_wait_for_refs(zram);
@@ -28888,7 +29182,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.h b/drivers/cr
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.h
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,352 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -29124,8 +29418,21 @@ new file mode 100644
 +	atomic64_t writeback_original_size;
 +};
 +
++enum crystal_read_stage {
++	CR_READ_PLAIN, CR_READ_REF, CR_READ_ALIAS, CR_READ_DELTA,
++	CR_READ_HASH, CR_READ_CAPTURE, CR_READ_STAGES
++};
++
 +struct zram {
 +	u8 direct_io;
++	bool read_profile;
++	atomic64_t read_ns[CR_READ_STAGES], read_count[CR_READ_STAGES];
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++	struct delayed_work bind_work;
++	unsigned int bind_attempts;
++	int bind_result;
++	bool auto_bound;
++#endif
 +	atomic64_t direct_ok[2], direct_retry[2];
 +	struct zram_table_entry *table;
 +	struct zs_pool *mem_pool;
@@ -29201,6 +29508,13 @@ new file mode 100644
 +	entry = xa_load(&zram->memcg_by_key, key);
 +	WARN_ON_ONCE(!entry);
 +	return entry;
++}
++
++static inline void crystal_read_record(struct zram *zram, enum crystal_read_stage stage,
++				       u64 start)
++{
++	atomic64_add(ktime_get_ns() - start, &zram->read_ns[stage]);
++	atomic64_inc(&zram->read_count[stage]);
 +}
 +
 +static inline u64 zram_slot_memcg_id(struct zram *zram, u32 index)

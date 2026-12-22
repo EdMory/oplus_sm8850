@@ -1,11 +1,6 @@
-Subject: [PATCH R2.7] zram: coalesce ZMS pair writes and batch SDDC reference release
+Subject: [PATCH R2.8] zram: retain two SDDC delta dictionaries per stream
 
-Gather the last small object on a resident page during pending frees.
-Coalesce adjacent frozen pairs with matching accounting and propagate
-completion status to every participant. Exercise fragmented and full-page
-writeback with explicit device probes. Detach resident handles before
-freeing them, batch retired references and reuse staged delta dictionaries.
-Use stateless LZ4KD page restore and per-CPU direct swap counters.
+Keep two independent decode windows and test cache identity and eviction.
 
 diff --git a/drivers/Kconfig b/drivers/Kconfig
 --- a/drivers/Kconfig
@@ -12966,7 +12961,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.c
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,226 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <linux/err.h>
@@ -12984,8 +12979,9 @@ new file mode 100644
 +struct crystal_sddc_codec {
 +	void *encode_state;
 +	u8 *delta_window;
-+	u64 ref_key;
-+	u32 ref_len;
++	u64 ref_key[2];
++	u32 ref_len[2];
++	u8 active_ref;
 +};
 +
 +bool crystal_sddc_codec_available(void)
@@ -13006,7 +13002,7 @@ new file mode 100644
 +
 +	codec->encode_state = kvzalloc(
 +		crystal_lz4kd_encode_state_bytes_min(), GFP_KERNEL);
-+	codec->delta_window = kvzalloc(CRYSTAL_SDDC_WINDOW_SIZE, GFP_KERNEL);
++	codec->delta_window = kvzalloc(2 * CRYSTAL_SDDC_WINDOW_SIZE, GFP_KERNEL);
 +	if (!codec->encode_state || !codec->delta_window) {
 +		crystal_sddc_codec_destroy(codec);
 +		return ERR_PTR(-ENOMEM);
@@ -13078,7 +13074,9 @@ new file mode 100644
 +	    ref_len + src_len > CRYSTAL_SDDC_WINDOW_SIZE)
 +		return -EINVAL;
 +
-+	codec->ref_key = 0;
++	codec->active_ref = 0;
++	codec->ref_key[0] = 0;
++	codec->ref_len[0] = ref_len;
 +	memcpy(codec->delta_window, ref, ref_len);
 +	current_data = codec->delta_window + ref_len;
 +	memcpy(current_data, src, src_len);
@@ -13114,21 +13112,34 @@ new file mode 100644
 +	return crystal_sddc_codec_stage_key(codec, 0, ref, ref_len);
 +}
 +
-+/* Only the immutable prefix survives a decode, under the stream lock. */
 +bool crystal_sddc_codec_cached(struct crystal_sddc_codec *codec, u64 key,
 +		unsigned int len)
 +{
-+	return key && codec->ref_key == key && codec->ref_len == len;
++	unsigned int i;
++
++	if (!codec || !key)
++		return false;
++	for (i = 0; i < ARRAY_SIZE(codec->ref_key); i++) {
++		if (codec->ref_key[i] == key && codec->ref_len[i] == len) {
++			codec->active_ref = i;
++			return true;
++		}
++	}
++	return false;
 +}
 +
 +int crystal_sddc_codec_stage_key(struct crystal_sddc_codec *codec, u64 key,
 +		const void *ref, unsigned int len)
 +{
++	u8 slot;
++
 +	if (!codec || !ref || !len || len > CRYSTAL_SDDC_BLOCK_SIZE)
 +		return -EINVAL;
-+	memcpy(codec->delta_window, ref, len);
-+	codec->ref_len = len;
-+	codec->ref_key = key;
++	slot = codec->active_ref ^ 1;
++	codec->active_ref = slot;
++	memcpy(codec->delta_window + slot * CRYSTAL_SDDC_WINDOW_SIZE, ref, len);
++	codec->ref_len[slot] = len;
++	codec->ref_key[slot] = key;
 +	return 0;
 +}
 +
@@ -13136,19 +13147,21 @@ new file mode 100644
 +		const void *src, unsigned int src_len, unsigned int ref_len,
 +		const void **restored, unsigned int *restored_len)
 +{
-+	u8 *current_data;
++	u8 *window, *current_data;
 +	int ret;
 +
 +	if (!restored || !restored_len)
 +		return -EINVAL;
 +	*restored = NULL;
 +	if (!codec || !src || !src_len || src_len > CRYSTAL_SDDC_BLOCK_SIZE ||
-+	    !ref_len || ref_len != codec->ref_len || ref_len > CRYSTAL_SDDC_BLOCK_SIZE ||
++	    !ref_len || ref_len != codec->ref_len[codec->active_ref] ||
++	    ref_len > CRYSTAL_SDDC_BLOCK_SIZE ||
 +	    *restored_len != CRYSTAL_SDDC_BLOCK_SIZE)
 +		return -EINVAL;
-+	current_data = codec->delta_window + ref_len;
-+	ret = crystal_lz4kd_decode_delta(src, codec->delta_window, current_data,
-+					 src_len, *restored_len);
++	window = codec->delta_window + codec->active_ref * CRYSTAL_SDDC_WINDOW_SIZE;
++	current_data = window + ref_len;
++	ret = crystal_lz4kd_decode_delta(src, window, current_data, src_len,
++					 *restored_len);
 +	if (ret <= 0 || ret > *restored_len)
 +		return -EINVAL;
 +
@@ -13231,7 +13244,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec_test.c
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,304 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <kunit/test.h>
@@ -13496,7 +13509,29 @@ new file mode 100644
 +	}
 +}
 +
++static void crystal_sddc_codec_cache_test(struct kunit *test)
++{
++	struct crystal_sddc_codec_test_ctx *ctx = test->priv;
++	struct crystal_sddc_codec *codec = ctx->codec;
++	u8 data[32] = { 0 };
++
++	KUNIT_ASSERT_EQ(test, crystal_sddc_codec_stage_key(codec, 1, data, 16), 0);
++	KUNIT_ASSERT_EQ(test, crystal_sddc_codec_stage_key(codec, 2, data, 32), 0);
++	KUNIT_EXPECT_TRUE(test, crystal_sddc_codec_cached(codec, 1, 16));
++	KUNIT_EXPECT_TRUE(test, crystal_sddc_codec_cached(codec, 2, 32));
++	KUNIT_EXPECT_TRUE(test, crystal_sddc_codec_cached(codec, 1, 16));
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_codec_cached(codec, 2, 16));
++	KUNIT_ASSERT_EQ(test, crystal_sddc_codec_stage_key(codec, 3, data, 32), 0);
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_codec_cached(codec, 2, 32));
++	KUNIT_EXPECT_TRUE(test, crystal_sddc_codec_cached(codec, 1, 16));
++	KUNIT_EXPECT_TRUE(test, crystal_sddc_codec_cached(codec, 3, 32));
++	KUNIT_ASSERT_EQ(test, crystal_sddc_codec_stage_ref(codec, data, 16), 0);
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_codec_cached(codec, 0, 16));
++	KUNIT_EXPECT_FALSE(test, crystal_sddc_codec_cached(codec, 1, 16));
++}
++
 +static struct kunit_case crystal_sddc_codec_test_cases[] = {
++	KUNIT_CASE(crystal_sddc_codec_cache_test),
 +	KUNIT_CASE(crystal_sddc_codec_roundtrip_test),
 +	KUNIT_CASE(crystal_sddc_codec_raw_contract_test),
 +	KUNIT_CASE(crystal_sddc_codec_delta_chain_test),

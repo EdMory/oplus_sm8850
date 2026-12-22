@@ -84,8 +84,8 @@ on:
         required: true
         type: boolean
         default: 'true'
-      bbr_enable:
-        description: '是否安装 BBR 拥塞控制补丁'
+      roccet_enable:
+        description: '是否安装 ROCCET 拥塞控制补丁'
         required: true
         type: boolean
         default: 'true'
@@ -520,8 +520,8 @@ jobs:
           echo "CONFIG_RUST=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_ANDROID_BINDER_IPC_RUST=m" >> ./common/arch/arm64/configs/gki_defconfig
 
-      - name: 集成 BBR 拥塞控制补丁
-        if: inputs.bbr_enable
+      - name: 集成 ROCCET 拥塞控制补丁
+        if: inputs.roccet_enable
         run: |
           echo "正在集成 BBR 拥塞控制补丁…"
           cd kernel_workspace/common
@@ -534,20 +534,24 @@ jobs:
           echo "CONFIG_TCP_CONG_NV=y" >> arch/arm64/configs/gki_defconfig
           echo "CONFIG_TCP_CONG_WESTWOOD=y" >> arch/arm64/configs/gki_defconfig
           echo "CONFIG_TCP_CONG_HTCP=y" >> arch/arm64/configs/gki_defconfig
+          echo "CONFIG_TCP_CONG_BRUTAL=y" >> arch/arm64/configs/gki_defconfig
           #更新BBR3
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/bbr3-6.12.69-kabi.patch
           patch --batch --forward -p1 -F 0 --no-backup-if-mismatch < bbr3-6.12.69-kabi.patch
           #更新TCP Brutal 2.0.1
           wget -O tcp-brutal-upgrade.sh https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/tcp-brutal-upgrade.sh
           bash tcp-brutal-upgrade.sh
-          #BBR为默认拥塞算法
-          echo "CONFIG_TCP_CONG_BRUTAL=y" >> arch/arm64/configs/gki_defconfig
-          echo "CONFIG_DEFAULT_BBR=y" >> arch/arm64/configs/gki_defconfig
-          echo 'CONFIG_DEFAULT_TCP_CONG="bbr"' >> arch/arm64/configs/gki_defconfig
+          #应用ROCCET补丁
+          wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/roccet-6.12.69-kabi.patch
+          patch --batch --forward -p1 -F 0 --no-backup-if-mismatch < roccet-6.12.69-kabi.patch
+          #ROCCET为默认拥塞算法
+          echo "CONFIG_TCP_CONG_ROCCET=y" >> arch/arm64/configs/gki_defconfig
+          echo "CONFIG_DEFAULT_ROCCET=y" >> arch/arm64/configs/gki_defconfig
+          echo 'CONFIG_DEFAULT_TCP_CONG="roccet"' >> arch/arm64/configs/gki_defconfig
           #FQ_CODEL为默认队列算法
           echo "CONFIG_NET_SCH_DEFAULT=y" >> arch/arm64/configs/gki_defconfig
           echo "CONFIG_DEFAULT_FQ_CODEL=y" >> arch/arm64/configs/gki_defconfig
-          echo "更多拥塞算法已集成，BBR为默认拥塞算法，FQ_CODEL为默认队列算法"
+          echo "更多拥塞算法已集成，ROCCET为默认拥塞算法，FQ_CODEL为默认队列算法"
           
       - name: 启用网络功能增强优化配置
         if: inputs.better_net
@@ -1035,7 +1039,7 @@ jobs:
           echo "Re-Kernel: ${{ github.event.inputs.rekernel_enable }}" >> ./ak3.log
           echo "BBG: ${{ github.event.inputs.baseband_guard }}" >> ./ak3.log
           echo "IPset: ${{ github.event.inputs.better_net }}" >> ./ak3.log
-          echo "BBR3: ${{ github.event.inputs.bbr_enable }}" >> ./ak3.log
+          echo "ROCCET: ${{ github.event.inputs.roccet_enable }}" >> ./ak3.log
           echo "Droidspaces: ${{ github.event.inputs.droidspaces_enable }}" >> ./ak3.log
           echo "INTFP: ${{ github.event.inputs.intfp_enable }}" >> ./ak3.log
           echo "ADIOS: ${{ github.event.inputs.adios_enable }}" >> ./ak3.log
@@ -1124,7 +1128,7 @@ jobs:
           - LE9UO与Kcompressd支持：${{ github.event.inputs.le9uo_enable }}
           - Droidspaces 容器支持：${{ github.event.inputs.droidspaces_enable }}
           - 网络功能增强：${{ github.event.inputs.better_net }}
-          - BBR3 等拥塞控制算法支持：${{ github.event.inputs.bbr_enable }}
+          - ROCCET 等拥塞控制算法支持：${{ github.event.inputs.roccet_enable }}
           - Re-Kernel支持：${{ github.event.inputs.rekernel_enable }}
           - BBG支持：${{ github.event.inputs.baseband_guard }}
           - INTFP与ISQRT支持：${{ github.event.inputs.intfp_enable }}

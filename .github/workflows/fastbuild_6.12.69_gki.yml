@@ -85,7 +85,7 @@ on:
         type: boolean
         default: 'true'
       roccet_enable:
-        description: '是否安装 ROCCET 拥塞控制补丁'
+        description: '是否集成 ROCCET、BBR3、TCP Brutal 等拥塞控制算法，默认使用 ROCCET'
         required: true
         type: boolean
         default: 'true'
@@ -523,11 +523,10 @@ jobs:
       - name: 集成 ROCCET 拥塞控制补丁
         if: inputs.roccet_enable
         run: |
-          echo "正在集成 BBR 拥塞控制补丁…"
+          echo "正在集成 ROCCET、BBR3、TCP Brutal 等拥塞控制算法…"
           cd kernel_workspace/common
           #添加更多拥塞算法支持
           echo "CONFIG_TCP_CONG_BBR=y" >> arch/arm64/configs/gki_defconfig
-          echo 'CONFIG_DEFAULT_TCP_CONG="bbr"' >> arch/arm64/configs/gki_defconfig
           echo "CONFIG_TCP_CONG_ADVANCED=y" >> arch/arm64/configs/gki_defconfig
           echo "CONFIG_TCP_CONG_CUBIC=y" >> arch/arm64/configs/gki_defconfig
           echo "CONFIG_TCP_CONG_VEGAS=y" >> arch/arm64/configs/gki_defconfig

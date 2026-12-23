@@ -1,4 +1,4 @@
-Subject: [PATCH R4] zram: pair LZ4KD probes and reuse conversion CRCs
+Subject: [PATCH R5] zram: streamline SDDC proof and reduce codec memory overhead
 
 diff --git a/drivers/Kconfig b/drivers/Kconfig
 --- a/drivers/Kconfig
@@ -228,9 +228,9 @@ new file mode 100644
 +config CRYSTAL_HYBRIDSWAP_SDDC_REF_CACHE
 +	bool "Reuse the last SDDC delta reference per stream"
 +	depends on CRYSTAL_HYBRIDSWAP_SDDC_LZ4KD
-+	default y
++	default n
 +	help
-+	  Disable to measure the cost of remapping the reference on every read.
++	  Enable to compare single-entry reference caching against direct staging.
 +
 +config CRYSTAL_HYBRIDSWAP_SDDC_KUNIT_TEST
 +	bool "KUnit tests for private SDDC and LZ4KD"
@@ -3814,7 +3814,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/crystal_hybridswap_inte
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/crystal_hybridswap_internal.h
-@@ -0,0 +1,856 @@
+@@ -0,0 +1,855 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef _CRYSTAL_HYBRIDSWAP_INTERNAL_H
 +#define _CRYSTAL_HYBRIDSWAP_INTERNAL_H
@@ -3850,7 +3850,6 @@ new file mode 100644
 +#define CHS_DEFAULT_APP_SCORE		300
 +#define CHS_DEFAULT_RATIO		100
 +#define CHS_DEFAULT_ZRAM_WM_RATIO	75
-+#define CHS_DEFAULT_STORED_WM_RATIO	CHS_DEFAULT_ZRAM_WM_RATIO
 +#define CHS_DEFAULT_QUOTA_DAY		0x280000000ULL
 +#define CHS_SWAPD_MAX_LEVEL_NUM		10
 +#define CHS_POLICY_RAW_MAX		256
@@ -7755,7 +7754,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
-@@ -0,0 +1,4925 @@
+@@ -0,0 +1,4959 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <linux/cgroup.h>
@@ -7800,7 +7799,6 @@ new file mode 100644
 + * 12/16GB devices.
 + */
 +#define CRYSTAL_SDDC_HASH_BITS		17
-+#define CRYSTAL_SDDC_HASH_BUCKETS	(1U << CRYSTAL_SDDC_HASH_BITS)
 +#define CRYSTAL_SDDC_BUCKET_WAYS	8
 +#define CRYSTAL_SDDC_SAMPLE_SIZE	16
 +#define CRYSTAL_SDDC_INDEX_MIN_SIZE	256
@@ -7896,12 +7894,11 @@ new file mode 100644
 +};
 +
 +struct crystal_sddc_workspace {
-+	u32 target_hash;
++	unsigned int target_class;
 +	struct crystal_sddc_features features;
 +	void *ordinary;
 +	void *ref_data;
 +	void *wire;
-+	void *proof;
 +};
 +
 +struct crystal_sddc_candidate {
@@ -8002,14 +7999,18 @@ new file mode 100644
 +	atomic64_t pending_max;
 +};
 +
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_REF_CACHE
 +static atomic64_t ref_serial = ATOMIC64_INIT(0);
++#endif
 +
 +struct crystal_sddc_ref {
 +	unsigned long touched;
 +	bool orphan, transferred, cold;
 +	u64 consumer;
 +	struct llist_node retired;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_REF_CACHE
 +	u64 serial;
++#endif
 +	struct rcu_head rcu;
 +	struct crystal_sddc *sddc;
 +	refcount_t refs;
@@ -8488,12 +8489,9 @@ new file mode 100644
 +	workspace->ordinary = kmalloc(PAGE_SIZE, gfp_mask);
 +	workspace->ref_data = kmalloc(PAGE_SIZE, gfp_mask);
 +	workspace->wire = kmalloc(PAGE_SIZE, gfp_mask);
-+	workspace->proof = kmalloc(PAGE_SIZE, gfp_mask);
-+	if (workspace->ordinary && workspace->ref_data && workspace->wire &&
-+	    workspace->proof)
++	if (workspace->ordinary && workspace->ref_data && workspace->wire)
 +		return workspace;
 +
-+	kfree(workspace->proof);
 +	kfree(workspace->wire);
 +	kfree(workspace->ref_data);
 +	kfree(workspace->ordinary);
@@ -8505,7 +8503,6 @@ new file mode 100644
 +{
 +	if (!workspace)
 +		return;
-+	kfree(workspace->proof);
 +	kfree(workspace->wire);
 +	kfree(workspace->ref_data);
 +	kfree(workspace->ordinary);
@@ -8592,7 +8589,9 @@ new file mode 100644
 +	if (!generation)
 +		generation = (u32)atomic_inc_return(&sddc->next_generation);
 +
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_REF_CACHE
 +	ref->serial = atomic64_inc_return(&ref_serial);
++#endif
 +	ref->sddc = sddc;
 +	ref->touched = jiffies;
 +	ref->orphan = false;
@@ -9757,22 +9756,21 @@ new file mode 100644
 +	return committed;
 +}
 +
-+/* The worker invalidates target_hash when it copies each new target.
-+ * Never use this expected value in place of a CRC over restored bytes.
-+ */
 +static u32 crystal_target_hash(struct crystal_sddc *sddc,
 +		const struct crystal_sddc_job_key *target, const void *data,
 +		struct crystal_sddc_workspace *ws)
 +{
-+	if (unlikely(READ_ONCE(sddc->zram->read_profile))) {
-+		enum crystal_metric m = ws->target_hash ? CR_HASH_REUSE : CR_HASH_COMPUTE;
++	u32 hash;
 +
-+		this_cpu_inc(sddc->zram->direct_stats->metric[m]);
-+	}
-+	if (!ws->target_hash && crystal_sddc_hash_stream_page(sddc, data,
-+			target->size, target->prio, ws->proof, &ws->target_hash))
++	if (unlikely(READ_ONCE(sddc->zram->read_profile)))
++		this_cpu_inc(sddc->zram->direct_stats->metric[CR_HASH_COMPUTE]);
++	/* Source promotion uses the pinned ref or slot key, not ref_data. */
++	if (crystal_sddc_hash_stream_page(sddc, data, target->size,
++			target->prio, ws->ref_data, &hash)) {
 +		atomic64_inc(&sddc->stats.integrity_hash_failures);
-+	return ws->target_hash;
++		return 0;
++	}
++	return hash;
 +}
 +
 +static bool crystal_sddc_try_alias(struct crystal_sddc *sddc,
@@ -9821,6 +9819,11 @@ new file mode 100644
 +	u32 source_page_hash = 0;
 +	u32 target_page_hash = 0;
 +	void *delta = (u8 *)workspace->wire + sizeof(header);
++	struct zcomp *comp = sddc->zram->comps[target->prio];
++	unsigned int proof_len = PAGE_SIZE;
++	const void *proof = NULL;
++	bool staged;
++	u64 start;
 +	void *dst;
 +	bool committed = false;
 +	int ret;
@@ -9840,55 +9843,61 @@ new file mode 100644
 +	}
 +
 +	out_limit = target->size - sizeof(header) - CRYSTAL_SDDC_DELTA_GAIN_MIN;
-+	zstrm = zcomp_stream_get(sddc->zram->comps[target->prio]);
++	if (workspace->target_class == UINT_MAX)
++		workspace->target_class = zs_lookup_class_index(sddc->zram->mem_pool, target->size);
++	zstrm = zcomp_stream_get(comp);
 +	if (!zstrm)
 +		goto out;
-+	delta_len = 2 * PAGE_SIZE;
 +	ret = zcomp_compress_delta(zstrm, workspace->ref_data, source->key.size,
 +			target_data, target->size, &delta_len, out_limit);
-+	if (!ret && delta_len && delta_len <= out_limit)
-+		memcpy(delta, zstrm->buffer, delta_len);
-+	else
-+		delta = NULL;
-+	zcomp_stream_put(sddc->zram->comps[target->prio]);
-+	if (!delta) {
-+		atomic64_inc(&sddc->stats.delta_no_gain);
-+		goto out;
-+	}
-+
++	if (ret || !delta_len || delta_len > out_limit)
++		goto no_gain;
 +	wire_size = sizeof(header) + delta_len;
-+	if (zs_lookup_class_index(sddc->zram->mem_pool, wire_size) >=
-+	    zs_lookup_class_index(sddc->zram->mem_pool, target->size)) {
-+		atomic64_inc(&sddc->stats.delta_no_gain);
++	if (zs_lookup_class_index(sddc->zram->mem_pool, wire_size) >= workspace->target_class)
++		goto no_gain;
++
++	start = unlikely(READ_ONCE(sddc->zram->read_profile)) ? ktime_get_ns() : 0;
++	staged = zcomp_staged_delta(zstrm);
++#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_LZ4KD)
++	if (staged) {
++		/* The encoder reads the reference prefix and writes into stream->buffer.
++		 * Proof decodes into the separate suffix before releasing this stream.
++		 */
++		ret = crystal_sddc_codec_decode_staged(zstrm->backend_data, zstrm->buffer,
++				delta_len, source->key.size, &proof, &proof_len);
++	} else
++#endif
++	{
++		/* Generic proof may overwrite stream->buffer. */
++		memcpy(delta, zstrm->buffer, delta_len);
++		ret = zcomp_decompress_delta_borrowed(zstrm, delta, delta_len,
++				workspace->ref_data, source->key.size, &proof, &proof_len);
++	}
++	if (!ret && (!proof || proof_len != target->size || memcmp(proof, target_data, proof_len)))
++		ret = -EIO;
++	if (start)
++		crystal_read_record(sddc->zram, CR_DELTA_PROOF, start);
++	if (ret) {
++		zcomp_stream_put(comp);
++		atomic64_inc(&sddc->stats.delta_proof_failures);
 +		goto out;
 +	}
-+
-+	{
-+		unsigned int proof_len = PAGE_SIZE;
-+		const void *proof;
-+		int proof_ret;
-+
-+		zstrm = zcomp_stream_get(sddc->zram->comps[target->prio]);
-+		if (!zstrm)
-+			goto out;
-+		proof_ret = zcomp_decompress_delta_borrowed(zstrm, delta, delta_len,
-+				workspace->ref_data, source->key.size, &proof, &proof_len);
-+		if (!proof_ret && (!proof || proof_len != target->size ||
-+				   memcmp(proof, target_data, target->size)))
-+			proof_ret = -EIO;
-+		zcomp_stream_put(sddc->zram->comps[target->prio]);
-+		if (proof_ret) {
-+			atomic64_inc(&sddc->stats.delta_proof_failures);
-+			goto out;
-+		}
++	if (staged)
++		memcpy(delta, zstrm->buffer, delta_len);
++	if (source->ordinary && source->key.size < PAGE_SIZE) {
++		/* The delta is now private. Reuse the stream output for the source. */
++		ret = zcomp_decompress(zstrm, workspace->ref_data, source->key.size,
++				       zstrm->buffer);
++		if (!ret)
++			source_page_hash = crystal_sddc_page_hash(zstrm->buffer);
 +	}
-+
-+	if (source->ordinary && crystal_sddc_hash_stream_page(sddc,
-+			workspace->ref_data, source->key.size, source->key.prio,
-+			workspace->proof, &source_page_hash)) {
++	zcomp_stream_put(comp);
++	if (ret) {
 +		atomic64_inc(&sddc->stats.integrity_hash_failures);
 +		goto out;
 +	}
++	if (source->ordinary && source->key.size == PAGE_SIZE)
++		source_page_hash = crystal_sddc_page_hash(workspace->ref_data);
 +	target_page_hash = crystal_target_hash(sddc, target, target_data, workspace);
 +	if (!target_page_hash)
 +		goto out;
@@ -9935,6 +9944,11 @@ new file mode 100644
 +	}
 +
 +	atomic64_inc(&sddc->stats.conversion_failures);
++	goto free_handle;
++no_gain:
++	zcomp_stream_put(comp);
++	atomic64_inc(&sddc->stats.delta_no_gain);
++	goto out;
 +free_handle:
 +	zs_free(sddc->zram->mem_pool, handle);
 +out:
@@ -10011,8 +10025,8 @@ new file mode 100644
 +	if (snap.kind != CRYSTAL_SDDC_DELTA || snap.target_size != target->size)
 +		return false;
 +	atomic64_inc(&sddc->stats.dup_tries);
-+	if (crystal_sddc_flatten(zram, index, &snap, ws->proof, &len) ||
-+	    len != target->size || memcmp(ws->proof, data, len))
++	if (crystal_sddc_flatten(zram, index, &snap, ws->wire, &len) ||
++	    len != target->size || memcmp(ws->wire, data, len))
 +		return false;
 +	atomic64_inc(&sddc->stats.dup_equal);
 +	source.ref = crystal_sddc_ref_pin(sddc, &snap.ref);
@@ -10224,7 +10238,7 @@ new file mode 100644
 +
 +	src = zs_map_object(zram->mem_pool, key.handle, ZS_MM_RO);
 +	memcpy(payload, src, key.size);
-+	workspace->target_hash = 0;
++	workspace->target_class = UINT_MAX;
 +	zs_unmap_object(zram->mem_pool, key.handle);
 +	crystal_sddc_slot_unlock(zram, index);
 +
@@ -11013,6 +11027,7 @@ new file mode 100644
 +	size_t output_size;
 +	void *ref_data;
 +	bool delta, stateless = false;
++	u64 stage;
 +	int ret = 0;
 +
 +	delta = kind == CRYSTAL_SDDC_DELTA;
@@ -11053,10 +11068,11 @@ new file mode 100644
 +		goto out;
 +	}
 +
++	stage = unlikely(READ_ONCE(sddc->zram->read_profile)) ? ktime_get_ns() : 0;
 +#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_LZ4KD)
-+	if (zstrm->backend_data && stateless) {
++	if (zcomp_staged_delta(zstrm)) {
 +		struct crystal_sddc_codec *codec = zstrm->backend_data;
-+		u64 start = unlikely(READ_ONCE(sddc->zram->read_profile)) ? ktime_get_ns() : 0;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_REF_CACHE
 +		bool hit = crystal_sddc_codec_cached(codec, ref->serial, ref->size);
 +
 +		if (!hit) {
@@ -11064,8 +11080,17 @@ new file mode 100644
 +			ret = crystal_sddc_codec_stage_key(codec, ref->serial, ref_data, ref->size);
 +			zs_unmap_object(sddc->zram->mem_pool, ref->handle);
 +		}
-+		if (start)
-+			crystal_read_record(sddc->zram, hit ? CR_CACHE_HIT : CR_CACHE_MISS, start);
++		if (stage)
++			crystal_read_record(sddc->zram, hit ? CR_CACHE_HIT : CR_CACHE_MISS, stage);
++#else
++		ref_data = zs_map_object(sddc->zram->mem_pool, ref->handle, ZS_MM_RO);
++		ret = crystal_sddc_codec_stage_ref(codec, ref_data, ref->size);
++		zs_unmap_object(sddc->zram->mem_pool, ref->handle);
++#endif
++		if (stage) {
++			crystal_read_record(sddc->zram, CR_DELTA_STAGE, stage);
++			stage = ktime_get_ns();
++		}
 +		if (!ret)
 +			ret = crystal_sddc_codec_decode_staged(codec,
 +				(const u8 *)wire + sizeof(*header),
@@ -11081,6 +11106,8 @@ new file mode 100644
 +				&restored_stream, &stream_size);
 +		zs_unmap_object(sddc->zram->mem_pool, ref->handle);
 +	}
++	if (stage)
++		crystal_read_record(sddc->zram, CR_DELTA_DECODE, stage);
 +	if (ret || !restored_stream ||
 +	    stream_size != le16_to_cpu(header->target_size)) {
 +		ret = -EIO;
@@ -11088,6 +11115,8 @@ new file mode 100644
 +	}
 +
 +	/* Consume backend-owned storage before zcomp_stream_put() below. */
++	if (stage)
++		stage = ktime_get_ns();
 +	if (!full_page || stream_size == PAGE_SIZE) {
 +		if (stream_size == PAGE_SIZE && IS_ALIGNED((unsigned long)restored_stream, PAGE_SIZE) &&
 +		    IS_ALIGNED((unsigned long)dst, PAGE_SIZE))
@@ -11095,10 +11124,14 @@ new file mode 100644
 +		else
 +			memcpy(dst, restored_stream, stream_size);
 +		output_size = stream_size;
++		if (stage)
++			crystal_read_record(sddc->zram, CR_DELTA_COPY, stage);
 +	} else {
 +		ret = stateless ? zcomp_decode_page(restored_stream, stream_size, dst) :
 +			zcomp_decompress(zstrm, restored_stream, stream_size, dst);
 +		output_size = PAGE_SIZE;
++		if (stage)
++			crystal_read_record(sddc->zram, CR_DELTA_PLAIN, stage);
 +	}
 +
 +out:
@@ -13016,7 +13049,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec.c
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,226 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <linux/err.h>
@@ -13034,7 +13067,9 @@ new file mode 100644
 +struct crystal_sddc_codec {
 +	void *encode_state;
 +	u8 *delta_window;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_REF_CACHE
 +	u64 ref_key;
++#endif
 +	u32 ref_len;
 +};
 +
@@ -13132,7 +13167,9 @@ new file mode 100644
 +	    ref_len + src_len > CRYSTAL_SDDC_WINDOW_SIZE)
 +		return -EINVAL;
 +
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_REF_CACHE
 +	codec->ref_key = 0;
++#endif
 +	codec->ref_len = 0;
 +	memcpy(codec->delta_window, ref, ref_len);
 +	current_data = codec->delta_window + ref_len;
@@ -13143,8 +13180,10 @@ new file mode 100644
 +			out_limit);
 +	if (ret < 0)
 +		return -EINVAL;
-+	if (ret > 0)
++	if (ret > 0) {
 +		*dst_len = ret;
++		codec->ref_len = ref_len;
++	}
 +
 +	return 0;
 +}
@@ -13172,8 +13211,11 @@ new file mode 100644
 +bool crystal_sddc_codec_cached(struct crystal_sddc_codec *codec, u64 key,
 +		unsigned int len)
 +{
-+	return IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_REF_CACHE) &&
-+		codec && key && codec->ref_key == key && codec->ref_len == len;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_REF_CACHE
++	return codec && key && codec->ref_key == key && codec->ref_len == len;
++#else
++	return false;
++#endif
 +}
 +
 +int crystal_sddc_codec_stage_key(struct crystal_sddc_codec *codec, u64 key,
@@ -13183,7 +13225,9 @@ new file mode 100644
 +		return -EINVAL;
 +	memcpy(codec->delta_window, ref, len);
 +	codec->ref_len = len;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_REF_CACHE
 +	codec->ref_key = key;
++#endif
 +	return 0;
 +}
 +
@@ -13292,7 +13336,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc_codec_test.c
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,309 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <kunit/test.h>
@@ -13470,6 +13514,7 @@ new file mode 100644
 +	u8 *current_data = kunit_kmalloc(test, PAGE_SIZE, GFP_KERNEL);
 +	u8 *delta = kunit_kmalloc(test, 2 * PAGE_SIZE, GFP_KERNEL);
 +	u8 *restored = kunit_kmalloc(test, PAGE_SIZE, GFP_KERNEL);
++	const void *proof;
 +	int ret;
 +
 +	KUNIT_ASSERT_NOT_NULL(test, ref);
@@ -13486,6 +13531,12 @@ new file mode 100644
 +			PAGE_SIZE - 1);
 +	KUNIT_ASSERT_EQ(test, ret, 0);
 +	KUNIT_ASSERT_LT(test, delta_len, (unsigned int)PAGE_SIZE);
++
++	ret = crystal_sddc_codec_decode_staged(ctx->codec, delta, delta_len,
++			PAGE_SIZE, &proof, &restored_len);
++	KUNIT_ASSERT_EQ(test, ret, 0);
++	KUNIT_ASSERT_EQ(test, restored_len, (unsigned int)PAGE_SIZE);
++	KUNIT_EXPECT_MEMEQ(test, proof, current_data, PAGE_SIZE);
 +
 +	ret = crystal_sddc_codec_decompress_delta(ctx->codec, delta, delta_len,
 +			ref, PAGE_SIZE, restored, &restored_len);
@@ -13599,7 +13650,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd.h b/dr
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd.h
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,257 @@
 +// SPDX-License-Identifier: BSD-3-Clause OR GPL-2.0
 +/*
 + * Copyright (c) Huawei Technologies Co., Ltd. 2022. All rights reserved.
@@ -13651,6 +13702,7 @@ new file mode 100644
 +  functions to work correctly.
 + */
 +unsigned crystal_lz4kd_encode_state_bytes_min(void);
++unsigned crystal_lz4kd_plain_state_bytes(void);
 +
 +/*
 +  lz4kd_encode() encodes/compresses one input buffer at *in, places
@@ -14133,7 +14185,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/lz4kd/lz4kd_encode.c
-@@ -0,0 +1,504 @@
+@@ -0,0 +1,511 @@
 +// SPDX-License-Identifier: BSD-3-Clause OR GPL-2.0
 +/*
 + * Copyright (c) Huawei Technologies Co., Ltd. 2022. All rights reserved.
@@ -14155,6 +14207,11 @@ new file mode 100644
 +	HT_LOG2 = 12, /* ==11 #3 max drop in CR */
 +	STEP_LOG2 = 5 /* ==3 #2 avg drop in CR */
 +};
++
++unsigned crystal_lz4kd_plain_state_bytes(void)
++{
++	return (1U << HT_LOG2) * sizeof(uint16_t);
++}
 +
 +unsigned crystal_lz4kd_encode_state_bytes_min(void)
 +{
@@ -14631,7 +14688,9 @@ new file mode 100644
 +		return LZ4K_STATUS_FAILED;
 +	m_set(state, 0, 1U << (HT_LOG2 + 1));
 +	*out = 0;
-+	if (paired)
++	if (paired && !sample)
++		ret = encode_any(state, in, in + 4096, out, out + limit, &simd, true, NULL);
++	else if (paired)
 +		ret = encode_any(state, in, in + 4096, out, out + limit, &simd, true, sample);
 +	else
 +		ret = encode_any(state, in, in + 4096, out, out + 4096, &simd, false, sample);
@@ -16056,7 +16115,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zcomp.c b/drivers/cryst
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zcomp.c
-@@ -0,0 +1,535 @@
+@@ -0,0 +1,544 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +/*
 + * Copyright (C) 2014 Sergey Senozhatsky.
@@ -16228,7 +16287,7 @@ new file mode 100644
 +	void *state;
 +
 +	(void)name;
-+	state = kvzalloc(crystal_lz4kd_encode_state_bytes_min(), GFP_KERNEL);
++	state = kvzalloc(crystal_lz4kd_plain_state_bytes(), GFP_KERNEL);
 +	if (!state)
 +		return -ENOMEM;
 +	zstrm->backend_data = state;
@@ -16455,6 +16514,15 @@ new file mode 100644
 +	return zstrm->ops->decompress(zstrm, src, src_len, dst, &dst_len);
 +}
 +
++bool zcomp_staged_delta(const struct zcomp_strm *stream)
++{
++#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_LZ4KD)
++	return stream->ops == &lz4kds_backend_ops && stream->backend_data;
++#else
++	return false;
++#endif
++}
++
 +bool zcomp_supports_delta(const struct zcomp *comp)
 +{
 +	return comp && comp->ops && comp->ops->compress_delta &&
@@ -16596,7 +16664,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zcomp.h b/drivers/cryst
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zcomp.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,95 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/*
 + * Copyright (C) 2014 Sergey Senozhatsky.
@@ -16679,6 +16747,7 @@ new file mode 100644
 +int zcomp_decompress(struct zcomp_strm *zstrm,
 +		const void *src, unsigned int src_len, void *dst);
 +
++bool zcomp_staged_delta(const struct zcomp_strm *stream);
 +bool zcomp_supports_delta(const struct zcomp *comp);
 +int zcomp_compress_delta(struct zcomp_strm *zstrm, const void *ref,
 +		unsigned int ref_len, const void *src, unsigned int src_len,
@@ -23014,7 +23083,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c b/drivers/cr
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
-@@ -0,0 +1,6995 @@
+@@ -0,0 +1,7001 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -23754,7 +23823,6 @@ new file mode 100644
 +{
 +	return bvec->bv_len != PAGE_SIZE;
 +}
-+#define ZRAM_PARTIAL_IO		1
 +#else
 +static inline bool is_partial_io(struct bio_vec *bvec)
 +{
@@ -29484,7 +29552,8 @@ new file mode 100644
 +}
 +
 +/* Take a logical baseline instead of zeroing live remote CPU counters. */
-+static void crystal_totals(struct zram *zram, struct crystal_direct_stats *sum)
++static void crystal_totals(struct zram *zram, struct crystal_direct_stats *sum,
++			   bool direct, bool profile)
 +{
 +	int cpu, i;
 +
@@ -29492,13 +29561,19 @@ new file mode 100644
 +	for_each_possible_cpu(cpu) {
 +		struct crystal_direct_stats *st = per_cpu_ptr(zram->direct_stats, cpu);
 +
-+		for (i = 0; i < 2; i++)
-+			sum->ok[i] += READ_ONCE(st->ok[i]);
++		if (direct) {
++			for (i = 0; i < 2; i++)
++				sum->ok[i] += READ_ONCE(st->ok[i]);
++			for (i = 0; i < CR_FAST; i++)
++				sum->metric[i] += READ_ONCE(st->metric[i]);
++		}
++		if (!profile)
++			continue;
 +		for (i = 0; i < CR_READ_STAGES; i++) {
 +			sum->count[i] += READ_ONCE(st->count[i]);
 +			sum->ns[i] += READ_ONCE(st->ns[i]);
 +		}
-+		for (i = 0; i < CR_METRICS; i++)
++		for (i = CR_FAST; i < CR_METRICS; i++)
 +			sum->metric[i] += READ_ONCE(st->metric[i]);
 +	}
 +}
@@ -29513,20 +29588,21 @@ new file mode 100644
 +		"memcg_transfer", "write_total", "write_prepare", "free_memcg",
 +		"free_slot", "free_zs", "free_ref", "ref_cache_hit", "ref_cache_miss",
 +		"prep_same", "prep_stream", "prep_encode", "prep_alloc",
-+		"prep_reclaim", "prep_copy", "prep_raw", "prep_put"
++		"prep_reclaim", "prep_copy", "prep_raw", "prep_put",
++		"delta_stage", "delta_decode", "delta_copy", "delta_plain", "delta_proof"
 +	};
 +	struct crystal_direct_stats sum;
 +	struct crystal_direct_stats *base = &zram->baseline;
 +	static const char * const metrics[] = {
 +		"encode_fast", "encode_full", "encode_no_gain", "encode_candidates",
-+		"encode_matches", "encode_output_bytes", "hash_reuse_count", "hash_compute_count"
++		"encode_matches", "encode_output_bytes", "hash_compute_count"
 +	};
 +	int n, i;
 +
 +	BUILD_BUG_ON(ARRAY_SIZE(names) != CR_READ_STAGES);
 +	BUILD_BUG_ON(ARRAY_SIZE(metrics) != CR_METRICS - CR_FAST);
 +	mutex_lock(&zram->profile_lock);
-+	crystal_totals(zram, &sum);
++	crystal_totals(zram, &sum, false, true);
 +
 +	n = sysfs_emit(buf, "enabled: %u\n", READ_ONCE(zram->read_profile));
 +	for (i = 0; i < ARRAY_SIZE(names); i++)
@@ -29548,7 +29624,7 @@ new file mode 100644
 +
 +	if (sysfs_streq(buf, "reset")) {
 +		mutex_lock(&zram->profile_lock);
-+		crystal_totals(zram, &zram->baseline);
++		crystal_totals(zram, &zram->baseline, true, true);
 +		mutex_unlock(&zram->profile_lock);
 +		return len;
 +	}
@@ -29604,7 +29680,7 @@ new file mode 100644
 +	int i;
 +
 +	mutex_lock(&zram->profile_lock);
-+	crystal_totals(zram, &sum);
++	crystal_totals(zram, &sum, true, false);
 +	for (i = 0; i < 2; i++)
 +		sum.ok[i] -= zram->baseline.ok[i];
 +	for (i = 0; i < CR_FAST; i++)
@@ -29702,8 +29778,7 @@ new file mode 100644
 +
 +	init_rwsem(&zram->init_lock);
 +	mutex_init(&zram->profile_lock);
-+	zram->fast_encode = IS_ENABLED(CONFIG_CPU_LITTLE_ENDIAN) ||
-+		!IS_ENABLED(CONFIG_CPU_BIG_ENDIAN);
++	zram->fast_encode = !IS_ENABLED(CONFIG_CPU_BIG_ENDIAN);
 +	mutex_init(&zram->sddc_lifecycle_lock);
 +	spin_lock_init(&zram->sddc_lock);
 +	spin_lock_init(&zram->ref_lock);
@@ -30014,7 +30089,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.h b/drivers/cr
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.h
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,377 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -30068,8 +30143,7 @@ new file mode 100644
 +#define SECTORS_PER_PAGE	(1 << SECTORS_PER_PAGE_SHIFT)
 +#define ZRAM_LOGICAL_BLOCK_SHIFT 12
 +#define ZRAM_LOGICAL_BLOCK_SIZE	(1 << ZRAM_LOGICAL_BLOCK_SHIFT)
-+#define ZRAM_SECTOR_PER_LOGICAL_BLOCK	\
-+	(1 << (ZRAM_LOGICAL_BLOCK_SHIFT - SECTOR_SHIFT))
++
 +
 +
 +/*
@@ -30257,14 +30331,16 @@ new file mode 100644
 +	CR_WRITE_TOTAL, CR_WRITE_PREPARE, CR_FREE_MEMCG, CR_FREE_SLOT,
 +	CR_FREE_ZS, CR_FREE_REF, CR_CACHE_HIT, CR_CACHE_MISS,
 +	CR_PREP_SAME, CR_PREP_STREAM, CR_PREP_ENCODE, CR_PREP_ALLOC,
-+	CR_PREP_RECLAIM, CR_PREP_COPY, CR_PREP_RAW, CR_PREP_PUT, CR_READ_STAGES
++	CR_PREP_RECLAIM, CR_PREP_COPY, CR_PREP_RAW, CR_PREP_PUT,
++	CR_DELTA_STAGE, CR_DELTA_DECODE, CR_DELTA_COPY, CR_DELTA_PLAIN,
++	CR_DELTA_PROOF, CR_READ_STAGES
 +};
 +
 +enum crystal_metric {
 +	CR_INVALID, CR_FAIL_READ, CR_FAIL_WRITE, CR_RETRY, CR_WB_BUSY,
 +	CR_CACHE_RETRY, CR_PIN_RETRY, CR_SNAPSHOT_RETRY, CR_SDDC_RETRY,
 +	CR_FAST, CR_FULL, CR_NO_GAIN, CR_CANDIDATES, CR_MATCHES, CR_BYTES,
-+	CR_HASH_REUSE, CR_HASH_COMPUTE, CR_METRICS
++	CR_HASH_COMPUTE, CR_METRICS
 +};
 +
 +struct crystal_direct_stats {

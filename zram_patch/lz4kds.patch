@@ -1,4 +1,4 @@
-Subject: [PATCH R7] zram: bound Pair read windows and reuse SDDC candidate state
+Subject: [PATCH R8] zram: bound Pair writeback and coordinate cache reclaim
 
 diff --git a/drivers/Kconfig b/drivers/Kconfig
 --- a/drivers/Kconfig
@@ -16749,7 +16749,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
-@@ -0,0 +1,5160 @@
+@@ -0,0 +1,5329 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Zsmalloc-inspired volatile backing storage for Crystal zram writeback.
@@ -16963,7 +16963,12 @@ new file mode 100644
 +	atomic64_t flush_single, flush_whole, page_evictions;
 +	atomic64_t flush_batches, flush_batch_bios, flush_sync_fallbacks;
 +	atomic64_t flush_failed_pairs, flush_merged_pairs, flush_batch_pages;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +	atomic64_t last_object_moves, last_object_dirty_moves;
++#endif
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
++	atomic64_t probe_cold_pages;
++#endif
 +	struct zms_block *gather_pair;
 +	u8 gather_page;
 +	unsigned long slow_until;
@@ -16978,6 +16983,12 @@ new file mode 100644
 +	atomic64_t pool_reads;
 +
 +	u32 cache_mb, gc_budget, gc_free, gc_src, reserve;
++	u32 demand_rt;
++	unsigned long hole_blocks, hole_units;
++	atomic64_t near_full_events, hole_failures, nospc_holes;
++	struct workqueue_struct *flush_wq;
++	atomic64_t worker_runs, worker_pages, worker_bios, worker_errors;
++	atomic64_t reclaim_assists, assist_pages;
 +	atomic64_t batch_calls;
 +	atomic64_t batch_items;
 +	atomic64_t batch_pairs;
@@ -17032,7 +17043,10 @@ new file mode 100644
 +	atomic_long_t read_merge_failures;
 +	atomic_long_t load_resident_hits;
 +	atomic_long_t cache_misses, disk_read_objects;
-+	atomic64_t sibling_reused_pages, window_calls, window_fallbacks, window_items;
++	atomic64_t sibling_reused_pages;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
++	atomic64_t window_calls, window_fallbacks, window_items;
++#endif
 +	atomic_long_t store_batch_calls;
 +	atomic_long_t store_batch_items;
 +	atomic_long_t store_batch_resident_reuses;
@@ -17711,6 +17725,17 @@ new file mode 100644
 +	}
 +}
 +
++static bool zms_nearly_full(struct zms *zms)
++{
++	u64 capacity = (zms->nr_blocks - ZMS_BLOCK_RESERVED) / 2;
++	u64 used = atomic_long_read(&zms->live_pairs);
++
++	return ZMS_PAIR && used * 100 >= capacity * (100 - READ_ONCE(zms->reserve));
++}
++bool zms_dirty_pages_pending(struct zms *zms)
++{
++	return zms_dirty_pages(zms) || zms_nearly_full(zms);
++}
 +unsigned int zms_pair_limit(struct zms *zms, unsigned int limit)
 +{
 +	unsigned long free;
@@ -17722,6 +17747,10 @@ new file mode 100644
 +	free = (zms->nr_blocks - ZMS_BLOCK_RESERVED) / 2 - atomic_long_read(&zms->live_pairs);
 +	holes = !bitmap_empty(zms->rooms, ZP_BINS);
 +	mutex_unlock(&zms->classes[0].lock);
++	if (zms_nearly_full(zms)) {
++		atomic64_inc(&zms->near_full_events);
++		limit = min(limit, ZP_FLUSH_MAX);
++	}
 +	if (free)
 +		return min_t(unsigned long, free, limit);
 +	return holes || READ_ONCE(zms->pending_count) ? 1 : 0;
@@ -17730,9 +17759,18 @@ new file mode 100644
 +ssize_t zms_policy_stats(struct zms *zms, char *buf)
 +{
 +	u64 bytes, pairs, chunks, bitmap_bytes, meta;
++	u64 holes, attempts, success;
++	unsigned long blocks;
 +
 +	if (!zms || !ZMS_PAIR)
 +		return -ENODEV;
++	mutex_lock(&zms->classes[0].lock);
++	holes = (u64)zms->hole_units * ZP_UNIT;
++	blocks = zms->hole_blocks;
++	attempts = atomic64_read(&zms->hole_failures);
++	success = atomic64_read(&zms->store_hole_items) + atomic64_read(&zms->store_refill_items);
++	attempts += success;
++	mutex_unlock(&zms->classes[0].lock);
 +	pairs = atomic_long_read(&zms->live_pairs);
 +	chunks = atomic_long_read(&zms->allocated_chunks);
 +	bytes = pairs * 2 * PAGE_SIZE;
@@ -17742,6 +17780,11 @@ new file mode 100644
 +		zms->nr_blocks / 2 * sizeof(*zms->directory) + BITS_TO_LONGS(zms->nr_blocks) * sizeof(unsigned long) +
 +		pairs * (sizeof(struct zms_block) + 2 * sizeof(zp_disk_t)) + atomic64_read(&zms->reverse_bytes);
 +	return sysfs_emit(buf,
++		"zms_nearly_full: %u\nnear_full_events: %lld\nzms_wb_nospc_holes: %lld\n"
++		"hole_blocks: %lu\nhole_bytes: %llu\nhole_pages: %llu\n"
++		"hole_reuse_attempts: %llu\nhole_reuse_success: %llu\nhole_reuse_failures: %llu\n"
++		"flush_worker_runs: %lld\nflush_worker_pages: %lld\nflush_worker_bios: %lld\n"
++		"flush_worker_errors: %lld\nreclaim_assists: %lld\nassist_pages: %lld\n"
 +		"read_ewma_us: %lld\nread_cost: %u\npage_evictions: %lld\n"
 +		"flush_single: %lld\nflush_whole: %lld\n"
 +		"allocated_handle_chunks: %ld\nhandle_hwm: %lu\nhandle_table_bytes: %llu\n"
@@ -17767,8 +17810,17 @@ new file mode 100644
 +		"flush_sync_fallbacks: %lld\nflush_failed_pairs: %lld\n"
 +		"flush_merged_pairs: %lld\nflush_batch_pages: %lld\n"
 +		"sibling_reused_pages: %lld\n"
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +		"batch_window_calls: %lld\nbatch_window_items: %lld\nbatch_window_fallbacks: %lld\n"
-+		"last_object_moves: %lld\nlast_object_dirty_moves: %lld\n",
++		"probe_cold_pages: %lld\nlast_object_moves: %lld\nlast_object_dirty_moves: %lld\n"
++#endif
++		"demand_rt: %u\n",
++		zms_nearly_full(zms), atomic64_read(&zms->near_full_events),
++		atomic64_read(&zms->nospc_holes), blocks, holes, holes >> PAGE_SHIFT,
++		attempts, success, attempts - success,
++		atomic64_read(&zms->worker_runs), atomic64_read(&zms->worker_pages),
++		atomic64_read(&zms->worker_bios), atomic64_read(&zms->worker_errors),
++		atomic64_read(&zms->reclaim_assists), atomic64_read(&zms->assist_pages),
 +		atomic64_read(&zms->read_ewma_us), zms_read_cost(zms),
 +		atomic64_read(&zms->page_evictions), atomic64_read(&zms->flush_single),
 +		atomic64_read(&zms->flush_whole),
@@ -17796,11 +17848,27 @@ new file mode 100644
 +		atomic64_read(&zms->flush_batches), atomic64_read(&zms->flush_batch_bios),
 +		atomic64_read(&zms->flush_sync_fallbacks), atomic64_read(&zms->flush_failed_pairs),
 +		atomic64_read(&zms->flush_merged_pairs), atomic64_read(&zms->flush_batch_pages),
-+		atomic64_read(&zms->sibling_reused_pages), atomic64_read(&zms->window_calls),
-+		atomic64_read(&zms->window_items), atomic64_read(&zms->window_fallbacks),
-+		atomic64_read(&zms->last_object_moves), atomic64_read(&zms->last_object_dirty_moves));
++		atomic64_read(&zms->sibling_reused_pages),
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
++		atomic64_read(&zms->window_calls), atomic64_read(&zms->window_items),
++		atomic64_read(&zms->window_fallbacks), atomic64_read(&zms->probe_cold_pages),
++		atomic64_read(&zms->last_object_moves),
++		atomic64_read(&zms->last_object_dirty_moves),
++#endif
++		READ_ONCE(zms->demand_rt));
 +}
 +
++unsigned int zms_window_policy(struct zms *zms, bool sequential)
++{
++	unsigned int mode = READ_ONCE(zms->demand_rt);
++	unsigned int cost = zms_read_cost(zms);
++
++	if (!ZMS_PAIR)
++		return 1;
++	if (!mode || cost == 2 || !READ_ONCE(zms->cache_mb))
++		return 0;
++	return mode == 2 && sequential && !cost ? 2 : 1;
++}
 +unsigned int zms_read_cost(struct zms *zms)
 +{
 +	u64 us;
@@ -18178,6 +18246,10 @@ new file mode 100644
 +
 +	if (zms->open[key] == b)
 +		zms->open[key] = NULL;
++	if (b->room) {
++		zms->hole_blocks--;
++		zms->hole_units -= b->room + b->fragmented;
++	}
 +	atomic64_sub(b->fragmented, &zms->fragmented_units);
 +	b->fragmented = 0;
 +	if (!b->room)
@@ -18210,6 +18282,8 @@ new file mode 100644
 +	b->fragmented = b->slots - b->occupied - room;
 +	atomic64_add(b->fragmented, &zms->fragmented_units);
 +	b->room = room;
++	zms->hole_blocks++;
++	zms->hole_units += room + b->fragmented;
 +	b->next = zms->bins[room];
 +	if (b->next)
 +		zms->directory[b->next >> 1]->prev = b->blocks[0];
@@ -18376,11 +18450,11 @@ new file mode 100644
 +static struct zms_block *zp_local(struct zms *zms, unsigned int units, bool pressure)
 +{
 +	struct zms_block *b;
-+	unsigned int bin, budget = 32;
++	unsigned int bin, budget = pressure ? 64 : 32;
 +
 +	for_each_set_bit(bin, zms->rooms, units) {
 +		zp_for_room(b, zms, bin) {
-+			if (!pressure && !budget--)
++			if (!budget--)
 +				return NULL;
 +			if (b->slots - b->occupied < units || (!pressure && !b->dirty))
 +				continue;
@@ -18434,9 +18508,7 @@ new file mode 100644
 +			zms_block_unfreeze(zms, local);
 +		}
 +	}
-+	if (best && !best->dirty && !zms_block_data_load(best) &&
-+	    zms_stat_read_positive(zms, ZMS_STAT_USED_BLOCKS) * 100ULL <
-+	    zms->nr_blocks * (100ULL - READ_ONCE(zms->reserve))) {
++	if (best && !best->dirty && !zms_block_data_load(best) && !zms_nearly_full(zms)) {
 +		atomic64_inc(&zms->reserve_skips);
 +		return NULL;
 +	}
@@ -18514,6 +18586,21 @@ new file mode 100644
 +	sc->nr_scanned = scanned;
 +	atomic64_add(reclaimed, &zms->shrinker_reclaimed_pages);
 +	return scanned ? reclaimed : SHRINK_STOP;
++}
++
++unsigned long zms_reclaim_clean(struct zms *zms, unsigned long pages)
++{
++	struct shrink_control sc = { .nr_to_scan = min(pages, 64UL) };
++	unsigned long freed;
++
++	if (!ZMS_PAIR || !zms || !zms->shrink || !READ_ONCE(zms->cached))
++		return 0;
++	atomic64_inc(&zms->reclaim_assists);
++	freed = zp_shrink_scan(zms->shrink, &sc);
++	if (freed == SHRINK_STOP)
++		return 0;
++	atomic64_add(freed, &zms->assist_pages);
++	return freed;
 +}
 +
 +static void zp_cache(struct zms *zms, struct zms_block *b)
@@ -18721,13 +18808,15 @@ new file mode 100644
 +}
 +
 +static int zp_flush_dirty(struct zms *zms, struct zms_class *class,
-+			  unsigned long target, gfp_t gfp, struct zms_io *io)
++			  unsigned long target, gfp_t gfp, struct zms_io *io, bool bounded)
 +{
 +	struct zms_block *blocks[ZP_FLUSH_MAX];
 +	struct zms_run_io runs[ZP_FLUSH_MAX];
 +	unsigned int left = zms->nr_dirty;
 +	bool busy = false;
 +
++	if (bounded)
++		left = min(left, 64U);
 +	while (left && zms_dirty_pages(zms) > target) {
 +		unsigned int i, nr = 0, scan = min(left, zms->nr_dirty);
 +		u32 id = zms->dirty_first;
@@ -18775,6 +18864,8 @@ new file mode 100644
 +		}
 +		if (ret)
 +			return ret;
++		if (bounded)
++			break;
 +	}
 +	return (!target || busy) && zms_dirty_pages(zms) > target ? -EAGAIN : 0;
 +}
@@ -18787,7 +18878,7 @@ new file mode 100644
 +	enum zms_fullness fullness;
 +
 +	if (ZMS_PAIR)
-+		return zp_flush_dirty(zms, class, target_pages, gfp, io);
++		return zp_flush_dirty(zms, class, target_pages, gfp, io, false);
 +
 +restart:
 +	saw_pinned = false;
@@ -19529,19 +19620,32 @@ new file mode 100644
 +			return block;
 +	}
 +
++	if (ZMS_PAIR && zms_nearly_full(zms) &&
++	    atomic64_read(&zms->fragmented_units)) {
++		block = zp_local(zms, units, true);
++		if (block)
++			return block;
++	}
 +	block = zms_alloc_block_locked(zms, class, gfp);
 +	if (!block && ZMS_PAIR) {
-+		unsigned int bin = units;
++		unsigned int bin = units, budget = 64;
 +
++		if (zms->hole_blocks)
++			atomic64_inc(&zms->nospc_holes);
 +		for_each_set_bit_from(bin, zms->rooms, ZP_BINS) {
 +			zp_for_room(block, zms, bin) {
++				if (!budget--)
++					goto local_repack;
 +				if (zms_block_freeze(block)) {
 +					atomic64_inc(&zms->nospc_reuses);
 +					return block;
 +				}
 +			}
 +		}
++local_repack:
 +		block = zp_local(zms, units, true);
++		if (!block && zms->hole_blocks)
++			atomic64_inc(&zms->hole_failures);
 +		if (block)
 +			atomic64_inc(&zms->nospc_reuses);
 +		return block;
@@ -19709,9 +19813,11 @@ new file mode 100644
 +	zp_set(src, pos, 0);
 +	src->occupied -= units;
 +	src->used--;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +	atomic64_inc(&zms->last_object_moves);
 +	if (dirty)
 +		atomic64_inc(&zms->last_object_dirty_moves);
++#endif
 +out:
 +	zms_block_unfreeze(zms, dst);
 +}
@@ -20211,7 +20317,7 @@ new file mode 100644
 +	if (zms_dirty_pages(zms) <= zms->dirty_high_pages)
 +		return;
 +
-+	queue_delayed_work(system_unbound_wq, &zms->flush_work,
++	queue_delayed_work(zms->flush_wq, &zms->flush_work,
 +			   msecs_to_jiffies(ZMS_DIRTY_FLUSH_DELAY_MS));
 +}
 +
@@ -20225,12 +20331,32 @@ new file mode 100644
 +	if (!READ_ONCE(zms->ready) || READ_ONCE(zms->destroying))
 +		return;
 +
-+	ret = zms_flush_to(zms, zms->dirty_low_pages, GFP_NOIO, &io);
-+	if ((ret == -EAGAIN || (!ret &&
-+	     zms_dirty_pages(zms) > zms->dirty_low_pages)) &&
++	atomic64_inc(&zms->worker_runs);
++	if (ZMS_PAIR) {
++		struct zms_class *class = &zms->classes[0];
++
++		zms_io_clear(&io);
++		mutex_lock(&class->lock);
++		ret = zp_flush_dirty(zms, class, 0, GFP_NOIO, &io, true);
++		mutex_unlock(&class->lock);
++	} else {
++		ret = zms_flush_to(zms, zms->dirty_low_pages, GFP_NOIO, &io);
++	}
++	atomic64_add(io.write_submitted, &zms->worker_pages);
++	atomic64_add(io.write_ios, &zms->worker_bios);
++	if (ret && ret != -EAGAIN)
++		atomic64_inc(&zms->worker_errors);
++	if ((ret == -EAGAIN || (!ret && zms_dirty_pages(zms) >
++	     (ZMS_PAIR ? 0 : zms->dirty_low_pages))) &&
 +	    !READ_ONCE(zms->destroying))
-+		queue_delayed_work(system_unbound_wq, &zms->flush_work,
++		queue_delayed_work(zms->flush_wq, &zms->flush_work,
 +				   msecs_to_jiffies(ZMS_DIRTY_FLUSH_DELAY_MS));
++}
++
++void zms_schedule_drain(struct zms *zms)
++{
++	if (READ_ONCE(zms->ready) && !READ_ONCE(zms->destroying))
++		queue_delayed_work(zms->flush_wq, &zms->flush_work, 0);
 +}
 +
 +#define ZP_BATCH 32
@@ -20331,6 +20457,7 @@ new file mode 100644
 +	zms->gc_free = ZP_GC_FREE_PCT;
 +	zms->gc_src = ZP_GC_SOURCE_PCT;
 +	zms->reserve = 12;
++	zms->demand_rt = 1;
 +	zms->bdev = bdev;
 +	zms->nr_blocks = nr_blocks;
 +	zms->nr_handles = nr_handles;
@@ -20413,6 +20540,10 @@ new file mode 100644
 +		zms->shrink->scan_objects = zp_shrink_scan;
 +		shrinker_register(zms->shrink);
 +	}
++	zms->flush_wq = alloc_workqueue("zms-flush-%u:%u", WQ_UNBOUND | WQ_MEM_RECLAIM,
++				       1, MAJOR(bdev->bd_dev), MINOR(bdev->bd_dev));
++	if (!zms->flush_wq)
++		goto err;
 +	zms->ready = true;
 +	return zms;
 +
@@ -20508,6 +20639,8 @@ new file mode 100644
 +	if (zms->shrink)
 +		shrinker_free(zms->shrink);
 +	cancel_delayed_work_sync(&zms->flush_work);
++	if (zms->flush_wq)
++		destroy_workqueue(zms->flush_wq);
 +	if (READ_ONCE(zms->ready))
 +		zms_flush_to(zms, 0, GFP_NOIO, &io);
 +	cancel_work_sync(&zms->free_work);
@@ -20567,6 +20700,9 @@ new file mode 100644
 +		max = 50;
 +	} else if (!strcmp(key, "zms_pair_fill_reserve_pct")) {
 +		field = &zms->reserve;
++	} else if (!strcmp(key, "zms_pair_demand_rt")) {
++		field = &zms->demand_rt;
++		max = 2;
 +	} else {
 +		return -EINVAL;
 +	}
@@ -21558,8 +21694,10 @@ new file mode 100644
 +	zms_io_clear(io);
 +	if (!ZMS_PAIR)
 +		return zms_load_batch(zms, items, nr, GFP_NOIO, io);
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +	atomic64_inc(&zms->window_calls);
-+	if (nr != 2 || zms_read_cost(zms))
++#endif
++	if (nr != 2 || zms_window_policy(zms, true) != 2)
 +		goto out;
 +	for (i = 0; i < nr; i++) {
 +		if (zms_get_handle_ref(zms, items[i].handle, &pins[i]))
@@ -21570,16 +21708,22 @@ new file mode 100644
 +		    !READ_ONCE(pins[i].block->valid_mask))
 +			goto out;
 +	}
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +	atomic64_add(nr, &zms->window_items);
++#endif
 +	ret = zp_batch(zms, items, nr, GFP_NOIO, io) ? 0 : -EAGAIN;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +	if (!ret && (items[0].ret || items[1].ret))
 +		atomic64_inc(&zms->window_fallbacks);
++#endif
 +out:
 +	for (i = 0; i < ARRAY_SIZE(pins); i++)
 +		if (pins[i].valid)
 +			zms_block_ref_put(zms, pins[i].block);
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +	if (ret)
 +		atomic64_inc(&zms->window_fallbacks);
++#endif
 +	return ret;
 +}
 +int zms_peek_ref_neighbors(struct zms *zms,
@@ -21777,6 +21921,31 @@ new file mode 100644
 +
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++void zms_probe_cold(struct zms *zms, unsigned long token)
++{
++	unsigned long id = zp_id(token), flags;
++	struct zms_handle_entry *e;
++	struct zms_block *b = NULL;
++
++	if (!ZMS_PAIR || !id || id > zms->nr_handles)
++		return;
++	mutex_lock(&zms->classes[0].lock);
++	spin_lock_irqsave(zms_handle_lock(zms, id), flags);
++	e = zp_entry(zms, id);
++	if (zp_matches(e, token) && zms_handle_active(zms, e)) {
++		b = ZBLOCK(zms, e);
++		if (b->dirty || b->reading || !b->res || !zms_block_freeze(b))
++			b = NULL;
++	}
++	spin_unlock_irqrestore(zms_handle_lock(zms, id), flags);
++	if (b) {
++		atomic64_add(zp_pages(b), &zms->probe_cold_pages);
++		zp_uncache(zms, b);
++		zms_block_data_clear(zms, b);
++		zms_block_unfreeze(zms, b);
++	}
++	mutex_unlock(&zms->classes[0].lock);
++}
 +/* Exercise allocated ZMS objects only. Never address a physical sector directly. */
 +int zms_pair_probe(struct zms *zms, bool fragmented, bool mixed)
 +{
@@ -21914,7 +22083,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.h b/drivers/crystal
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.h
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,225 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef _CRYSTAL_HYBRIDSWAP_ZMS_H_
 +#define _CRYSTAL_HYBRIDSWAP_ZMS_H_
@@ -22101,6 +22270,11 @@ new file mode 100644
 +void zms_destroy(struct zms *zms);
 +int zms_tune(struct zms *zms, const char *key, unsigned int *val, bool write);
 +unsigned int zms_pair_limit(struct zms *zms, unsigned int limit);
++void zms_schedule_drain(struct zms *zms);
++unsigned int zms_window_policy(struct zms *zms, bool sequential);
++unsigned long zms_reclaim_clean(struct zms *zms, unsigned long pages);
++bool zms_dirty_pages_pending(struct zms *zms);
++void zms_probe_cold(struct zms *zms, unsigned long token);
 +ssize_t zms_policy_stats(struct zms *zms, char *buf);
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +int zms_pair_probe(struct zms *zms, bool fragmented, bool mixed);
@@ -23121,7 +23295,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c b/drivers/cr
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
-@@ -0,0 +1,7062 @@
+@@ -0,0 +1,7126 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -24707,6 +24881,7 @@ new file mode 100644
 +#define IDLE_WRITEBACK			(1<<1)
 +#define INCOMPRESSIBLE_WRITEBACK	(1<<2)
 +#define HYBRIDSWAP_NORMAL_WRITEBACK	(1<<3)
++#define ZRAM_DIAG_WB BIT(4)
 +#define ZRAM_WB_BATCH_MAX		32
 +#define ZRAM_ZMS_WB_MIN_FREE_BLOCKS \
 +	(ZRAM_WB_BATCH_MAX * ZMS_MAX_PAGES_PER_ZSPAGE)
@@ -24800,14 +24975,10 @@ new file mode 100644
 +		}
 +	}
 +	if (ZMS_PAIR) {
-+		if (!stats.pending_free && !zms_gc_pressure(zram->zms)) {
-+			if (delay && stats.dirty_blocks) {
-+				ret = zms_flush_all(zram->zms, GFP_NOIO, &io);
-+				zram_record_zms_io(zram, 0, &io);
-+				return ret;
-+			}
++		if (delay && stats.dirty_blocks)
++			zms_schedule_drain(zram->zms);
++		if (!stats.pending_free && !zms_gc_pressure(zram->zms))
 +			return 0;
-+		}
 +	} else if (!zram_zms_gc_should_run(&stats)) {
 +		return 0;
 +	}
@@ -25272,6 +25443,20 @@ new file mode 100644
 +		goto release_init_lock;
 +	}
 +
++#if defined(CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS) && defined(CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND)
++	if (mode == ZRAM_DIAG_WB) {
++		if (!ZMS_PAIR || !zram->auto_bound || !crystal_hybridswap_core_enabled() ||
++		    !crystal_hybridswap_enabled() || zms_dirty_pages_pending(zram->zms)) {
++			ret = -EBUSY;
++			goto release_init_lock;
++		}
++		if (READ_ONCE(zram->wb_limit_enable) ||
++		    crystal_hybridswap_quota_remaining_pages(true, false) < 64) {
++			ret = -EDQUOT;
++			goto release_init_lock;
++		}
++	}
++#endif
 +	device_pages = zram_pages_snapshot(zram);
 +	if (!nr_pages)
 +		nr_pages = device_pages;
@@ -25671,6 +25856,25 @@ new file mode 100644
 +release_items:
 +	kfree(items);
 +release_init_lock:
++#if defined(CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS) && defined(CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND)
++	if (mode == ZRAM_DIAG_WB && written) {
++		zms_schedule_drain(zram->zms);
++		for (i = 0; i < 50 && zms_dirty_pages_pending(zram->zms); i++)
++			schedule_timeout_uninterruptible(1);
++		for (i = 0; i < 32; i++) {
++			u32 slot = scan_start + i;
++			unsigned long token = 0;
++
++			zram_slot_lock(zram, slot);
++			if (zram_test_flag(zram, slot, ZRAM_WB) &&
++			    !zram_test_flag(zram, slot, ZRAM_UNDER_WB))
++				token = zram_get_element(zram, slot);
++			zram_slot_unlock(zram, slot);
++			if (token)
++				zms_probe_cold(zram->zms, token);
++		}
++	}
++#endif
 +	if (auto_normal && scanned)
 +		atomic64_add(scanned, &zram->stats.auto_wb_scan_pages);
 +	if (cursor_active && scanned)
@@ -26100,6 +26304,23 @@ new file mode 100644
 +	return stats->matched_pages ? 0 : -ENODATA;
 +}
 +
++#if defined(CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS) && defined(CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND)
++static ssize_t zms_probe_range_store(struct device *dev, struct device_attribute *attr,
++				     const char *buf, size_t len)
++{
++	struct zram *zram = dev_to_zram(dev);
++	unsigned int start;
++	int ret;
++
++	if (!capable(CAP_SYS_ADMIN))
++		return -EPERM;
++	if (kstrtouint(buf, 10, &start) || !start)
++		return -EINVAL;
++	ret = zram_writeback_pages(zram, ZRAM_DIAG_WB, start, 32, 32, 0, false, NULL);
++	return ret < 0 ? ret : len;
++}
++static DEVICE_ATTR_WO(zms_probe_range);
++#endif
 +static ssize_t writeback_store(struct device *dev,
 +			       struct device_attribute *attr,
 +			       const char *buf, size_t len)
@@ -26608,6 +26829,9 @@ new file mode 100644
 +		return -EINVAL;
 +	}
 +
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
++	zms_reclaim_clean(zram->zms, 64);
++#endif
 +	zs_compact(zram->mem_pool);
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK
 +	if (zram->zms && !crystal_hybridswap_system_sleeping()) {
@@ -27182,6 +27406,7 @@ new file mode 100644
 +static DEVICE_ATTR(zms_pair_gc_free_pct, 0644, zp_show, zp_store);
 +static DEVICE_ATTR(zms_pair_gc_src_max_pct, 0644, zp_show, zp_store);
 +static DEVICE_ATTR(zms_pair_fill_reserve_pct, 0644, zp_show, zp_store);
++static DEVICE_ATTR(zms_pair_demand_rt, 0644, zp_show, zp_store);
 +#endif
 +static DEVICE_ATTR_RO(writeback_cold_stat);
 +#endif
@@ -27729,6 +27954,12 @@ new file mode 100644
 +		stream = NULL;
 +		atomic64_inc(&zram->stats.writestall);
 +		allocated = len;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
++		if (down_read_trylock(&zram->init_lock)) {
++			zms_reclaim_clean(zram->zms, 8);
++			up_read(&zram->init_lock);
++		}
++#endif
 +		handle = zs_malloc(zram->mem_pool, len, GFP_NOIO | __GFP_HIGHMEM |
 +				   __GFP_MOVABLE | __GFP_CMA);
 +		zram_prep_mark(zram, CR_PREP_RECLAIM, &start);
@@ -28126,6 +28357,11 @@ new file mode 100644
 +		return -ENOMEM;
 +	}
 +
++	if (ZMS_PAIR && !zms_window_policy(zram->zms, false)) {
++		kvfree(payload_buf);
++		*skipped += count;
++		return 0;
++	}
 +	for (i = 0; i < count; i++) {
 +		int ret;
 +
@@ -28368,7 +28604,7 @@ new file mode 100644
 +	unsigned int promotion_limit;
 +	int nr_neighbors;
 +	int i;
-+
++	unsigned int policy;
 +	bool window;
 +	if (!zram || !zram->zms || !source || !source->cookie.handle ||
 +	    !memcg_id || !io || !io->read_ios)
@@ -28385,15 +28621,15 @@ new file mode 100644
 +		return;
 +	}
 +
-+	if (zms_read_cost(zram->zms) == 2) {
++	policy = zms_window_policy(zram->zms,
++		READ_ONCE(zram->prefetch_fault_valid) &&
++		READ_ONCE(zram->prefetch_last_fault_memcg_id) == memcg_id &&
++		abs_diff(READ_ONCE(zram->prefetch_last_fault_index), index) == 1);
++	if (!policy) {
 +		up_read(&zram->init_lock);
 +		return;
 +	}
-+	window = ZMS_PAIR && READ_ONCE(zram->prefetch_degree) >= 2 &&
-+		 READ_ONCE(zram->prefetch_fault_valid) &&
-+		 READ_ONCE(zram->prefetch_last_fault_memcg_id) == memcg_id &&
-+		 abs_diff(READ_ONCE(zram->prefetch_last_fault_index), index) == 1 &&
-+		 !zms_read_cost(zram->zms);
++	window = policy == 2 && READ_ONCE(zram->prefetch_degree) >= 2;
 +	nr_neighbors = zms_peek_ref_neighbors(zram->zms, source, neighbors,
 +					      ARRAY_SIZE(neighbors), &info, window);
 +	if (nr_neighbors <= 0) {
@@ -29816,6 +30052,7 @@ new file mode 100644
 +	&dev_attr_hybridswap_autobind.attr,
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +	&dev_attr_zms_pair_probe.attr,
++	&dev_attr_zms_probe_range.attr,
 +#endif
 +#endif
 +	&dev_attr_writeback.attr,
@@ -29838,6 +30075,7 @@ new file mode 100644
 +	&dev_attr_zms_pair_gc_free_pct.attr,
 +	&dev_attr_zms_pair_gc_src_max_pct.attr,
 +	&dev_attr_zms_pair_fill_reserve_pct.attr,
++	&dev_attr_zms_pair_demand_rt.attr,
 +	&dev_attr_zms_memcg.attr,
 +#endif
 +	&dev_attr_writeback_cold_stat.attr,

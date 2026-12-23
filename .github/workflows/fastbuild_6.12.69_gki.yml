@@ -408,7 +408,6 @@ jobs:
           echo "CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK=y" >> ./arch/arm64/configs/gki_defconfig
           echo "CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_TRACK_ENTRY_ACTIME=y" >> ./arch/arm64/configs/gki_defconfig
           echo "CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_MEMORY_TRACKING=y" >> ./arch/arm64/configs/gki_defconfig
-          echo "CONFIG_CRYSTAL_HYBRIDSWAP_ZRAM_MULTI_COMP=y" >> ./arch/arm64/configs/gki_defconfig
           echo "CONFIG_CRYSTAL_HYBRIDSWAP_ERM_AVAIL_BUFFER_DEFAULT_ON=y" >> ./arch/arm64/configs/gki_defconfig
           # SDDC + 私有 LZ4KD codec（4KiB 页，ARM64）
           echo "CONFIG_CRYSTAL_HYBRIDSWAP_SDDC=y" >> ./arch/arm64/configs/gki_defconfig

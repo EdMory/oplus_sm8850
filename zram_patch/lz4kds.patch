@@ -1,4 +1,5 @@
-Subject: [PATCH R11]
+Subject: [PATCH R11] zram: account asynchronous probe writes and trace Pair window selection
+
 diff --git a/drivers/Kconfig b/drivers/Kconfig
 --- a/drivers/Kconfig
 +++ b/drivers/Kconfig
@@ -16805,7 +16806,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
-@@ -0,0 +1,5463 @@
+@@ -0,0 +1,5496 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Zsmalloc-inspired volatile backing storage for Crystal zram writeback.
@@ -17116,7 +17117,7 @@ new file mode 100644
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +	atomic64_t window_calls, window_fallbacks, window_items;
 +	atomic64_t window_success, window_io, window_cached;
-+	atomic64_t window_policy_fail;
++	atomic64_t window_policy_fail, policy_seen[3], neighbors_seen[3];
 +#endif
 +	atomic_long_t store_batch_calls;
 +	atomic_long_t store_batch_items;
@@ -17890,6 +17891,8 @@ new file mode 100644
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +		"batch_window_success: %lld\nbatch_window_io: %lld\nbatch_window_cached: %lld\n"
 +		"batch_window_calls: %lld\nbatch_window_items: %lld\nbatch_window_fallbacks: %lld\n"
++		"window_policy_0: %lld\nwindow_policy_1: %lld\nwindow_policy_2: %lld\n"
++		"window_neighbors_0: %lld\nwindow_neighbors_1: %lld\nwindow_neighbors_2plus: %lld\n"
 +		"window_policy_fail: %lld\nprobe_cold_pages: %lld\nlast_object_moves: %lld\nlast_object_dirty_moves: %lld\n"
 +#endif
 +		"demand_rt: %u\n",
@@ -17934,6 +17937,12 @@ new file mode 100644
 +		atomic64_read(&zms->window_cached),
 +		atomic64_read(&zms->window_calls), atomic64_read(&zms->window_items),
 +		atomic64_read(&zms->window_fallbacks),
++		atomic64_read(&zms->policy_seen[0]),
++		atomic64_read(&zms->policy_seen[1]),
++		atomic64_read(&zms->policy_seen[2]),
++		atomic64_read(&zms->neighbors_seen[0]),
++		atomic64_read(&zms->neighbors_seen[1]),
++		atomic64_read(&zms->neighbors_seen[2]),
 +		atomic64_read(&zms->window_policy_fail),
 +		atomic64_read(&zms->probe_cold_pages),
 +		atomic64_read(&zms->last_object_moves),
@@ -17944,14 +17953,20 @@ new file mode 100644
 +
 +unsigned int zms_window_policy(struct zms *zms, bool sequential)
 +{
++	unsigned int policy;
 +	unsigned int mode = READ_ONCE(zms->demand_rt);
 +	unsigned int cost = zms_read_cost(zms);
 +
 +	if (!ZMS_PAIR)
 +		return 1;
 +	if (!mode || cost == 2 || !READ_ONCE(zms->cache_mb))
-+		return 0;
-+	return mode == 2 && sequential && cost < 2 ? 2 : 1;
++		policy = 0;
++	else
++		policy = mode == 2 && sequential ? 2 : 1;
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
++	atomic64_inc(&zms->policy_seen[policy]);
++#endif
++	return policy;
 +}
 +unsigned int zms_read_cost(struct zms *zms)
 +{
@@ -21938,6 +21953,9 @@ new file mode 100644
 +{
 +	struct zms_block *block;
 +	unsigned int found = 0;
++#if !ZMS_PAIR
++	unsigned int safe = 0;
++#endif
 +	unsigned int slot;
 +
 +	if (!zms || !source || !source->private || !source->cookie.handle ||
@@ -21948,8 +21966,13 @@ new file mode 100644
 +	block = source->private;
 +	if (!zms_cookie_matches(zms, &source->cookie) ||
 +	    !zms_block_data_load(block) || block->dirty ||
-+	    block->fullness < ZMS_FG_ALMOST_FULL)
++	    block->fullness < ZMS_FG_ALMOST_FULL) {
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
++		if (window)
++			atomic64_inc(&zms->neighbors_seen[0]);
++#endif
 +		return 0;
++	}
 +
 +#if ZMS_PAIR
 +	{
@@ -21963,11 +21986,17 @@ new file mode 100644
 +			    !zms_get_slot_cookie(zms, h, block, slot, &objects[found], &size))
 +				continue;
 +			units = zp_units(size);
-+			if (!size || live <= units || (live - units) * 100 <= ZP_SLOTS(block) * 66)
++			if (!size || live <= units ||
++			    (live - units) * 100 <= ZP_SLOTS(block) * (window ? 50 : 66) ||
++			    (!window && !zp_valid(block, slot * ZP_UNIT, size)))
 +				continue;
 +			live -= units;
 +			found++;
 +		}
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
++		if (window)
++			atomic64_inc(&zms->neighbors_seen[min(found, 2U)]);
++#endif
 +		info->safe_promotions = found;
 +		return found;
 +	}
@@ -22117,7 +22146,8 @@ new file mode 100644
 +	return ret;
 +}
 +
-+#if defined(CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS) && defined(CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND)
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
 +void zms_probe_cold(struct zms *zms, unsigned long token)
 +{
 +	unsigned long id = zp_id(token), flags;
@@ -22153,7 +22183,7 @@ new file mode 100644
 +	unsigned int i;
 +	int ret = -ENOMEM;
 +	u8 *data;
-+	s64 writes, reads, moves, merges;
++	s64 writes, failures;
 +	unsigned int nr = 0, j;
 +
 +	if (zms->nr_handles < ZP_BATCH || READ_ONCE(zms->pending_count) ||
@@ -22175,10 +22205,8 @@ new file mode 100644
 +		for (j = 0; j < store[i].size; j++)
 +			data[i * PAGE_SIZE + j] = (u8)(i * 37 + j + (j >> 8));
 +	}
-+	moves = atomic64_read(&zms->last_object_dirty_moves);
-+	merges = atomic64_read(&zms->flush_merged_pairs);
-+	writes = atomic64_read(&zms->flush_batch_bios);
-+	reads = atomic64_read(&zms->batch_bios);
++	writes = atomic64_read(&zms->physical_write_pages);
++	failures = atomic64_read(&zms->physical_write_failed_pages);
 +	ret = zms_store_batch(zms, store, ZP_BATCH, GFP_NOIO, &io);
 +	if (ret)
 +		goto release;
@@ -22195,17 +22223,16 @@ new file mode 100644
 +			store[i].handle = 0;
 +		}
 +		flush_work(&zms->free_work);
-+		if (moves == atomic64_read(&zms->last_object_dirty_moves)) {
-+			ret = -EAGAIN;
-+			goto release;
-+		}
 +	}
 +	ret = zms_flush_all(zms, GFP_NOIO, &io);
 +	if (ret)
 +		goto release;
-+	if (io.write_failed || io.write_submitted < (mixed ? 1 : fragmented ? 12 : ZP_BATCH) ||
-+	    (!fragmented && !mixed && merges == atomic64_read(&zms->flush_merged_pairs)) ||
-+	    writes == atomic64_read(&zms->flush_batch_bios)) {
++	if (io.write_failed || failures != atomic64_read(&zms->physical_write_failed_pages)) {
++		ret = -EIO;
++		goto release;
++	}
++	if (atomic64_read(&zms->physical_write_pages) - writes <
++	    (mixed ? 1 : fragmented ? 12 : ZP_BATCH)) {
 +		ret = -EAGAIN;
 +		goto release;
 +	}
@@ -22244,7 +22271,7 @@ new file mode 100644
 +	if (ret)
 +		goto release;
 +	if (io.read_failed || io.read_submitted < (mixed ? 1 : fragmented ? 12 : ZP_BATCH) ||
-+	    reads == atomic64_read(&zms->batch_bios)) {
++	    !io.read_ios) {
 +		ret = -EIO;
 +		goto release;
 +	}
@@ -22270,6 +22297,7 @@ new file mode 100644
 +	kfree(load);
 +	return ret;
 +}
++#endif
 +#endif
 +
 +MODULE_AUTHOR("whitewhale");
@@ -23489,7 +23517,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c b/drivers/cr
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
-@@ -0,0 +1,7154 @@
+@@ -0,0 +1,7153 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -28568,17 +28596,16 @@ new file mode 100644
 +	if (WARN_ON_ONCE(payload_bytes > ZRAM_ZMS_PREFETCH_MAX * PAGE_SIZE))
 +		return -EINVAL;
 +
++	if (ZMS_PAIR && !zms_window_policy(zram->zms, false)) {
++		*skipped += count;
++		return 0;
++	}
 +	payload_buf = kvmalloc(payload_bytes, GFP_NOIO);
 +	if (!payload_buf) {
 +		atomic64_inc(&zram->stats.prefetch_payload_buffer_failures);
 +		return -ENOMEM;
 +	}
 +
-+	if (ZMS_PAIR && !zms_window_policy(zram->zms, false)) {
-+		kvfree(payload_buf);
-+		*skipped += count;
-+		return 0;
-+	}
 +	for (i = 0; i < count; i++) {
 +		int ret;
 +
@@ -28892,8 +28919,8 @@ new file mode 100644
 +	promotion_limit = min_t(unsigned int,
 +				READ_ONCE(zram->prefetch_degree),
 +				info.safe_promotions);
-+	if (ZMS_PAIR && !window)
-+		promotion_limit = min_t(unsigned int, promotion_limit, 1);
++	if (ZMS_PAIR)
++		promotion_limit = min(promotion_limit, window ? 2U : 1U);
 +	if (nr_candidates > promotion_limit)
 +		atomic64_add(nr_candidates - promotion_limit,
 +			     &zram->stats.prefetch_safe_limited);

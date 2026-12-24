@@ -21938,7 +21938,6 @@ new file mode 100644
 +{
 +	struct zms_block *block;
 +	unsigned int found = 0;
-+	unsigned int safe = 0;
 +	unsigned int slot;
 +
 +	if (!zms || !source || !source->private || !source->cookie.handle ||
@@ -22118,8 +22117,7 @@ new file mode 100644
 +	return ret;
 +}
 +
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND
++#if defined(CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS) && defined(CONFIG_CRYSTAL_HYBRIDSWAP_AUTO_BIND)
 +void zms_probe_cold(struct zms *zms, unsigned long token)
 +{
 +	unsigned long id = zp_id(token), flags;
@@ -22272,7 +22270,6 @@ new file mode 100644
 +	kfree(load);
 +	return ret;
 +}
-+#endif
 +#endif
 +
 +MODULE_AUTHOR("whitewhale");

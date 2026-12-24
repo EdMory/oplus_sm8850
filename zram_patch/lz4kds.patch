@@ -1,3 +1,4 @@
+Subject: [PATCH R11]
 diff --git a/drivers/Kconfig b/drivers/Kconfig
 --- a/drivers/Kconfig
 +++ b/drivers/Kconfig
@@ -17115,6 +17116,7 @@ new file mode 100644
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +	atomic64_t window_calls, window_fallbacks, window_items;
 +	atomic64_t window_success, window_io, window_cached;
++	atomic64_t window_policy_fail;
 +#endif
 +	atomic_long_t store_batch_calls;
 +	atomic_long_t store_batch_items;
@@ -17888,7 +17890,7 @@ new file mode 100644
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +		"batch_window_success: %lld\nbatch_window_io: %lld\nbatch_window_cached: %lld\n"
 +		"batch_window_calls: %lld\nbatch_window_items: %lld\nbatch_window_fallbacks: %lld\n"
-+		"probe_cold_pages: %lld\nlast_object_moves: %lld\nlast_object_dirty_moves: %lld\n"
++		"window_policy_fail: %lld\nprobe_cold_pages: %lld\nlast_object_moves: %lld\nlast_object_dirty_moves: %lld\n"
 +#endif
 +		"demand_rt: %u\n",
 +		pairs, atomic64_read(&zms->bio_rechecks), atomic64_read(&zms->bio_bypasses),
@@ -17931,7 +17933,9 @@ new file mode 100644
 +		atomic64_read(&zms->window_success), atomic64_read(&zms->window_io),
 +		atomic64_read(&zms->window_cached),
 +		atomic64_read(&zms->window_calls), atomic64_read(&zms->window_items),
-+		atomic64_read(&zms->window_fallbacks), atomic64_read(&zms->probe_cold_pages),
++		atomic64_read(&zms->window_fallbacks),
++		atomic64_read(&zms->window_policy_fail),
++		atomic64_read(&zms->probe_cold_pages),
 +		atomic64_read(&zms->last_object_moves),
 +		atomic64_read(&zms->last_object_dirty_moves),
 +#endif
@@ -17947,7 +17951,7 @@ new file mode 100644
 +		return 1;
 +	if (!mode || cost == 2 || !READ_ONCE(zms->cache_mb))
 +		return 0;
-+	return mode == 2 && sequential && !cost ? 2 : 1;
++	return mode == 2 && sequential && cost < 2 ? 2 : 1;
 +}
 +unsigned int zms_read_cost(struct zms *zms)
 +{
@@ -17958,7 +17962,7 @@ new file mode 100644
 +	us = atomic64_read(&zms->read_ewma_us);
 +	if (time_before(jiffies, READ_ONCE(zms->slow_until)))
 +		return 2;
-+	return us >= 2000 ? 2 : us >= 500;
++	return us >= 2000 ? 2 : (us >= 500 ? 1 : 0);
 +}
 +
 +static void zms_io_record(struct zms *zms, struct zms_io *io, unsigned int op,
@@ -21872,8 +21876,12 @@ new file mode 100644
 +#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
 +	atomic64_inc(&zms->window_calls);
 +#endif
-+	if (zms_window_policy(zms, true) != 2)
++	if (zms_window_policy(zms, true) != 2) {
++#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
++		atomic64_inc(&zms->window_policy_fail);
++#endif
 +		goto out;
++	}
 +	for (i = 0; i < nr; i++) {
 +		struct zms_load_snapshot *p = &pins[i];
 +
@@ -21944,7 +21952,8 @@ new file mode 100644
 +	    block->fullness < ZMS_FG_ALMOST_FULL)
 +		return 0;
 +
-+	if (ZMS_PAIR) {
++#if ZMS_PAIR
++	{
 +		unsigned int live = block->occupied;
 +
 +		for (slot = 0; slot < ZP_SLOTS(block) && found < max_objects; slot++) {
@@ -21955,8 +21964,7 @@ new file mode 100644
 +			    !zms_get_slot_cookie(zms, h, block, slot, &objects[found], &size))
 +				continue;
 +			units = zp_units(size);
-+			if (!size || live <= units || (live - units) * 100 <= ZP_SLOTS(block) * 66 ||
-+			    (!window && !zp_valid(block, slot * ZP_UNIT, size)))
++			if (!size || live <= units || (live - units) * 100 <= ZP_SLOTS(block) * 66)
 +				continue;
 +			live -= units;
 +			found++;
@@ -21964,6 +21972,7 @@ new file mode 100644
 +		info->safe_promotions = found;
 +		return found;
 +	}
++#else
 +	while (safe < max_objects && safe < block->used - 1) {
 +		unsigned int remaining = block->used - safe - 1;
 +
@@ -21988,6 +21997,7 @@ new file mode 100644
 +
 +		found++;
 +	}
++#endif
 +
 +	return found;
 +}

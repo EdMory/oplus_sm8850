@@ -1,9 +1,9 @@
-Subject: [PATCH R11] zram: account asynchronous probe writes and trace Pair window selection
+Subject: [PATCH R12] zram: drop unused Pair read window, simplify cache LRU and cap SDDC alias probes
 
 diff --git a/drivers/Kconfig b/drivers/Kconfig
 --- a/drivers/Kconfig
 +++ b/drivers/Kconfig
-@@ -239,6 +239,8 @@
+@@ -239,6 +239,8 @@ source "drivers/most/Kconfig"
  
  source "drivers/peci/Kconfig"
  
@@ -15,7 +15,7 @@ diff --git a/drivers/Kconfig b/drivers/Kconfig
 diff --git a/drivers/Makefile b/drivers/Makefile
 --- a/drivers/Makefile
 +++ b/drivers/Makefile
-@@ -192,6 +192,7 @@
+@@ -192,6 +192,7 @@ obj-$(CONFIG_PECI)		+= peci/
  obj-$(CONFIG_HTE)		+= hte/
  obj-$(CONFIG_DRM_ACCEL)		+= accel/
  obj-$(CONFIG_CDX_BUS)		+= cdx/
@@ -10057,7 +10057,7 @@ new file mode 100644
 +			0, candidates, count,
 +				ARRAY_SIZE(workspace->candidates));
 +	spin_unlock(&sddc->index_lock);
-+	for (i = 0; i < count; i++) {
++	for (i = 0; i < min_t(unsigned int, count, 3U); i++) {
 +		attempts++;
 +		if (crystal_sddc_try_alias(sddc, target, target_data,
 +				&candidates[i], workspace)) {
@@ -16806,7 +16806,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
-@@ -0,0 +1,5496 @@
+@@ -0,0 +1,5411 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Zsmalloc-inspired volatile backing storage for Crystal zram writeback.
@@ -16907,7 +16907,6 @@ new file mode 100644
 +struct zp_resident {
 +	struct list_head link;
 +	struct zms_block *owner;
-+	bool hot;
 +};
 +
 +struct zms_block {
@@ -17089,8 +17088,8 @@ new file mode 100644
 +	u32 bins[ZP_BINS];
 +	DECLARE_BITMAP(rooms, ZP_BINS);
 +	atomic64_t open_hits, index_hits, promotions, demotions;
-+	struct list_head probation, protected;
-+	unsigned long cached, protected_pages;
++	struct list_head probation;
++	unsigned long cached;
 +	atomic64_t moves, moved, freed, evicted, skipped, trimmed;
 +	struct block_device *bdev;
 +	unsigned long nr_blocks;
@@ -18624,8 +18623,6 @@ new file mode 100644
 +		return;
 +	list_del(&b->res->link);
 +	zms->cached -= zp_pages(b);
-+	if (b->res->hot)
-+		zms->protected_pages -= zp_pages(b);
 +	kfree(b->res);
 +	b->res = NULL;
 +}
@@ -18642,7 +18639,7 @@ new file mode 100644
 +{
 +	struct zms *zms = sh->private_data;
 +	struct mutex *lock = &zms->classes[0].lock;
-+	struct list_head *heads[] = { &zms->probation, &zms->protected };
++	struct list_head *heads[] = { &zms->probation };
 +	unsigned long reclaimed = 0, scanned = 0;
 +	unsigned int i;
 +
@@ -18724,28 +18721,17 @@ new file mode 100644
 +	zms->cached += zp_pages(b);
 +	while (zms->cached > (READ_ONCE(zms->cache_mb) * 256UL) && budget--) {
 +		struct zms_block *v;
-+		struct list_head *head = &zms->probation;
 +
-+		if (list_empty(head) || zms->protected_pages > (READ_ONCE(zms->cache_mb) * 256UL) / 2)
-+			head = &zms->protected;
-+		if (list_empty(head))
++		if (list_empty(&zms->probation))
 +			break;
-+		v = list_first_entry(head, struct zp_resident, link)->owner;
++		v = list_first_entry(&zms->probation, struct zp_resident, link)->owner;
 +		if (!zms_block_freeze(v)) {
-+			list_move_tail(&v->res->link, head);
++			list_move_tail(&v->res->link, &zms->probation);
 +			continue;
 +		}
-+		if (v->res->hot) {
-+			v->res->hot = false;
-+			zms->protected_pages -= zp_pages(v);
-+			atomic64_inc(&zms->demotions);
-+			list_move_tail(&v->res->link, &zms->probation);
-+		} else if (READ_ONCE(v->referenced)) {
++		if (READ_ONCE(v->referenced)) {
 +			WRITE_ONCE(v->referenced, false);
-+			atomic64_inc(&zms->promotions);
-+			v->res->hot = true;
-+			zms->protected_pages += zp_pages(v);
-+			list_move_tail(&v->res->link, &zms->protected);
++			list_move_tail(&v->res->link, &zms->probation);
 +		} else {
 +			zp_uncache(zms, v);
 +			atomic64_add(zp_pages(v), &zms->evicted);
@@ -20590,7 +20576,6 @@ new file mode 100644
 +
 +	mutex_init(&zms->id_lock);
 +	INIT_LIST_HEAD(&zms->probation);
-+	INIT_LIST_HEAD(&zms->protected);
 +	zms->cache_mb = 16;
 +	zms->slow_until = jiffies;
 +	zms->gc_budget = ZP_GC_PAGES;
@@ -20894,7 +20879,7 @@ new file mode 100644
 +
 +	memset(stats, 0, sizeof(*stats));
 +	stats->cache_pages = READ_ONCE(zms->cached);
-+	stats->cache_protected_pages = READ_ONCE(zms->protected_pages);
++	stats->cache_protected_pages = 0;
 +	stats->pair_repacks = atomic64_read(&zms->pair_repacks);
 +	stats->local_compactions = atomic64_read(&zms->local_compactions);
 +	stats->repack_moves = atomic64_read(&zms->repack_moves);
@@ -21875,76 +21860,6 @@ new file mode 100644
 +	return 0;
 +}
 +
-+int zms_read_window(struct zms *zms, struct zms_load_item *items,
-+		    unsigned int nr, struct zms_io *io)
-+{
-+	struct zms_load_snapshot pins[2] = {};
-+	unsigned int i;
-+	int ret = -EAGAIN;
-+	bool cached = true;
-+
-+	zms_io_clear(io);
-+	if (!ZMS_PAIR)
-+		return zms_load_batch(zms, items, nr, GFP_NOIO, io);
-+	if (nr != 2 || !io || !items || items[0].handle == items[1].handle)
-+		return -EAGAIN;
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
-+	atomic64_inc(&zms->window_calls);
-+#endif
-+	if (zms_window_policy(zms, true) != 2) {
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
-+		atomic64_inc(&zms->window_policy_fail);
-+#endif
-+		goto out;
-+	}
-+	for (i = 0; i < nr; i++) {
-+		struct zms_load_snapshot *p = &pins[i];
-+
-+		if (!items[i].dst || !items[i].expected_size || items[i].expected_size > PAGE_SIZE ||
-+		    zms_get_handle_ref(zms, items[i].handle, p))
-+			goto out;
-+		if (p->size != items[i].expected_size || p->block != pins[0].block ||
-+		    READ_ONCE(p->block->dirty) || !zms_block_data_load(p->block) ||
-+		    !READ_ONCE(p->block->valid_mask))
-+			goto out;
-+		cached &= zp_valid(p->block, p->offset, p->size);
-+	}
-+	if (cached) {
-+		for (i = 0; i < nr; i++) {
-+			struct zms_load_snapshot *p = &pins[i];
-+			void *data = zms_block_data_load(p->block);
-+
-+			if (!zms_handle_matches_snapshot(zms, items[i].handle, p))
-+				goto out;
-+			memcpy(items[i].dst, zp_ptr(p->block, data, p->offset), p->size);
-+			items[i].loaded_size = p->size;
-+			items[i].ret = 0;
-+		}
-+		WRITE_ONCE(pins[0].block->referenced, true);
-+	} else if (!zp_batch(zms, items, nr, GFP_NOIO, io, pins)) {
-+		goto out;
-+	}
-+	ret = 0;
-+out:
-+	for (i = 0; i < ARRAY_SIZE(pins); i++)
-+		if (pins[i].valid)
-+			zms_block_ref_put(zms, pins[i].block);
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS
-+	if (!ret) {
-+		for (i = 0; i < nr; i++)
-+			if (!items[i].ret && items[i].loaded_size == items[i].expected_size)
-+				atomic64_inc(&zms->window_items);
-+	}
-+	if (ret || items[0].ret || items[1].ret) {
-+		atomic64_inc(&zms->window_fallbacks);
-+	} else {
-+		atomic64_inc(&zms->window_success);
-+		atomic64_inc(io->read_ios ? &zms->window_io : &zms->window_cached);
-+	}
-+#endif
-+	return ret;
-+}
-+
 +int zms_peek_ref_neighbors(struct zms *zms,
 +			   const struct zms_load_ref *source,
 +			   struct zms_object_cookie *objects,
@@ -22307,7 +22222,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.h b/drivers/crystal
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.h
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,221 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef _CRYSTAL_HYBRIDSWAP_ZMS_H_
 +#define _CRYSTAL_HYBRIDSWAP_ZMS_H_
@@ -22519,8 +22434,6 @@ new file mode 100644
 +void zms_put_ref(struct zms *zms, struct zms_load_ref *ref);
 +int zms_load_batch(struct zms *zms, struct zms_load_item *items,
 +		   unsigned int nr, gfp_t gfp, struct zms_io *io);
-+int zms_read_window(struct zms *zms, struct zms_load_item *items,
-+		    unsigned int nr, struct zms_io *io);
 +int zms_peek_ref_neighbors(struct zms *zms,
 +			   const struct zms_load_ref *source,
 +			   struct zms_object_cookie *objects,
@@ -23517,7 +23430,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c b/drivers/cr
 new file mode 100644
 --- /dev/null
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
-@@ -0,0 +1,7153 @@
+@@ -0,0 +1,7144 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -28609,15 +28522,6 @@ new file mode 100644
 +	for (i = 0; i < count; i++) {
 +		int ret;
 +
-+		if (ZMS_PAIR && count == 2) {
-+			load_map[i] = i;
-+			loads[i].handle = items[i].cookie.handle;
-+			loads[i].dst = (char *)payload_buf + items[i].payload_offset;
-+			loads[i].expected_size = items[i].snapshot.size;
-+			load_count++;
-+			continue;
-+		}
-+
 +		atomic64_inc(&zram->stats.prefetch_cached_attempts);
 +		ret = zms_load_prefetch_ref(zram->zms, &items[i].cookie,
 +					    &refs[i]);
@@ -28661,7 +28565,7 @@ new file mode 100644
 +		unsigned int j;
 +		int ret;
 +
-+		ret = zms_read_window(zram->zms, loads, load_count, &io);
++		ret = zms_load_batch(zram->zms, loads, load_count, GFP_NOIO, &io);
 +		zram_record_zms_io(zram, items[0].index, &io);
 +		if (ret == -EAGAIN) {
 +			*skipped += load_count;
@@ -31122,6 +31026,21 @@ new file mode 100644
 +MODULE_LICENSE("Proprietary");
 +
 +early_initcall(framework_init)
+diff --git a/include/linux/crystal_swap_io.h b/include/linux/crystal_swap_io.h
+new file mode 100644
+--- /dev/null
++++ b/include/linux/crystal_swap_io.h
+@@ -0,0 +1,10 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef _LINUX_CRYSTAL_SWAP_IO_H
++#define _LINUX_CRYSTAL_SWAP_IO_H
++#include <linux/types.h>
++struct block_device;
++struct page;
++bool crystal_swap_enabled(struct block_device *bdev, bool write);
++bool crystal_swap_io(struct block_device *bdev, sector_t sector,
++		     struct page *page, bool write);
++#endif
 diff --git a/include/linux/crystalfrostwork.h b/include/linux/crystalfrostwork.h
 new file mode 100644
 --- /dev/null
@@ -31216,19 +31135,4 @@ new file mode 100644
 +
 +extern struct crystalfrostwork cf;
 +
-+#endif
-diff --git a/include/linux/crystal_swap_io.h b/include/linux/crystal_swap_io.h
-new file mode 100644
---- /dev/null
-+++ b/include/linux/crystal_swap_io.h
-@@ -0,0 +1,10 @@
-+/* SPDX-License-Identifier: GPL-2.0 */
-+#ifndef _LINUX_CRYSTAL_SWAP_IO_H
-+#define _LINUX_CRYSTAL_SWAP_IO_H
-+#include <linux/types.h>
-+struct block_device;
-+struct page;
-+bool crystal_swap_enabled(struct block_device *bdev, bool write);
-+bool crystal_swap_io(struct block_device *bdev, sector_t sector,
-+		     struct page *page, bool write);
 +#endif

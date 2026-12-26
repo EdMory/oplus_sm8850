@@ -17,8 +17,8 @@ Link: https://lore.kernel.org/all/20260701235955.36126-2-baohua@kernel.org/
 ---
 Target: cctv18/android_gki_kernel_common, android16-6.12-2026-03 (6.12.69)
 Base: 58ee67741556c83c523f48518284c4a6b1ef31d6
-ACK range: b18aa09ef8e78438227d33ab5e938145332e0e03..e8f0748eedc3c7ed262c04ed4bb4d6610d5c2f56
-           Merge 6.12.69 (exclusive) to Merge 6.12.122 (inclusive)
+ACK range: b18aa09ef8e78438227d33ab5e938145332e0e03..c3107f4a076a
+           Merge 6.12.69 (exclusive) to Merge 6.12.123 (selective)
 Apply: patch --batch --forward -p1 -F 0 < cherrypick-6.12.69-lts.patch
 
 Additional SM8850 adaptation: MGLRU per-batch writeback accounting and throttling (1221).
@@ -434,11 +434,19 @@ Source commits in ACK history (some adapted or folded into later fixes):
   c35559fda7efc59a  sched_ext: Fix this_rq() assumptions in dispatch kfuncs
   3a091e641330273a  workqueue: fix cancel_work_sync() on ordered workqueues
 ---
+  8afcaace7428  sched/pelt: Avoid 32-bit overflow in accumulate_sum()
+  3bec35d1309b  arm64: mm: Add an ISB after remapping the KPTI page-table slot
+  c8d294ee26ff  cpuidle: psci: Skip SET_SUSPEND_MODE when OSI is unsupported
+  9d96b91158cc  bpf: Destroy inode storage after an RCU grace period
+  70d6149d7ea5  tcp: Skip congestion control updates for the same instance
+  632ff24c2e30  scsi: ufs: core: Disable exception work before removing hwmon
+  79091d89c463  UPSTREAM: watchdog: qcom: do not modify the platform resource in probe
+  0e71899ed9f3  ext4: fix shrinker scan budget accounting in ext4_es_scan()
+  7333307b26db  ext4: avoid buffer/folio lock inversion in __ext4_get_inode_loc()
 
-diff --git a/arch/arm64/include/asm/pgtable.h b/arch/arm64/include/asm/pgtable.h
-index 96954268c9b240bf7962d86ab2e15bddeb268764..43fd3d645e1828347257c7e1418de5543c74d169 100644
+diff --git a/arch/arm64/include/asm/pgtable.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/arch/arm64/include/asm/pgtable.h
 --- a/arch/arm64/include/asm/pgtable.h
-+++ b/arch/arm64/include/asm/pgtable.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/arch/arm64/include/asm/pgtable.h
 @@ -1540,6 +1540,9 @@ extern void ptep_modify_prot_commit(struct vm_area_struct *vma,
   * The contpte APIs are used to transparently manage the contiguous bit in ptes
   * where it is possible and makes sense to do so. The PTE_CONT bit is considered
@@ -449,10 +457,9 @@ index 96954268c9b240bf7962d86ab2e15bddeb268764..43fd3d645e1828347257c7e1418de554
   */
  extern void __contpte_try_fold(struct mm_struct *mm, unsigned long addr,
  				pte_t *ptep, pte_t pte);
-diff --git a/arch/arm64/mm/contpte.c b/arch/arm64/mm/contpte.c
-index 0eec7a54957ea05e0103ebf1c272dc31055ed454..9c930a83e9b98c6f10aad0c6c6d9d5af0d5be084 100644
+diff --git a/arch/arm64/mm/contpte.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/arch/arm64/mm/contpte.c
 --- a/arch/arm64/mm/contpte.c
-+++ b/arch/arm64/mm/contpte.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/arch/arm64/mm/contpte.c
 @@ -307,8 +307,10 @@ void contpte_set_ptes(struct mm_struct *mm, unsigned long addr,
  	 */
  	VM_WARN_ON(nr == 1);
@@ -535,10 +542,9 @@ index 0eec7a54957ea05e0103ebf1c272dc31055ed454..9c930a83e9b98c6f10aad0c6c6d9d5af
  	/*
  	 * We can fix up access/dirty bits without having to unfold the contig
  	 * range. But if the write bit is changing, we must unfold.
-diff --git a/arch/arm64/mm/mmu.c b/arch/arm64/mm/mmu.c
-index b6577d6c9ada6aa38044d861e71c718753797b08..c90f047abdc5a99d99c89c557c815bdc43be913d 100644
+diff --git a/arch/arm64/mm/mmu.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/arch/arm64/mm/mmu.c
 --- a/arch/arm64/mm/mmu.c
-+++ b/arch/arm64/mm/mmu.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/arch/arm64/mm/mmu.c
 @@ -869,10 +869,14 @@ static void unmap_hotplug_pte_range(pmd_t *pmdp, unsigned long addr,
  
  		WARN_ON(!pte_present(pte));
@@ -623,10 +629,20 @@ index b6577d6c9ada6aa38044d861e71c718753797b08..c90f047abdc5a99d99c89c557c815bdc
  }
  
  static void free_empty_pte_table(pmd_t *pmdp, unsigned long addr,
-diff --git a/block/bdev.c b/block/bdev.c
-index fb3bbd5089148baf6d4b7836c213c9af6ce4e695..51ded5a40164b038af7a9b54a805b2ab5b21174c 100644
+diff --git a/arch/arm64/mm/proc.S b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/arch/arm64/mm/proc.S
+--- a/arch/arm64/mm/proc.S
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/arch/arm64/mm/proc.S
+@@ -245,6 +245,7 @@ SYM_FUNC_ALIAS(__pi_idmap_cpu_replace_ttbr1, idmap_cpu_replace_ttbr1)
+ 	orr	pte, pte, pte_flags
+ 	str	pte, [temp_pte, #8 * (\level + 2)]
+ 	dsb	nshst
++	isb
+ 	.endm
+ 
+ /*
+diff --git a/block/bdev.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/bdev.c
 --- a/block/bdev.c
-+++ b/block/bdev.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/bdev.c
 @@ -1223,7 +1223,13 @@ void bdev_mark_dead(struct block_device *bdev, bool surprise)
  		bdev->bd_holder_ops->mark_dead(bdev, surprise);
  	else {
@@ -642,10 +658,9 @@ index fb3bbd5089148baf6d4b7836c213c9af6ce4e695..51ded5a40164b038af7a9b54a805b2ab
  	}
  
  	invalidate_bdev(bdev);
-diff --git a/block/bfq-cgroup.c b/block/bfq-cgroup.c
-index 9fb9f353315025a4004b8097bb138ddfe34a0dd2..6a75fe1c7a5c0e9df4c87e1a7cc6797038924df3 100644
+diff --git a/block/bfq-cgroup.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/bfq-cgroup.c
 --- a/block/bfq-cgroup.c
-+++ b/block/bfq-cgroup.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/bfq-cgroup.c
 @@ -380,7 +380,7 @@ static void bfqg_stats_add_aux(struct bfqg_stats *to, struct bfqg_stats *from)
  	blkg_rwstat_add_aux(&to->merged, &from->merged);
  	blkg_rwstat_add_aux(&to->service_time, &from->service_time);
@@ -655,10 +670,9 @@ index 9fb9f353315025a4004b8097bb138ddfe34a0dd2..6a75fe1c7a5c0e9df4c87e1a7cc67970
  	bfq_stat_add_aux(&to->avg_queue_size_sum, &from->avg_queue_size_sum);
  	bfq_stat_add_aux(&to->avg_queue_size_samples,
  			  &from->avg_queue_size_samples);
-diff --git a/block/bfq-iosched.c b/block/bfq-iosched.c
-index ea15cae727aa54329f2096b9f66a9baf6e22ab6b..b3f383570765469f90191d2c2aae8d5a27f762db 100644
+diff --git a/block/bfq-iosched.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/bfq-iosched.c
 --- a/block/bfq-iosched.c
-+++ b/block/bfq-iosched.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/bfq-iosched.c
 @@ -7323,8 +7323,8 @@ static int bfq_init_queue(struct request_queue *q, struct elevator_type *e)
  	bfqd->num_groups_with_pending_reqs = 0;
  #endif
@@ -670,10 +684,9 @@ index ea15cae727aa54329f2096b9f66a9baf6e22ab6b..b3f383570765469f90191d2c2aae8d5a
  	INIT_LIST_HEAD(&bfqd->idle_list);
  	INIT_HLIST_HEAD(&bfqd->burst_list);
  
-diff --git a/block/blk-cgroup.c b/block/blk-cgroup.c
-index 5a5525d10a5e5231c7d58d02d6693bb0962644d6..4329fe953ac6479dab6f7e3de63028255d13c774 100644
+diff --git a/block/blk-cgroup.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-cgroup.c
 --- a/block/blk-cgroup.c
-+++ b/block/blk-cgroup.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-cgroup.c
 @@ -24,6 +24,7 @@
  #include <linux/backing-dev.h>
  #include <linux/slab.h>
@@ -864,10 +877,9 @@ index 5a5525d10a5e5231c7d58d02d6693bb0962644d6..4329fe953ac6479dab6f7e3de6302825
  	put_cpu();
  }
  
-diff --git a/block/blk-cgroup.h b/block/blk-cgroup.h
-index b19e799d6599538331d9875c2c03678f36384c6e..0ac3d76110d9b56c88bebd3098dde96c9cf722f9 100644
+diff --git a/block/blk-cgroup.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-cgroup.h
 --- a/block/blk-cgroup.h
-+++ b/block/blk-cgroup.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-cgroup.h
 @@ -460,6 +460,12 @@ static inline bool blk_cgroup_mergeable(struct request *rq, struct bio *bio)
  		bio_issue_as_root_blkg(rq->bio) == bio_issue_as_root_blkg(bio);
  }
@@ -881,10 +893,9 @@ index b19e799d6599538331d9875c2c03678f36384c6e..0ac3d76110d9b56c88bebd3098dde96c
  void blk_cgroup_bio_start(struct bio *bio);
  void blkcg_add_delay(struct blkcg_gq *blkg, u64 now, u64 delta);
  #else	/* CONFIG_BLK_CGROUP */
-diff --git a/block/blk-core.c b/block/blk-core.c
-index 411f005e6b1ffcc8012ae3b01055af6f383eda24..1383e4d9cee912df9141750bf7a882b082bd8bdd 100644
+diff --git a/block/blk-core.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-core.c
 --- a/block/blk-core.c
-+++ b/block/blk-core.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-core.c
 @@ -1278,6 +1278,12 @@ void blk_finish_plug(struct blk_plug *plug)
  {
  	if (plug == current->plug) {
@@ -898,10 +909,9 @@ index 411f005e6b1ffcc8012ae3b01055af6f383eda24..1383e4d9cee912df9141750bf7a882b0
  		current->plug = NULL;
  	}
  }
-diff --git a/block/blk-flush.c b/block/blk-flush.c
-index a72e2a83d075f9e4104010196e0f6f5c826aa699..86d064c0958fc21676e09011983a77c675ad3078 100644
+diff --git a/block/blk-flush.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-flush.c
 --- a/block/blk-flush.c
-+++ b/block/blk-flush.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-flush.c
 @@ -211,7 +211,13 @@ static enum rq_end_io_ret flush_end_io(struct request *flush_rq,
  	spin_lock_irqsave(&fq->mq_flush_lock, flags);
  
@@ -917,10 +927,9 @@ index a72e2a83d075f9e4104010196e0f6f5c826aa699..86d064c0958fc21676e09011983a77c6
  		spin_unlock_irqrestore(&fq->mq_flush_lock, flags);
  		return RQ_END_IO_NONE;
  	}
-diff --git a/block/blk-iocost.c b/block/blk-iocost.c
-index a5894ec9696e7e8c1011cbda1d849562e1732d31..64a33fa0d6040469a366807d934cd1c6896351e4 100644
+diff --git a/block/blk-iocost.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-iocost.c
 --- a/block/blk-iocost.c
-+++ b/block/blk-iocost.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-iocost.c
 @@ -173,6 +173,7 @@
   */
  
@@ -1428,10 +1437,9 @@ index a5894ec9696e7e8c1011cbda1d849562e1732d31..64a33fa0d6040469a366807d934cd1c6
  	iocg->hweight_active = WEIGHT_ONE;
  	iocg->hweight_inuse = WEIGHT_ONE;
  
-diff --git a/block/blk-iolatency.c b/block/blk-iolatency.c
-index ebb522788d9780f6d4b452b826f113957be02772..b468fd90cfa9885609079e431d530ba201f42e73 100644
+diff --git a/block/blk-iolatency.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-iolatency.c
 --- a/block/blk-iolatency.c
-+++ b/block/blk-iolatency.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-iolatency.c
 @@ -645,8 +645,9 @@ static void blkcg_iolatency_exit(struct rq_qos *rqos)
  	struct blk_iolatency *blkiolat = BLKIOLATENCY(rqos);
  
@@ -1453,10 +1461,9 @@ index ebb522788d9780f6d4b452b826f113957be02772..b468fd90cfa9885609079e431d530ba2
  	if (!blkiolat)
  		return -ENOMEM;
  
-diff --git a/block/blk-mq-sched.c b/block/blk-mq-sched.c
-index 451a2c1f1f32186989160ed6e77e87cb8d14f4f1..900fae5376f28a83829d1c2ab03a848c7e1c8754 100644
+diff --git a/block/blk-mq-sched.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-mq-sched.c
 --- a/block/blk-mq-sched.c
-+++ b/block/blk-mq-sched.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-mq-sched.c
 @@ -400,7 +400,7 @@ static void blk_mq_exit_sched_shared_tags(struct request_queue *queue)
  	queue->sched_shared_tags = NULL;
  }
@@ -1476,10 +1483,9 @@ index 451a2c1f1f32186989160ed6e77e87cb8d14f4f1..900fae5376f28a83829d1c2ab03a848c
  }
  
  static int blk_mq_init_sched_shared_tags(struct request_queue *queue)
-diff --git a/block/blk-mq.c b/block/blk-mq.c
-index f6cd0f0ff4430b36914231dfc03d4c884e3cc6a7..39c4d09d0651bd78ec5d8ab34a9df4fe2680fbe2 100644
+diff --git a/block/blk-mq.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-mq.c
 --- a/block/blk-mq.c
-+++ b/block/blk-mq.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-mq.c
 @@ -1388,11 +1388,13 @@ static void blk_add_rq_to_plug(struct blk_plug *plug, struct request *rq)
  		   (!blk_queue_nomerges(rq->q) &&
  		    blk_rq_bytes(last) >= BLK_PLUG_FLUSH_SIZE)) {
@@ -1802,10 +1808,9 @@ index f6cd0f0ff4430b36914231dfc03d4c884e3cc6a7..39c4d09d0651bd78ec5d8ab34a9df4fe
  }
  
  int blk_rq_poll(struct request *rq, struct io_comp_batch *iob,
-diff --git a/block/blk-rq-qos.c b/block/blk-rq-qos.c
-index 058f92c4f9d57bb955999b667610369592c51d18..0b1245d368cd1e5669547a315f77f5c70f91f223 100644
+diff --git a/block/blk-rq-qos.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-rq-qos.c
 --- a/block/blk-rq-qos.c
-+++ b/block/blk-rq-qos.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-rq-qos.c
 @@ -196,7 +196,6 @@ bool rq_depth_scale_down(struct rq_depth *rqd, bool hard_throttle)
  
  struct rq_qos_wait_data {
@@ -1861,10 +1866,9 @@ index 058f92c4f9d57bb955999b667610369592c51d18..0b1245d368cd1e5669547a315f77f5c7
  		}
  		io_schedule();
  		has_sleeper = true;
-diff --git a/block/blk-stat.c b/block/blk-stat.c
-index eaf60097bbe179fb0d8e0860fbf72359cc7fd265..0149abb59b76b1601bcd4955914c4ae69faa6e42 100644
+diff --git a/block/blk-stat.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-stat.c
 --- a/block/blk-stat.c
-+++ b/block/blk-stat.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-stat.c
 @@ -83,7 +83,7 @@ static void blk_stat_timer_fn(struct timer_list *t)
  	for (bucket = 0; bucket < cb->buckets; bucket++)
  		blk_rq_stat_init(&cb->stat[bucket]);
@@ -1874,10 +1878,9 @@ index eaf60097bbe179fb0d8e0860fbf72359cc7fd265..0149abb59b76b1601bcd4955914c4ae6
  		struct blk_rq_stat *cpu_stat;
  
  		cpu_stat = per_cpu_ptr(cb->cpu_stat, cpu);
-diff --git a/block/blk-throttle.c b/block/blk-throttle.c
-index 4aa66c07d2e83a66efb1028628718d13e0964e6e..aaafdae7fde65c2b3acdfd4bacee0bc7bc4a43db 100644
+diff --git a/block/blk-throttle.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-throttle.c
 --- a/block/blk-throttle.c
-+++ b/block/blk-throttle.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-throttle.c
 @@ -1202,24 +1202,21 @@ static int blk_throtl_init(struct gendisk *disk)
  	struct throtl_data *td;
  	int ret;
@@ -2018,10 +2021,9 @@ index 4aa66c07d2e83a66efb1028628718d13e0964e6e..aaafdae7fde65c2b3acdfd4bacee0bc7
  	}
  	rcu_read_unlock();
  	spin_unlock_irq(&q->queue_lock);
-diff --git a/block/blk-throttle.h b/block/blk-throttle.h
-index 1a36d1278eea850a7e10067612a6108f03e10507..e1b5343cd43ffe593f2a06af44092d9d5765fd21 100644
+diff --git a/block/blk-throttle.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-throttle.h
 --- a/block/blk-throttle.h
-+++ b/block/blk-throttle.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-throttle.h
 @@ -154,7 +154,13 @@ void blk_throtl_cancel_bios(struct gendisk *disk);
  
  static inline bool blk_throtl_activated(struct request_queue *q)
@@ -2061,10 +2063,9 @@ index 1a36d1278eea850a7e10067612a6108f03e10507..e1b5343cd43ffe593f2a06af44092d9d
  	if (!blk_should_throtl(bio))
  		return false;
  
-diff --git a/block/blk-timeout.c b/block/blk-timeout.c
-index 1b8de0417fc1a994094763f76669db10ad2907ee..0590720e38c7f75cf65807c9cd0aab97e3639215 100644
+diff --git a/block/blk-timeout.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-timeout.c
 --- a/block/blk-timeout.c
-+++ b/block/blk-timeout.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk-timeout.c
 @@ -137,7 +137,8 @@ void blk_add_timer(struct request *req)
  	if (!req->timeout)
  		req->timeout = q->rq_timeout;
@@ -2075,10 +2076,9 @@ index 1b8de0417fc1a994094763f76669db10ad2907ee..0590720e38c7f75cf65807c9cd0aab97
  
  	expiry = jiffies + req->timeout;
  	WRITE_ONCE(req->deadline, expiry);
-diff --git a/block/blk.h b/block/blk.h
-index 0913678a5a041a6dd849d9a5912bbb05cac80820..21605fdb72cba35e3bfe8980ab3b56b064cbebaa 100644
+diff --git a/block/blk.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk.h
 --- a/block/blk.h
-+++ b/block/blk.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/blk.h
 @@ -293,6 +293,20 @@ static inline void bio_integrity_free(struct bio *bio)
  unsigned long blk_rq_timeout(unsigned long timeout);
  void blk_add_timer(struct request *req);
@@ -2130,10 +2130,9 @@ index 0913678a5a041a6dd849d9a5912bbb05cac80820..21605fdb72cba35e3bfe8980ab3b56b0
  }
  
  static inline ktime_t blk_time_get(void)
-diff --git a/block/fops.c b/block/fops.c
-index d4b1d942f2700e435b4f4d9ad03d5aab5bd79528..a8c77f22c1bbedb419758fc5a950aa2b857656a3 100644
+diff --git a/block/fops.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/fops.c
 --- a/block/fops.c
-+++ b/block/fops.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/fops.c
 @@ -780,7 +780,15 @@ static ssize_t blkdev_read_iter(struct kiocb *iocb, struct iov_iter *to)
  	 * Take i_rwsem and invalidate_lock to avoid racing with set_blocksize
  	 * changing i_blkbits/folio order and punching out the pagecache.
@@ -2151,10 +2150,9 @@ index d4b1d942f2700e435b4f4d9ad03d5aab5bd79528..a8c77f22c1bbedb419758fc5a950aa2b
  	ret = filemap_read(iocb, to, ret);
  	inode_unlock_shared(bd_inode);
  
-diff --git a/block/ioctl.c b/block/ioctl.c
-index 919066b4bb49c8ccb86c28dd4b34bfd5008d7a54..35dc079754d7692290e7a6a6ece212e043308325 100644
+diff --git a/block/ioctl.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/ioctl.c
 --- a/block/ioctl.c
-+++ b/block/ioctl.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/ioctl.c
 @@ -181,8 +181,7 @@ fail:
  static int blk_ioctl_secure_erase(struct block_device *bdev, blk_mode_t mode,
  		void __user *argp)
@@ -2185,10 +2183,9 @@ index 919066b4bb49c8ccb86c28dd4b34bfd5008d7a54..35dc079754d7692290e7a6a6ece212e0
  	if (!err)
  		err = blkdev_issue_secure_erase(bdev, start >> 9, len >> 9,
  						GFP_KERNEL);
-diff --git a/block/kyber-iosched.c b/block/kyber-iosched.c
-index 8c8bcd78ba10be02dbe4c66c19cb7caf4a0bebd8..02402d5ab626de0e68aed0a29a7a1fa144c0baa4 100644
+diff --git a/block/kyber-iosched.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/kyber-iosched.c
 --- a/block/kyber-iosched.c
-+++ b/block/kyber-iosched.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/block/kyber-iosched.c
 @@ -279,7 +279,7 @@ static void kyber_timer_fn(struct timer_list *t)
  	bool bad = false;
  
@@ -2198,10 +2195,35 @@ index 8c8bcd78ba10be02dbe4c66c19cb7caf4a0bebd8..02402d5ab626de0e68aed0a29a7a1fa1
  		struct kyber_cpu_latency *cpu_latency;
  
  		cpu_latency = per_cpu_ptr(kqd->cpu_latency, cpu);
-diff --git a/drivers/android/binder/process.rs b/drivers/android/binder/process.rs
-index f95c9e3a314d530eec7b5ff18c609f169231b783..9302347afd980209d42efbbf48b32866e1a30494 100644
+diff --git a/drivers/android/binder.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/android/binder.c
+--- a/drivers/android/binder.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/android/binder.c
+@@ -3125,8 +3125,9 @@ static int binder_proc_transaction(struct binder_transaction *t,
+ 		t_outdated->buffer = NULL;
+ 		buffer->transaction = NULL;
+ 		trace_binder_transaction_update_buffer_release(buffer);
+-		binder_release_entire_buffer(proc, NULL, buffer, false);
++		binder_release_entire_buffer(proc, NULL, buffer, true);
+ 		binder_alloc_free_buf(&proc->alloc, buffer);
++		binder_free_txn_fixups(t_outdated);
+ 		kfree(t_outdated);
+ 		binder_stats_deleted(BINDER_STAT_TRANSACTION);
+ 	}
+@@ -4070,8 +4071,9 @@ static void binder_transaction(struct binder_proc *proc,
+ 	return;
+ 
+ err_dead_proc_or_thread:
+-	binder_txn_error("%d:%d dead process or thread\n",
+-		thread->pid, proc->pid);
++	binder_txn_error("%d:%d %s process or thread\n",
++			 proc->pid, thread->pid,
++			 return_error == BR_FROZEN_REPLY ? "frozen" : "dead");
+ 	return_error_line = __LINE__;
+ 	binder_dequeue_work(proc, tcomplete);
+ err_translate_failed:
+diff --git a/drivers/android/binder/process.rs b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/android/binder/process.rs
 --- a/drivers/android/binder/process.rs
-+++ b/drivers/android/binder/process.rs
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/android/binder/process.rs
 @@ -1212,13 +1212,13 @@ impl Process {
          let ptr = reader.read::<BinderNodeDebugInfo>()?.ptr;
          let mut out = BinderNodeDebugInfo::default();
@@ -2223,10 +2245,9 @@ index f95c9e3a314d530eec7b5ff18c609f169231b783..9302347afd980209d42efbbf48b32866
              }
          }
  
-diff --git a/drivers/android/binder/thread.rs b/drivers/android/binder/thread.rs
-index b50edcd26e6a66248a53173867a83a0665c56b15..a218b55a6849dfcaa74aaec6d09421eab70d8a85 100644
+diff --git a/drivers/android/binder/thread.rs b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/android/binder/thread.rs
 --- a/drivers/android/binder/thread.rs
-+++ b/drivers/android/binder/thread.rs
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/android/binder/thread.rs
 @@ -567,20 +567,17 @@ impl Thread {
      // mangled symbol names.
      #[export_name = "rust_binder_waitlcl"]
@@ -2252,37 +2273,9 @@ index b50edcd26e6a66248a53173867a83a0665c56b15..a218b55a6849dfcaa74aaec6d09421ea
          loop {
              if let Some(work) = inner.pop_work() {
                  return Ok(Some(work));
-diff --git a/drivers/android/binder.c b/drivers/android/binder.c
-index ee17787fe6b460af2d2959e7572297175094be1e..a5e1e83da88cf6895763155cc5a6dbce6ba6db17 100644
---- a/drivers/android/binder.c
-+++ b/drivers/android/binder.c
-@@ -3125,8 +3125,9 @@ static int binder_proc_transaction(struct binder_transaction *t,
- 		t_outdated->buffer = NULL;
- 		buffer->transaction = NULL;
- 		trace_binder_transaction_update_buffer_release(buffer);
--		binder_release_entire_buffer(proc, NULL, buffer, false);
-+		binder_release_entire_buffer(proc, NULL, buffer, true);
- 		binder_alloc_free_buf(&proc->alloc, buffer);
-+		binder_free_txn_fixups(t_outdated);
- 		kfree(t_outdated);
- 		binder_stats_deleted(BINDER_STAT_TRANSACTION);
- 	}
-@@ -4070,8 +4071,9 @@ static void binder_transaction(struct binder_proc *proc,
- 	return;
- 
- err_dead_proc_or_thread:
--	binder_txn_error("%d:%d dead process or thread\n",
--		thread->pid, proc->pid);
-+	binder_txn_error("%d:%d %s process or thread\n",
-+			 proc->pid, thread->pid,
-+			 return_error == BR_FROZEN_REPLY ? "frozen" : "dead");
- 	return_error_line = __LINE__;
- 	binder_dequeue_work(proc, tcomplete);
- err_translate_failed:
-diff --git a/drivers/android/binder_alloc.c b/drivers/android/binder_alloc.c
-index f4b4f62484d3fc4d0bd2e7b637e46e140b4d1463..7567364d14a6253873b81e32bc1ac5ec55986a77 100644
+diff --git a/drivers/android/binder_alloc.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/android/binder_alloc.c
 --- a/drivers/android/binder_alloc.c
-+++ b/drivers/android/binder_alloc.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/android/binder_alloc.c
 @@ -254,7 +254,11 @@ static struct page *binder_page_lookup(struct binder_alloc *alloc,
  					       &page, NULL);
  	mmap_read_unlock(mm);
@@ -2296,10 +2289,9 @@ index f4b4f62484d3fc4d0bd2e7b637e46e140b4d1463..7567364d14a6253873b81e32bc1ac5ec
  }
  
  static int binder_page_insert(struct binder_alloc *alloc,
-diff --git a/drivers/base/power/runtime.c b/drivers/base/power/runtime.c
-index 425c44f1e4d3178c18dcf337fb41845630985f4e..08f0305065f382c81b0ea5e5badcf67d9219f0f2 100644
+diff --git a/drivers/base/power/runtime.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/base/power/runtime.c
 --- a/drivers/base/power/runtime.c
-+++ b/drivers/base/power/runtime.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/base/power/runtime.c
 @@ -331,6 +331,9 @@ static void __rpm_put_suppliers(struct device *dev, bool try_to_suspend)
  
  	list_for_each_entry_rcu(link, &dev->links.suppliers, c_node,
@@ -2333,10 +2325,9 @@ index 425c44f1e4d3178c18dcf337fb41845630985f4e..08f0305065f382c81b0ea5e5badcf67d
  		retval = 1;
  		goto out;
  	}
-diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
-index 55f52f917fb31a9e381c054839e6b058e6b9c4c5..052b5f880a5efa2494c14d25edda08c7cfaeb741 100644
+diff --git a/drivers/block/zram/zram_drv.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/block/zram/zram_drv.c
 --- a/drivers/block/zram/zram_drv.c
-+++ b/drivers/block/zram/zram_drv.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/block/zram/zram_drv.c
 @@ -463,6 +463,11 @@ struct zram_wb_req {
  	struct list_head entry;
  };
@@ -2563,10 +2554,9 @@ index 55f52f917fb31a9e381c054839e6b058e6b9c4c5..052b5f880a5efa2494c14d25edda08c7
  	bio_endio(bio);
  }
  
-diff --git a/drivers/block/zram/zram_drv.h b/drivers/block/zram/zram_drv.h
-index 2a600c48baa1bb46509c9c1649df02a5fd846d8c..1df728ae19457071839c1c3f00d2e8b44c05e119 100644
+diff --git a/drivers/block/zram/zram_drv.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/block/zram/zram_drv.h
 --- a/drivers/block/zram/zram_drv.h
-+++ b/drivers/block/zram/zram_drv.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/block/zram/zram_drv.h
 @@ -178,6 +178,7 @@ struct zram_wb_ctl {
  	wait_queue_head_t done_wait;
  	spinlock_t done_lock;
@@ -2575,10 +2565,9 @@ index 2a600c48baa1bb46509c9c1649df02a5fd846d8c..1df728ae19457071839c1c3f00d2e8b4
  	u64 processed_bytes;
  };
  
-diff --git a/drivers/block/zram/zram_ioctl.c b/drivers/block/zram/zram_ioctl.c
-index 0abb6345d286d7d16abe17705ca616f91a59829b..080f017db50b0d20389283c904dc987c2347c0de 100644
+diff --git a/drivers/block/zram/zram_ioctl.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/block/zram/zram_ioctl.c
 --- a/drivers/block/zram/zram_ioctl.c
-+++ b/drivers/block/zram/zram_ioctl.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/block/zram/zram_ioctl.c
 @@ -102,6 +102,9 @@ static int zram_process_walker(pmd_t *pmd, unsigned long start,
  			goto unlock_swap_device;
  
@@ -2589,10 +2578,9 @@ index 0abb6345d286d7d16abe17705ca616f91a59829b..080f017db50b0d20389283c904dc987c
  			/* Use PAGE_WRITEBACK for single index */
  			scan_slots_for_writeback(zram, 0, index, index+1,
  						 pp_ctl);
-diff --git a/drivers/cpufreq/cpufreq.c b/drivers/cpufreq/cpufreq.c
-index 66415bc165bfedca3f3df2e1fe9f3860d5ac391d..4606ef9d2cdfd0cd4503221cdbcc9962067f107b 100644
+diff --git a/drivers/cpufreq/cpufreq.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/cpufreq/cpufreq.c
 --- a/drivers/cpufreq/cpufreq.c
-+++ b/drivers/cpufreq/cpufreq.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/cpufreq/cpufreq.c
 @@ -538,7 +538,8 @@ void cpufreq_disable_fast_switch(struct cpufreq_policy *policy)
  EXPORT_SYMBOL_GPL(cpufreq_disable_fast_switch);
  
@@ -2745,10 +2733,29 @@ index 66415bc165bfedca3f3df2e1fe9f3860d5ac391d..4606ef9d2cdfd0cd4503221cdbcc9962
  	/* start new governor */
  	policy->governor = new_gov;
  	ret = cpufreq_init_governor(policy);
-diff --git a/drivers/cpuidle/governors/menu.c b/drivers/cpuidle/governors/menu.c
-index 3be761961f1bef41a682215a96d941cdf26546f6..713d7118dd135aca2f7218ceccc3276e19152ae5 100644
+diff --git a/drivers/cpuidle/cpuidle-psci-domain.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/cpuidle/cpuidle-psci-domain.c
+--- a/drivers/cpuidle/cpuidle-psci-domain.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/cpuidle/cpuidle-psci-domain.c
+@@ -172,10 +172,12 @@ static int psci_cpuidle_domain_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto remove_pd;
+ 
+-	/* let's try to enable OSI. */
+-	ret = psci_set_osi_mode(use_osi);
+-	if (ret)
+-		goto remove_pd;
++	if (use_osi) {
++		/* let's try to enable OSI. */
++		ret = psci_set_osi_mode(true);
++		if (ret)
++			goto remove_pd;
++	}
+ 
+ 	pr_info("Initialized CPU PM domain topology using %s mode\n",
+ 		use_osi ? "OSI" : "PC");
+diff --git a/drivers/cpuidle/governors/menu.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/cpuidle/governors/menu.c
 --- a/drivers/cpuidle/governors/menu.c
-+++ b/drivers/cpuidle/governors/menu.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/cpuidle/governors/menu.c
 @@ -245,7 +245,7 @@ static int menu_select(struct cpuidle_driver *drv, struct cpuidle_device *dev,
  
  	/* Find the shortest expected idle interval. */
@@ -2807,10 +2814,9 @@ index 3be761961f1bef41a682215a96d941cdf26546f6..713d7118dd135aca2f7218ceccc3276e
  	/*
  	 * Find the idle state with the lowest power while satisfying
  	 * our constraints.
-diff --git a/drivers/cpuidle/governors/teo.c b/drivers/cpuidle/governors/teo.c
-index 94ba00b7617d731613203c83863806f13d762f07..c3531e6f3997e0e7d8e97fe534d0f3446c8cee60 100644
+diff --git a/drivers/cpuidle/governors/teo.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/cpuidle/governors/teo.c
 --- a/drivers/cpuidle/governors/teo.c
-+++ b/drivers/cpuidle/governors/teo.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/cpuidle/governors/teo.c
 @@ -251,7 +251,7 @@ static void teo_update(struct cpuidle_driver *drv, struct cpuidle_device *dev)
  		cpu_data->state_bins[idx_timer].hits += PULSE;
  	} else {
@@ -2838,10 +2844,9 @@ index 94ba00b7617d731613203c83863806f13d762f07..c3531e6f3997e0e7d8e97fe534d0f344
  	/*
  	 * If there is a latency constraint, it may be necessary to select an
  	 * idle state shallower than the current candidate one.
-diff --git a/drivers/dma-buf/udmabuf.c b/drivers/dma-buf/udmabuf.c
-index 421d44644bc02aef2368d6afc05aeca45b6668d0..2b742037fd739d989f6294671a92321d7e9554c6 100644
+diff --git a/drivers/dma-buf/udmabuf.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/dma-buf/udmabuf.c
 --- a/drivers/dma-buf/udmabuf.c
-+++ b/drivers/dma-buf/udmabuf.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/dma-buf/udmabuf.c
 @@ -169,7 +169,7 @@ static struct sg_table *get_sg_table(struct device *dev, struct dma_buf *buf,
  		sg_set_folio(sgl, ubuf->folios[i], PAGE_SIZE,
  			     ubuf->offsets[i]);
@@ -2860,10 +2865,9 @@ index 421d44644bc02aef2368d6afc05aeca45b6668d0..2b742037fd739d989f6294671a92321d
  	sg_free_table(sg);
  	kfree(sg);
  }
-diff --git a/drivers/interconnect/core.c b/drivers/interconnect/core.c
-index 7e9b996b47c833c59873520d28c723f7ca97d07a..e3d3350b049467020958b90e6589b778f405cd60 100644
+diff --git a/drivers/interconnect/core.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/interconnect/core.c
 --- a/drivers/interconnect/core.c
-+++ b/drivers/interconnect/core.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/interconnect/core.c
 @@ -526,7 +526,7 @@ struct icc_path *of_icc_get_by_index(struct device *dev, int idx)
  	path->name = kasprintf(GFP_KERNEL, "%s-%s",
  			       src_data->node->name, dst_data->node->name);
@@ -2885,10 +2889,9 @@ index 7e9b996b47c833c59873520d28c723f7ca97d07a..e3d3350b049467020958b90e6589b778
  	}
  out:
  	mutex_unlock(&icc_lock);
-diff --git a/drivers/md/dm-bufio.c b/drivers/md/dm-bufio.c
-index 75874ab0e59210adc9619b1fa88ff86ece18276d..11b3cba20a27a25b725815adb3fa816640e020fc 100644
+diff --git a/drivers/md/dm-bufio.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/md/dm-bufio.c
 --- a/drivers/md/dm-bufio.c
-+++ b/drivers/md/dm-bufio.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/md/dm-bufio.c
 @@ -368,8 +368,8 @@ struct dm_buffer {
   *  - IO
   *  - Eviction or cache sizing.
@@ -3402,10 +3405,9 @@ index 75874ab0e59210adc9619b1fa88ff86ece18276d..11b3cba20a27a25b725815adb3fa8166
  		cond_resched();
  	}
  	mutex_unlock(&dm_bufio_clients_lock);
-diff --git a/drivers/md/dm.c b/drivers/md/dm.c
-index dc91e20ab8c0859443381ba9a0b65c709e00143d..f2f933b2ea24dfd304928f076151ab44d8aebcba 100644
+diff --git a/drivers/md/dm.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/md/dm.c
 --- a/drivers/md/dm.c
-+++ b/drivers/md/dm.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/md/dm.c
 @@ -997,7 +997,7 @@ static void __dm_io_complete(struct dm_io *io, bool first_stage)
  	if (requeued)
  		return;
@@ -3424,10 +3426,9 @@ index dc91e20ab8c0859443381ba9a0b65c709e00143d..f2f933b2ea24dfd304928f076151ab44
  		if (io_error)
  			bio->bi_status = io_error;
  		bio_endio(bio);
-diff --git a/drivers/md/persistent-data/dm-btree-remove.c b/drivers/md/persistent-data/dm-btree-remove.c
-index 942cd47eb52dacca68dbc4685e59428855593d89..aeec5b9a1dd5c53952d8d2758e89a79c83929304 100644
+diff --git a/drivers/md/persistent-data/dm-btree-remove.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/md/persistent-data/dm-btree-remove.c
 --- a/drivers/md/persistent-data/dm-btree-remove.c
-+++ b/drivers/md/persistent-data/dm-btree-remove.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/md/persistent-data/dm-btree-remove.c
 @@ -490,12 +490,20 @@ static int rebalance_children(struct shadow_spine *s,
  
  	if (le32_to_cpu(n->header.nr_entries) == 1) {
@@ -3449,10 +3450,9 @@ index 942cd47eb52dacca68dbc4685e59428855593d89..aeec5b9a1dd5c53952d8d2758e89a79c
  		memcpy(n, dm_block_data(child),
  		       dm_bm_block_size(dm_tm_get_bm(info->tm)));
  
-diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
-index 9fb54b2878e612c875465074a4dcf26851317d34..36222093dade422d37880bac570388bc453e68b5 100644
+diff --git a/drivers/ufs/core/ufshcd.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/ufs/core/ufshcd.c
 --- a/drivers/ufs/core/ufshcd.c
-+++ b/drivers/ufs/core/ufshcd.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/ufs/core/ufshcd.c
 @@ -1278,11 +1278,13 @@ static bool ufshcd_is_devfreq_scaling_required(struct ufs_hba *hba,
  static u32 ufshcd_pending_cmds(struct ufs_hba *hba)
  {
@@ -3574,10 +3574,17 @@ index 9fb54b2878e612c875465074a4dcf26851317d34..36222093dade422d37880bac570388bc
  	if (ufshcd_keep_autobkops_enabled_except_suspend(hba))
  		ufshcd_enable_auto_bkops(hba);
  	else
-diff --git a/drivers/vhost/vhost.c b/drivers/vhost/vhost.c
-index 276dded52212cdb05149da465efa432bd31e9023..a1c8157244c8721fe0185e173d6666ee64311b53 100644
+@@ -10561,6 +10567,7 @@ void ufshcd_remove(struct ufs_hba *hba)
+ {
+ 	if (hba->ufs_device_wlun)
+ 		ufshcd_rpm_get_sync(hba);
++	disable_work_sync(&hba->eeh_work);
+ 	ufs_hwmon_remove(hba);
+ 	ufs_bsg_remove(hba);
+ 	ufs_sysfs_remove_nodes(hba->dev);
+diff --git a/drivers/vhost/vhost.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/vhost/vhost.c
 --- a/drivers/vhost/vhost.c
-+++ b/drivers/vhost/vhost.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/vhost/vhost.c
 @@ -2122,6 +2122,14 @@ static long vhost_vring_set_num_addr(struct vhost_dev *d,
  		BUG();
  	}
@@ -3593,10 +3600,36 @@ index 276dded52212cdb05149da465efa432bd31e9023..a1c8157244c8721fe0185e173d6666ee
  	mutex_unlock(&vq->mutex);
  
  	return r;
-diff --git a/fs/erofs/dir.c b/fs/erofs/dir.c
-index 8eb0c846a438735ac03d84b36c49dc706f1f1d33..a03f7dcbbf76d793395104b4dc46c402580e8eb3 100644
+diff --git a/drivers/watchdog/qcom-wdt.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/watchdog/qcom-wdt.c
+--- a/drivers/watchdog/qcom-wdt.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/drivers/watchdog/qcom-wdt.c
+@@ -192,6 +192,7 @@ static int qcom_wdt_probe(struct platform_device *pdev)
+ 	struct device *dev = &pdev->dev;
+ 	struct qcom_wdt *wdt;
+ 	struct resource *res;
++	struct resource cpu_res;
+ 	struct device_node *np = dev->of_node;
+ 	const struct qcom_wdt_match_data *data;
+ 	u32 percpu_offset;
+@@ -216,10 +217,12 @@ static int qcom_wdt_probe(struct platform_device *pdev)
+ 	if (of_property_read_u32(np, "cpu-offset", &percpu_offset))
+ 		percpu_offset = 0;
+ 
+-	res->start += percpu_offset;
+-	res->end += percpu_offset;
++	/* Do not modify the platform resource: probe can run again */
++	cpu_res = *res;
++	cpu_res.start += percpu_offset;
++	cpu_res.end += percpu_offset;
+ 
+-	wdt->base = devm_ioremap_resource(dev, res);
++	wdt->base = devm_ioremap_resource(dev, &cpu_res);
+ 	if (IS_ERR(wdt->base))
+ 		return PTR_ERR(wdt->base);
+ 
+diff --git a/fs/erofs/dir.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/erofs/dir.c
 --- a/fs/erofs/dir.c
-+++ b/fs/erofs/dir.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/erofs/dir.c
 @@ -18,20 +18,18 @@ static int erofs_fill_dentries(struct inode *dir, struct dir_context *ctx,
  		const char *de_name = (char *)dentry_blk + nameoff;
  		unsigned int de_namelen;
@@ -3648,10 +3681,9 @@ index 8eb0c846a438735ac03d84b36c49dc706f1f1d33..a03f7dcbbf76d793395104b4dc46c402
  			erofs_err(sb, "invalid de[0].nameoff %u @ nid %llu",
  				  nameoff, EROFS_I(dir)->nid);
  			err = -EFSCORRUPTED;
-diff --git a/fs/erofs/zutil.c b/fs/erofs/zutil.c
-index 0dd65cefce33e22acb7a23e6bc91413fceeb0c7b..af485617fd5ff167586c63d8d6a928d73b2b3af8 100644
+diff --git a/fs/erofs/zutil.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/erofs/zutil.c
 --- a/fs/erofs/zutil.c
-+++ b/fs/erofs/zutil.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/erofs/zutil.c
 @@ -79,6 +79,8 @@ int z_erofs_gbuf_growsize(unsigned int nrpages)
  
  	for (i = 0; i < z_erofs_gbuf_count; ++i) {
@@ -3661,10 +3693,9 @@ index 0dd65cefce33e22acb7a23e6bc91413fceeb0c7b..af485617fd5ff167586c63d8d6a928d7
  		tmp_pages = kcalloc(nrpages, sizeof(*tmp_pages), GFP_KERNEL);
  		if (!tmp_pages)
  			goto out;
-diff --git a/fs/eventpoll.c b/fs/eventpoll.c
-index 0f32ec74495829c007743f01b81c3f46dfc9c2fd..055ecb7c5dead8c805129f9f77ab24ec278aad03 100644
+diff --git a/fs/eventpoll.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/eventpoll.c
 --- a/fs/eventpoll.c
-+++ b/fs/eventpoll.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/eventpoll.c
 @@ -1691,11 +1691,22 @@ static int ep_modify(struct eventpoll *ep, struct epitem *epi,
  {
  	int pwake = 0;
@@ -3731,10 +3762,9 @@ index 0f32ec74495829c007743f01b81c3f46dfc9c2fd..055ecb7c5dead8c805129f9f77ab24ec
  			else
  				result = max(result, ep_loop_check_proc(ep_tovisit, depth + 1) + 1);
  			if (result > EP_MAX_NESTS)
-diff --git a/fs/exec.c b/fs/exec.c
-index 965fdc593d65eccbe987e9f89d78a8b4f4ef9cea..76c5f257607bf836cb1409d5c29cbc287b1e5781 100644
+diff --git a/fs/exec.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/exec.c
 --- a/fs/exec.c
-+++ b/fs/exec.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/exec.c
 @@ -1222,6 +1222,17 @@ void __set_task_comm(struct task_struct *tsk, const char *buf, bool exec)
  }
  EXPORT_SYMBOL_GPL(__set_task_comm);
@@ -3802,10 +3832,86 @@ index 965fdc593d65eccbe987e9f89d78a8b4f4ef9cea..76c5f257607bf836cb1409d5c29cbc28
  	/*
  	 * Make the signal table private.
  	 */
-diff --git a/fs/ext4/inode.c b/fs/ext4/inode.c
-index f8fee863a022c69831447874a31d19031ea7b121..3e53ceea86620a33c86a3643ae12b43875776cc3 100644
+diff --git a/fs/ext4/extents_status.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/ext4/extents_status.c
+--- a/fs/ext4/extents_status.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/ext4/extents_status.c
+@@ -151,7 +151,7 @@ static int __es_remove_extent(struct inode *inode, ext4_lblk_t lblk,
+ 			      struct extent_status *prealloc);
+ static int es_reclaim_extents(struct ext4_inode_info *ei, int *nr_to_scan);
+ static int __es_shrink(struct ext4_sb_info *sbi, int nr_to_scan,
+-		       struct ext4_inode_info *locked_ei);
++		       struct ext4_inode_info *locked_ei, int *nr_scanned);
+ static int __revise_pending(struct inode *inode, ext4_lblk_t lblk,
+ 			    ext4_lblk_t len,
+ 			    struct pending_reservation **prealloc);
+@@ -1555,7 +1555,7 @@ retry:
+ }
+ 
+ static int __es_shrink(struct ext4_sb_info *sbi, int nr_to_scan,
+-		       struct ext4_inode_info *locked_ei)
++		       struct ext4_inode_info *locked_ei, int *nr_scanned)
+ {
+ 	struct ext4_inode_info *ei;
+ 	struct ext4_es_stats *es_stats;
+@@ -1564,6 +1564,7 @@ static int __es_shrink(struct ext4_sb_info *sbi, int nr_to_scan,
+ 	int nr_to_walk;
+ 	int nr_shrunk = 0;
+ 	int retried = 0, nr_skipped = 0;
++	int orig_nr_to_scan = nr_to_scan;
+ 
+ 	es_stats = &sbi->s_es_stats;
+ 	start_time = ktime_get();
+@@ -1623,6 +1624,8 @@ retry:
+ 		nr_shrunk = es_reclaim_extents(locked_ei, &nr_to_scan);
+ 
+ out:
++	*nr_scanned = orig_nr_to_scan - nr_to_scan;
++
+ 	scan_time = ktime_to_ns(ktime_sub(ktime_get(), start_time));
+ 	if (likely(es_stats->es_stats_scan_time))
+ 		es_stats->es_stats_scan_time = (scan_time +
+@@ -1659,15 +1662,36 @@ static unsigned long ext4_es_scan(struct shrinker *shrink,
+ {
+ 	struct ext4_sb_info *sbi = shrink->private_data;
+ 	int nr_to_scan = sc->nr_to_scan;
+-	int ret, nr_shrunk;
++	int ret, nr_shrunk, nr_scanned;
+ 
+ 	ret = percpu_counter_read_positive(&sbi->s_es_stats.es_stats_shk_cnt);
+ 	trace_ext4_es_shrink_scan_enter(sbi->s_sb, nr_to_scan, ret);
+ 
+-	nr_shrunk = __es_shrink(sbi, nr_to_scan, NULL);
++	nr_shrunk = __es_shrink(sbi, nr_to_scan, NULL, &nr_scanned);
++	sc->nr_scanned = nr_scanned;
+ 
+ 	ret = percpu_counter_read_positive(&sbi->s_es_stats.es_stats_shk_cnt);
+ 	trace_ext4_es_shrink_scan_exit(sbi->s_sb, nr_shrunk, ret);
++
++	/*
++	 * Key SHRINK_STOP off nr_scanned (extents actually examined), not
++	 * nr_shrunk (extents actually freed): a batch that finds every
++	 * extent still referenced correctly ages them without freeing
++	 * any, and that is real progress nr_shrunk would miss.
++	 *
++	 * nr_scanned can come back 0 for more than a genuinely empty
++	 * sbi->s_es_list: es_stats_shk_cnt is a stale percpu count, an
++	 * inode can be momentarily skipped (precached, lock contended),
++	 * or durably have nothing shrinkable (i_es_shk_nr == 0) without
++	 * es_reclaim_extents() ever touching nr_to_scan. Treat all of
++	 * these alike: not stopping doesn't help the transient cases
++	 * either, since do_shrink_slab()'s budget only decrements by
++	 * nr_scanned, so retrying forever at nr_scanned == 0 never
++	 * terminates.
++	 */
++	if (nr_scanned == 0)
++		return SHRINK_STOP;
++
+ 	return nr_shrunk;
+ }
+ 
+diff --git a/fs/ext4/inode.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/ext4/inode.c
 --- a/fs/ext4/inode.c
-+++ b/fs/ext4/inode.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/ext4/inode.c
 @@ -254,6 +254,7 @@ void ext4_evict_inode(struct inode *inode)
  	if (ext4_inode_is_fast_symlink(inode))
  		memset(EXT4_I(inode)->i_data, 0, sizeof(EXT4_I(inode)->i_data));
@@ -3843,7 +3949,22 @@ index f8fee863a022c69831447874a31d19031ea7b121..3e53ceea86620a33c86a3643ae12b438
  
  			folio_wait_writeback(folio);
  			BUG_ON(folio_test_writeback(folio));
-@@ -5955,6 +5968,22 @@ static int ext4_try_to_expand_extra_isize(struct inode *inode,
+@@ -4475,8 +4488,12 @@ static int __ext4_get_inode_loc(struct super_block *sb, unsigned long ino,
+ 
+ 		start = inode_offset & ~(inodes_per_block - 1);
+ 
+-		/* Is the inode bitmap in cache? */
+-		bitmap_bh = sb_getblk(sb, ext4_inode_bitmap(sb, gdp));
++		/*
++		 * Is the inode bitmap in cache? Non-blocking lookup: bh above
++		 * is locked, and blocking here would folio_lock() against a
++		 * block_read_full_folio() that locks bh the other way round.
++		 */
++		bitmap_bh = sb_find_get_block(sb, ext4_inode_bitmap(sb, gdp));
+ 		if (unlikely(!bitmap_bh))
+ 			goto make_io;
+ 
+@@ -5955,6 +5972,22 @@ static int ext4_try_to_expand_extra_isize(struct inode *inode,
  	if (ext4_test_inode_state(inode, EXT4_STATE_NO_EXPAND))
  		return -EOVERFLOW;
  
@@ -3866,10 +3987,9 @@ index f8fee863a022c69831447874a31d19031ea7b121..3e53ceea86620a33c86a3643ae12b438
  	/*
  	 * In nojournal mode, we can immediately attempt to expand
  	 * the inode.  When journaled, we first need to obtain extra
-diff --git a/fs/ext4/mballoc-test.c b/fs/ext4/mballoc-test.c
-index f13db95284d9e6a18dd35ed3b8dc416f61bc16af..8eacba6e780ad2d3c51e838930369c943c403e88 100644
+diff --git a/fs/ext4/mballoc-test.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/ext4/mballoc-test.c
 --- a/fs/ext4/mballoc-test.c
-+++ b/fs/ext4/mballoc-test.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/ext4/mballoc-test.c
 @@ -567,7 +567,7 @@ test_mark_diskspace_used_range(struct kunit *test,
  
  	bitmap = mbt_ctx_bitmap(sb, TEST_GOAL_GROUP);
@@ -3879,10 +3999,9 @@ index f13db95284d9e6a18dd35ed3b8dc416f61bc16af..8eacba6e780ad2d3c51e838930369c94
  	KUNIT_ASSERT_EQ(test, ret, 0);
  
  	max = EXT4_CLUSTERS_PER_GROUP(sb);
-diff --git a/fs/ext4/mballoc.c b/fs/ext4/mballoc.c
-index ed2d63b2e91dc15e038cb8a8b6e74c0a60859e37..19d3cc9fac25bf51e6a1fd83bc3ec76c5d3c8a5b 100644
+diff --git a/fs/ext4/mballoc.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/ext4/mballoc.c
 --- a/fs/ext4/mballoc.c
-+++ b/fs/ext4/mballoc.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/ext4/mballoc.c
 @@ -1638,16 +1638,17 @@ ext4_mb_load_buddy_gfp(struct super_block *sb, ext4_group_t group,
  
  	/* Avoid locking the folio in the fast path ... */
@@ -4001,10 +4120,9 @@ index ed2d63b2e91dc15e038cb8a8b6e74c0a60859e37..19d3cc9fac25bf51e6a1fd83bc3ec76c
  
  	trace_ext4_allocate_blocks(ar, (unsigned long long)block);
  
-diff --git a/fs/ext4/page-io.c b/fs/ext4/page-io.c
-index cb023922c93c822f9947fdf3b051c92cf5e94af5..61a8d043d55f104b3316511a86087d0b07429e07 100644
+diff --git a/fs/ext4/page-io.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/ext4/page-io.c
 --- a/fs/ext4/page-io.c
-+++ b/fs/ext4/page-io.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/ext4/page-io.c
 @@ -506,9 +506,15 @@ int ext4_bio_write_folio(struct ext4_io_submit *io, struct folio *folio,
  		nr_to_submit++;
  	} while ((bh = bh->b_this_page) != head);
@@ -4023,10 +4141,9 @@ index cb023922c93c822f9947fdf3b051c92cf5e94af5..61a8d043d55f104b3316511a86087d0b
  
  	bh = head = folio_buffers(folio);
  
-diff --git a/fs/ext4/xattr.c b/fs/ext4/xattr.c
-index d62fec12600a05ff7f19c99d12eaca4b80ed022a..af534a1cbffc199a03b6fbe557162f1104b84e82 100644
+diff --git a/fs/ext4/xattr.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/ext4/xattr.c
 --- a/fs/ext4/xattr.c
-+++ b/fs/ext4/xattr.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/ext4/xattr.c
 @@ -2073,12 +2073,13 @@ inserted:
  				 * stable so we can check the additional
  				 * reference fits.
@@ -4051,10 +4168,9 @@ index d62fec12600a05ff7f19c99d12eaca4b80ed022a..af534a1cbffc199a03b6fbe557162f11
  				BHDR(new_bh)->h_refcount = cpu_to_le32(ref);
  				if (ref == EXT4_XATTR_REFCOUNT_MAX)
  					clear_bit(MBE_REUSABLE_B, &ce->e_flags);
-diff --git a/fs/f2fs/data.c b/fs/f2fs/data.c
-index d86ed80ddfb0ae743b11ee9ab0718a896ebac9f4..5a26ee08848bdc6e0d8b2e1e9ea5d44335deadc2 100644
+diff --git a/fs/f2fs/data.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/f2fs/data.c
 --- a/fs/f2fs/data.c
-+++ b/fs/f2fs/data.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/f2fs/data.c
 @@ -386,14 +386,20 @@ static void f2fs_write_end_io(struct bio *bio)
  				folio->index != nid_of_node(&folio->page));
  
@@ -4151,10 +4267,9 @@ index d86ed80ddfb0ae743b11ee9ab0718a896ebac9f4..5a26ee08848bdc6e0d8b2e1e9ea5d443
  		map.m_may_create = true;
  
  	err = f2fs_map_blocks(inode, &map, F2FS_GET_BLOCK_DIO);
-diff --git a/fs/f2fs/gc.c b/fs/f2fs/gc.c
-index edfd9c7b6cd258b37383cc7780dc00f76d2fd7e9..b6e9a68ca5e8ed6bb745448199477d160f3c25a2 100644
+diff --git a/fs/f2fs/gc.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/f2fs/gc.c
 --- a/fs/f2fs/gc.c
-+++ b/fs/f2fs/gc.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/f2fs/gc.c
 @@ -1240,7 +1240,7 @@ static int ra_data_block(struct inode *inode, pgoff_t index)
  		.encrypted_page = NULL,
  		.in_list = 0,
@@ -4174,10 +4289,9 @@ index edfd9c7b6cd258b37383cc7780dc00f76d2fd7e9..b6e9a68ca5e8ed6bb745448199477d16
  	err = f2fs_submit_page_bio(&fio);
  	if (err)
  		goto put_encrypted_page;
-diff --git a/fs/f2fs/segment.c b/fs/f2fs/segment.c
-index cc5ce8c1a38d98ada61a721f09ba935d404188c5..d4983567488c44f85004a033e8af332f7bc9c164 100644
+diff --git a/fs/f2fs/segment.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/f2fs/segment.c
 --- a/fs/f2fs/segment.c
-+++ b/fs/f2fs/segment.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/f2fs/segment.c
 @@ -4077,6 +4077,7 @@ int f2fs_inplace_write_data(struct f2fs_io_info *fio)
  	else
  		err = f2fs_submit_page_bio(fio);
@@ -4186,10 +4300,9 @@ index cc5ce8c1a38d98ada61a721f09ba935d404188c5..d4983567488c44f85004a033e8af332f
  		f2fs_update_device_state(fio->sbi, fio->ino,
  						fio->new_blkaddr, 1);
  		f2fs_update_iostat(fio->sbi, fio->page->mapping->host,
-diff --git a/fs/fs-writeback.c b/fs/fs-writeback.c
-index ce332d8ed88d81a67bd65cf141e2012a1b4d4ebf..d52176af4f803abc9a67bbd6ca94b0d976619053 100644
+diff --git a/fs/fs-writeback.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/fs-writeback.c
 --- a/fs/fs-writeback.c
-+++ b/fs/fs-writeback.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/fs-writeback.c
 @@ -458,12 +458,12 @@ static bool inode_do_switch_wbs(struct inode *inode,
  		if (inode->i_state & I_DIRTY_ALL) {
  			/*
@@ -4246,10 +4359,9 @@ index ce332d8ed88d81a67bd65cf141e2012a1b4d4ebf..d52176af4f803abc9a67bbd6ca94b0d9
  	dirty = dirty * 10 / 8;
  
  	/* issue the writeback work */
-diff --git a/fs/inode.c b/fs/inode.c
-index 050a987b0071fea972bc25759ceb071f732e2569..4f92f506e2cb24c716ae84825731acc180d3f8a9 100644
+diff --git a/fs/inode.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/inode.c
 --- a/fs/inode.c
-+++ b/fs/inode.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/inode.c
 @@ -507,12 +507,11 @@ static void inode_pin_lru_isolating(struct inode *inode)
  
  static void inode_unpin_lru_isolating(struct inode *inode)
@@ -4278,10 +4390,9 @@ index 050a987b0071fea972bc25759ceb071f732e2569..4f92f506e2cb24c716ae84825731acc1
  		spin_lock(lru_lock);
  		return LRU_RETRY;
  	}
-diff --git a/fs/netfs/write_issue.c b/fs/netfs/write_issue.c
-index bf6d507578e531ff8d4ff1c5a8ec2e6682edf964..d644141bc92a195e35409c9c2ed493262de32f9e 100644
+diff --git a/fs/netfs/write_issue.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/netfs/write_issue.c
 --- a/fs/netfs/write_issue.c
-+++ b/fs/netfs/write_issue.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/fs/netfs/write_issue.c
 @@ -402,12 +402,7 @@ static int netfs_write_folio(struct netfs_io_request *wreq,
  	if (streamw)
  		netfs_issue_write(wreq, cache);
@@ -4359,10 +4470,9 @@ index bf6d507578e531ff8d4ff1c5a8ec2e6682edf964..d644141bc92a195e35409c9c2ed49326
  
  	netfs_end_issue_write(wreq);
  
-diff --git a/include/linux/blkdev.h b/include/linux/blkdev.h
-index 3f2590b24bcb1a0352f6de5e34a1d76570fb4da8..94529dfce976709534c4c8d71a943676c09d36c4 100644
+diff --git a/include/linux/blkdev.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/blkdev.h
 --- a/include/linux/blkdev.h
-+++ b/include/linux/blkdev.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/blkdev.h
 @@ -1163,16 +1163,12 @@ static inline void blk_flush_plug(struct blk_plug *plug, bool async)
  		__blk_flush_plug(plug, async);
  }
@@ -4394,10 +4504,30 @@ index 3f2590b24bcb1a0352f6de5e34a1d76570fb4da8..94529dfce976709534c4c8d71a943676
  {
  }
  
-diff --git a/include/linux/cgroup-defs.h b/include/linux/cgroup-defs.h
-index 694e6275e52874f52f4a8bc637b6b88099f9746c..731e7714623fa244074fd586bb4e5e092b5d235b 100644
+diff --git a/include/linux/bpf_lsm.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/bpf_lsm.h
+--- a/include/linux/bpf_lsm.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/bpf_lsm.h
+@@ -42,7 +42,7 @@ static inline struct bpf_storage_blob *bpf_inode(
+ 
+ extern const struct bpf_func_proto bpf_inode_storage_get_proto;
+ extern const struct bpf_func_proto bpf_inode_storage_delete_proto;
+-void bpf_inode_storage_free(struct inode *inode);
++void bpf_inode_storage_free(void *inode_security);
+ 
+ void bpf_lsm_find_cgroup_shim(const struct bpf_prog *prog, bpf_func_t *bpf_func);
+ 
+@@ -72,7 +72,7 @@ static inline struct bpf_storage_blob *bpf_inode(
+ 	return NULL;
+ }
+ 
+-static inline void bpf_inode_storage_free(struct inode *inode)
++static inline void bpf_inode_storage_free(void *inode_security)
+ {
+ }
+ 
+diff --git a/include/linux/cgroup-defs.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/cgroup-defs.h
 --- a/include/linux/cgroup-defs.h
-+++ b/include/linux/cgroup-defs.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/cgroup-defs.h
 @@ -498,7 +498,10 @@ struct cgroup {
  
  	int nr_threaded_children;	/* # of live threaded child cgroups */
@@ -4410,10 +4540,9 @@ index 694e6275e52874f52f4a8bc637b6b88099f9746c..731e7714623fa244074fd586bb4e5e09
  	unsigned int kill_seq;
  
  	struct kernfs_node *kn;		/* cgroup kernfs entry */
-diff --git a/include/linux/cgroup.h b/include/linux/cgroup.h
-index 3bb0408cbe9004bb28a188d58b8db5ae8392a103..3aa69ae05a87091bc6fcea3a70e173e3eb7ea4e5 100644
+diff --git a/include/linux/cgroup.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/cgroup.h
 --- a/include/linux/cgroup.h
-+++ b/include/linux/cgroup.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/cgroup.h
 @@ -691,6 +691,7 @@ static inline void cgroup_path_from_kernfs_id(u64 id, char *buf, size_t buflen)
  /*
   * cgroup scalable recursive statistics.
@@ -4422,10 +4551,9 @@ index 3bb0408cbe9004bb28a188d58b8db5ae8392a103..3aa69ae05a87091bc6fcea3a70e173e3
  void cgroup_rstat_updated(struct cgroup *cgrp, int cpu);
  void cgroup_rstat_flush(struct cgroup *cgrp);
  void cgroup_rstat_flush_hold(struct cgroup *cgrp);
-diff --git a/include/linux/fs.h b/include/linux/fs.h
-index 1f97ec52dcbe71cac9f2cfb3e0c332b135bc3fa8..e921e2725f2b23d0e0c8387141f931a2f9006e27 100644
+diff --git a/include/linux/fs.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/fs.h
 --- a/include/linux/fs.h
-+++ b/include/linux/fs.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/fs.h
 @@ -688,7 +688,9 @@ struct inode {
  	/* 32-bit hole */
  	struct rw_semaphore	i_rwsem;
@@ -4437,10 +4565,9 @@ index 1f97ec52dcbe71cac9f2cfb3e0c332b135bc3fa8..e921e2725f2b23d0e0c8387141f931a2
  	unsigned long		dirtied_time_when;
  
  	struct hlist_node	i_hash;
-diff --git a/include/linux/huge_mm.h b/include/linux/huge_mm.h
-index f70b048596b533f72df6c25c32aa866bc9aea748..bd34b70dd0cf9d3b5a6fce718ffd3519b764bb21 100644
+diff --git a/include/linux/huge_mm.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/huge_mm.h
 --- a/include/linux/huge_mm.h
-+++ b/include/linux/huge_mm.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/huge_mm.h
 @@ -7,6 +7,7 @@
  
  #include <linux/fs.h> /* only for vma_is_dax() */
@@ -4459,10 +4586,9 @@ index f70b048596b533f72df6c25c32aa866bc9aea748..bd34b70dd0cf9d3b5a6fce718ffd3519
  	return (IS_ENABLED(CONFIG_READ_ONLY_THP_FOR_FS)) &&
  	       !inode_is_open_for_write(inode) && S_ISREG(inode->i_mode);
  }
-diff --git a/include/linux/io_uring_types.h b/include/linux/io_uring_types.h
-index f08f9796d4d9734ba197dd58f60158d6b90817ad..8f28442b7592dc99edb9700a798787f56e606c6d 100644
+diff --git a/include/linux/io_uring_types.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/io_uring_types.h
 --- a/include/linux/io_uring_types.h
-+++ b/include/linux/io_uring_types.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/io_uring_types.h
 @@ -18,6 +18,14 @@ enum {
  	 * It's also ignored unless IORING_SETUP_DEFER_TASKRUN is set.
  	 */
@@ -4478,10 +4604,9 @@ index f08f9796d4d9734ba197dd58f60158d6b90817ad..8f28442b7592dc99edb9700a798787f5
  };
  
  enum io_uring_cmd_flags {
-diff --git a/include/linux/memcontrol.h b/include/linux/memcontrol.h
-index 8746e0bc4fcef4c38531d73e094a68450e1955f4..890290bd2c43f3921d823bb744e0866e05791308 100644
+diff --git a/include/linux/memcontrol.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/memcontrol.h
 --- a/include/linux/memcontrol.h
-+++ b/include/linux/memcontrol.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/memcontrol.h
 @@ -1861,6 +1861,16 @@ static inline void count_objcg_events(struct obj_cgroup *objcg,
  
  #endif /* CONFIG_MEMCG */
@@ -4499,10 +4624,9 @@ index 8746e0bc4fcef4c38531d73e094a68450e1955f4..890290bd2c43f3921d823bb744e0866e
  #if defined(CONFIG_MEMCG) && defined(CONFIG_ZSWAP)
  bool obj_cgroup_may_zswap(struct obj_cgroup *objcg);
  void obj_cgroup_charge_zswap(struct obj_cgroup *objcg, size_t size);
-diff --git a/include/linux/psi.h b/include/linux/psi.h
-index e0745873e3f26cf4c471aac72c0e1ed373fbb662..7966e3ac03b99be2b73d4428233d3bcd690c6e28 100644
+diff --git a/include/linux/psi.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/psi.h
 --- a/include/linux/psi.h
-+++ b/include/linux/psi.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/psi.h
 @@ -25,7 +25,9 @@ void psi_memstall_leave(unsigned long *flags);
  int psi_show(struct seq_file *s, struct psi_group *group, enum psi_res res);
  struct psi_trigger *psi_trigger_create(struct psi_group *group, char *buf,
@@ -4514,10 +4638,9 @@ index e0745873e3f26cf4c471aac72c0e1ed373fbb662..7966e3ac03b99be2b73d4428233d3bcd
  void psi_trigger_destroy(struct psi_trigger *t);
  
  __poll_t psi_trigger_poll(void **trigger_ptr, struct file *file,
-diff --git a/include/linux/sched/rt.h b/include/linux/sched/rt.h
-index 4e3338103654c5f84ef639380c6970279802b241..a50aa541c925f3125c27fa47bf9cc97b6ba5472e 100644
+diff --git a/include/linux/sched/rt.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/sched/rt.h
 --- a/include/linux/sched/rt.h
-+++ b/include/linux/sched/rt.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/sched/rt.h
 @@ -75,6 +75,10 @@ static inline struct task_struct *rt_mutex_get_top_task(struct task_struct *task
  extern void normalize_rt_tasks(void);
  
@@ -4529,10 +4652,9 @@ index 4e3338103654c5f84ef639380c6970279802b241..a50aa541c925f3125c27fa47bf9cc97b
  /*
   * default timeslice is 100 msecs (used only for SCHED_RR tasks).
   * Timeslices get refilled after they expire.
-diff --git a/include/linux/wait.h b/include/linux/wait.h
-index 2b322a9b88a2bd122d30e70a3d6eaa12c5cec244..10e46d5c3178495722f5ebb41c33d3d69d789443 100644
+diff --git a/include/linux/wait.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/wait.h
 --- a/include/linux/wait.h
-+++ b/include/linux/wait.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/linux/wait.h
 @@ -1207,14 +1207,16 @@ int autoremove_wake_function(struct wait_queue_entry *wq_entry, unsigned mode, i
  
  #define DEFINE_WAIT(name) DEFINE_WAIT_FUNC(name, autoremove_wake_function)
@@ -4552,10 +4674,9 @@ index 2b322a9b88a2bd122d30e70a3d6eaa12c5cec244..10e46d5c3178495722f5ebb41c33d3d6
  typedef int (*task_call_f)(struct task_struct *p, void *arg);
  extern int task_call_func(struct task_struct *p, task_call_f func, void *arg);
  
-diff --git a/include/net/ioam6.h b/include/net/ioam6.h
-index 2cbbee6e806aab71105df6d874092aa28078ec4b..a75912fe247e664de9e6bcda4f6662721b758a33 100644
+diff --git a/include/net/ioam6.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/net/ioam6.h
 --- a/include/net/ioam6.h
-+++ b/include/net/ioam6.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/net/ioam6.h
 @@ -60,6 +60,8 @@ void ioam6_fill_trace_data(struct sk_buff *skb,
  			   struct ioam6_trace_hdr *trace,
  			   bool is_input);
@@ -4565,10 +4686,9 @@ index 2cbbee6e806aab71105df6d874092aa28078ec4b..a75912fe247e664de9e6bcda4f666272
  int ioam6_init(void);
  void ioam6_exit(void);
  
-diff --git a/include/net/ip.h b/include/net/ip.h
-index 818b2d436620c0af052541e8e4e09949c4e6ef9e..6252dce8c6d2b0f3c1251ebbd92a2e993aad3ec6 100644
+diff --git a/include/net/ip.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/net/ip.h
 --- a/include/net/ip.h
-+++ b/include/net/ip.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/net/ip.h
 @@ -74,6 +74,13 @@ static inline unsigned int ip_hdrlen(const struct sk_buff *skb)
  	return ip_hdr(skb)->ihl * 4;
  }
@@ -4583,10 +4703,9 @@ index 818b2d436620c0af052541e8e4e09949c4e6ef9e..6252dce8c6d2b0f3c1251ebbd92a2e99
  struct ipcm_cookie {
  	struct sockcm_cookie	sockc;
  	__be32			addr;
-diff --git a/include/net/netfilter/nf_conntrack_core.h b/include/net/netfilter/nf_conntrack_core.h
-index 3384859a892101304fd64b7df4067d39dd890afb..8883575adcc1e79d24e7ef33474a94381674af8f 100644
+diff --git a/include/net/netfilter/nf_conntrack_core.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/net/netfilter/nf_conntrack_core.h
 --- a/include/net/netfilter/nf_conntrack_core.h
-+++ b/include/net/netfilter/nf_conntrack_core.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/net/netfilter/nf_conntrack_core.h
 @@ -83,6 +83,11 @@ void nf_conntrack_lock(spinlock_t *lock);
  
  extern spinlock_t nf_conntrack_expect_lock;
@@ -4599,10 +4718,9 @@ index 3384859a892101304fd64b7df4067d39dd890afb..8883575adcc1e79d24e7ef33474a9438
  /* ctnetlink code shared by both ctnetlink and nf_conntrack_bpf */
  
  static inline void __nf_ct_set_timeout(struct nf_conn *ct, u64 timeout)
-diff --git a/include/net/netfilter/nf_queue.h b/include/net/netfilter/nf_queue.h
-index 4aeffddb75861ec89c7e52ae0c0bf96999f3ed97..fc3e81c07364f237781a8dd6f3f183fc1ae67e3e 100644
+diff --git a/include/net/netfilter/nf_queue.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/net/netfilter/nf_queue.h
 --- a/include/net/netfilter/nf_queue.h
-+++ b/include/net/netfilter/nf_queue.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/net/netfilter/nf_queue.h
 @@ -6,19 +6,24 @@
  #include <linux/ipv6.h>
  #include <linux/jhash.h>
@@ -4628,10 +4746,9 @@ index 4aeffddb75861ec89c7e52ae0c0bf96999f3ed97..fc3e81c07364f237781a8dd6f3f183fc
  	u16			size; /* sizeof(entry) + saved route keys */
  
  	/* extra space to store route keys */
-diff --git a/include/net/sch_generic.h b/include/net/sch_generic.h
-index c563b79c99845687c5aee75caf96c1b796178d75..242b8ef9f827faac4edbb7ff59f667dd26daf1aa 100644
+diff --git a/include/net/sch_generic.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/net/sch_generic.h
 --- a/include/net/sch_generic.h
-+++ b/include/net/sch_generic.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/net/sch_generic.h
 @@ -766,13 +766,23 @@ static inline bool skb_skip_tc_classify(struct sk_buff *skb)
  static inline void qdisc_reset_all_tx_gt(struct net_device *dev, unsigned int i)
  {
@@ -4656,10 +4773,9 @@ index c563b79c99845687c5aee75caf96c1b796178d75..242b8ef9f827faac4edbb7ff59f667dd
  		}
  	}
  }
-diff --git a/include/net/tcp.h b/include/net/tcp.h
-index 3255a199ef60d547e84a40d4d118ed7036e8f530..853714e75a9c51ce201bb905cd92550b1d9e99dc 100644
+diff --git a/include/net/tcp.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/net/tcp.h
 --- a/include/net/tcp.h
-+++ b/include/net/tcp.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/net/tcp.h
 @@ -962,10 +962,13 @@ struct tcp_skb_cb {
  	__u32		seq;		/* Starting sequence number	*/
  	__u32		end_seq;	/* SEQ + FIN + SYN + datalen	*/
@@ -4711,10 +4827,9 @@ index 3255a199ef60d547e84a40d4d118ed7036e8f530..853714e75a9c51ce201bb905cd92550b
  
  	if (skb)
  		TCP_SKB_CB(skb)->eor = 1;
-diff --git a/include/trace/events/huge_memory.h b/include/trace/events/huge_memory.h
-index 9d5c00b0285c3483d4aefde12fb24172678e9381..623c664d5520d63250bf762e87e90b4d99bfce74 100644
+diff --git a/include/trace/events/huge_memory.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/trace/events/huge_memory.h
 --- a/include/trace/events/huge_memory.h
-+++ b/include/trace/events/huge_memory.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/trace/events/huge_memory.h
 @@ -55,10 +55,10 @@ SCAN_STATUS
  
  TRACE_EVENT(mm_khugepaged_scan_pmd,
@@ -4737,10 +4852,9 @@ index 9d5c00b0285c3483d4aefde12fb24172678e9381..623c664d5520d63250bf762e87e90b4d
  		__entry->writable = writable;
  		__entry->referenced = referenced;
  		__entry->none_or_zero = none_or_zero;
-diff --git a/include/trace/events/iocost.h b/include/trace/events/iocost.h
-index e772b1bc60d603e2b2c604152c3835d8245e0295..eb711343ce4fc532efba72119fa5f608cf544575 100644
+diff --git a/include/trace/events/iocost.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/trace/events/iocost.h
 --- a/include/trace/events/iocost.h
-+++ b/include/trace/events/iocost.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/trace/events/iocost.h
 @@ -34,6 +34,9 @@ DECLARE_EVENT_CLASS(iocost_iocg_state,
  	),
  
@@ -4762,10 +4876,9 @@ index e772b1bc60d603e2b2c604152c3835d8245e0295..eb711343ce4fc532efba72119fa5f608
  	),
  
  	TP_printk("[%s:%s] now=%llu:%llu vrate=%llu "
-diff --git a/include/trace/events/timer.h b/include/trace/events/timer.h
-index 1ef58a04fc5798011fd664e115cceb86d91a10c8..891c2411f707f2afa3344ed7c708341988fb3ca7 100644
+diff --git a/include/trace/events/timer.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/trace/events/timer.h
 --- a/include/trace/events/timer.h
-+++ b/include/trace/events/timer.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/include/trace/events/timer.h
 @@ -218,12 +218,13 @@ TRACE_EVENT(hrtimer_init,
   * hrtimer_start - called when the hrtimer is started
   * @hrtimer:	pointer to struct hrtimer
@@ -4807,10 +4920,9 @@ index 1ef58a04fc5798011fd664e115cceb86d91a10c8..891c2411f707f2afa3344ed7c7083419
  );
  
  /**
-diff --git a/io_uring/eventfd.c b/io_uring/eventfd.c
-index ffc4bd17d0786c317e4b3ca45b95c314761b6e64..1859abc53648785ecac34db09de10f4cf24329fe 100644
+diff --git a/io_uring/eventfd.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/io_uring/eventfd.c
 --- a/io_uring/eventfd.c
-+++ b/io_uring/eventfd.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/io_uring/eventfd.c
 @@ -35,13 +35,14 @@ static void io_eventfd_do_signal(struct rcu_head *rcu)
  {
  	struct io_ev_fd *ev_fd = container_of(rcu, struct io_ev_fd, rcu);
@@ -4845,20 +4957,18 @@ index ffc4bd17d0786c317e4b3ca45b95c314761b6e64..1859abc53648785ecac34db09de10f4c
  }
  
  int io_eventfd_register(struct io_ring_ctx *ctx, void __user *arg,
-diff --git a/io_uring/eventfd.h b/io_uring/eventfd.h
-index d394f49c6321059266771f4ba6bd5cc422608b3b..c93f32d5940729afd231f6cc4bb2a24503335356 100644
+diff --git a/io_uring/eventfd.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/io_uring/eventfd.h
 --- a/io_uring/eventfd.h
-+++ b/io_uring/eventfd.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/io_uring/eventfd.h
 @@ -5,4 +5,4 @@ int io_eventfd_register(struct io_ring_ctx *ctx, void __user *arg,
  int io_eventfd_unregister(struct io_ring_ctx *ctx);
  
  void io_eventfd_flush_signal(struct io_ring_ctx *ctx);
 -void io_eventfd_signal(struct io_ring_ctx *ctx);
 +void io_eventfd_signal(struct io_ring_ctx *ctx, bool defer);
-diff --git a/io_uring/futex.c b/io_uring/futex.c
-index a3d2b700b480c9698e6c904f45a16b547a5521fa..589769761cea1b6f3b0b394996fe9e092900a1b2 100644
+diff --git a/io_uring/futex.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/io_uring/futex.c
 --- a/io_uring/futex.c
-+++ b/io_uring/futex.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/io_uring/futex.c
 @@ -201,7 +201,7 @@ static void io_futex_wakev_fn(struct wake_q_head *wake_q, struct futex_q *q)
  
  	io_req_set_res(req, 0, 0);
@@ -4877,10 +4987,9 @@ index a3d2b700b480c9698e6c904f45a16b547a5521fa..589769761cea1b6f3b0b394996fe9e09
  }
  
  static struct io_futex_data *io_alloc_ifd(struct io_ring_ctx *ctx)
-diff --git a/io_uring/io_uring.c b/io_uring/io_uring.c
-index e8e0bba24f0248d325583eb298be7142d86eeb55..e883732bc28905ec051e921002f87ef5df9164a4 100644
+diff --git a/io_uring/io_uring.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/io_uring/io_uring.c
 --- a/io_uring/io_uring.c
-+++ b/io_uring/io_uring.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/io_uring/io_uring.c
 @@ -1212,7 +1212,7 @@ static inline void io_req_local_work_add(struct io_kiocb *req,
  		if (ctx->flags & IORING_SETUP_TASKRUN_FLAG)
  			atomic_or(IORING_SQ_TASKRUN, &ctx->rings->sq_flags);
@@ -4890,10 +4999,9 @@ index e8e0bba24f0248d325583eb298be7142d86eeb55..e883732bc28905ec051e921002f87ef5
  	}
  
  	nr_wait = atomic_read(&ctx->cq_wait_nr);
-diff --git a/io_uring/poll.c b/io_uring/poll.c
-index c833fd18d0efd2ca2fd85999d567b98f69d20ba3..e67db2b38f7262469bcfbfd6bb7595225bc25f03 100644
+diff --git a/io_uring/poll.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/io_uring/poll.c
 --- a/io_uring/poll.c
-+++ b/io_uring/poll.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/io_uring/poll.c
 @@ -169,12 +169,24 @@ static void io_poll_tw_hash_eject(struct io_kiocb *req, struct io_tw_state *ts)
  	}
  }
@@ -5119,10 +5227,9 @@ index c833fd18d0efd2ca2fd85999d567b98f69d20ba3..e67db2b38f7262469bcfbfd6bb759522
  		}
  		if (poll_update->update_user_data)
  			preq->cqe.user_data = poll_update->new_user_data;
-diff --git a/io_uring/waitid.c b/io_uring/waitid.c
-index ecaa358d0ad87b8adec066235a23b707d25ff5b3..66ca167da94252fd78533e5020795ffbf875f135 100644
+diff --git a/io_uring/waitid.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/io_uring/waitid.c
 --- a/io_uring/waitid.c
-+++ b/io_uring/waitid.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/io_uring/waitid.c
 @@ -279,7 +279,7 @@ static int io_waitid_wait(struct wait_queue_entry *wait, unsigned mode,
  		return 1;
  
@@ -5132,10 +5239,9 @@ index ecaa358d0ad87b8adec066235a23b707d25ff5b3..66ca167da94252fd78533e5020795ffb
  	return 1;
  }
  
-diff --git a/kernel/bpf/arraymap.c b/kernel/bpf/arraymap.c
-index 0a4d97d09dc4e30add3bc5d38f5948a6fc5051ee..4b9a135946969593b4ddd276da00c92f29b723bd 100644
+diff --git a/kernel/bpf/arraymap.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/bpf/arraymap.c
 --- a/kernel/bpf/arraymap.c
-+++ b/kernel/bpf/arraymap.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/bpf/arraymap.c
 @@ -999,8 +999,10 @@ static void bpf_fd_array_map_clear(struct bpf_map *map, bool need_defer)
  	struct bpf_array *array = container_of(map, struct bpf_array, map);
  	int i;
@@ -5148,10 +5254,119 @@ index 0a4d97d09dc4e30add3bc5d38f5948a6fc5051ee..4b9a135946969593b4ddd276da00c92f
  }
  
  static void prog_array_map_seq_show_elem(struct bpf_map *map, void *key,
-diff --git a/kernel/bpf/hashtab.c b/kernel/bpf/hashtab.c
-index 26883a997e717b8a3f8ad83cc85fa495d099e356..43eab7d0b1a5bfb529c0805f9311197d2be495c1 100644
+diff --git a/kernel/bpf/bpf_inode_storage.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/bpf/bpf_inode_storage.c
+--- a/kernel/bpf/bpf_inode_storage.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/bpf/bpf_inode_storage.c
+@@ -21,15 +21,12 @@
+ 
+ DEFINE_BPF_STORAGE_CACHE(inode_cache);
+ 
++/* The owner is the blob: the inode can be freed ahead of it. */
+ static struct bpf_local_storage __rcu **
+ inode_storage_ptr(void *owner)
+ {
+-	struct inode *inode = owner;
+-	struct bpf_storage_blob *bsb;
++	struct bpf_storage_blob *bsb = owner;
+ 
+-	bsb = bpf_inode(inode);
+-	if (!bsb)
+-		return NULL;
+ 	return &bsb->storage;
+ }
+ 
+@@ -54,14 +51,12 @@ static struct bpf_local_storage_data *inode_storage_lookup(struct inode *inode,
+ 	return bpf_local_storage_lookup(inode_storage, smap, cacheit_lockit);
+ }
+ 
+-void bpf_inode_storage_free(struct inode *inode)
++void bpf_inode_storage_free(void *inode_security)
+ {
+ 	struct bpf_local_storage *local_storage;
+ 	struct bpf_storage_blob *bsb;
+ 
+-	bsb = bpf_inode(inode);
+-	if (!bsb)
+-		return;
++	bsb = inode_security + bpf_lsm_blob_sizes.lbs_inode;
+ 
+ 	rcu_read_lock();
+ 
+@@ -91,14 +86,16 @@ static long bpf_fd_inode_storage_update_elem(struct bpf_map *map, void *key,
+ 					     void *value, u64 map_flags)
+ {
+ 	struct bpf_local_storage_data *sdata;
++	struct bpf_storage_blob *bsb;
+ 	CLASS(fd_raw, f)(*(int *)key);
+ 
+ 	if (fd_empty(f))
+ 		return -EBADF;
+-	if (!inode_storage_ptr(file_inode(fd_file(f))))
++	bsb = bpf_inode(file_inode(fd_file(f)));
++	if (!bsb)
+ 		return -EBADF;
+ 
+-	sdata = bpf_local_storage_update(file_inode(fd_file(f)),
++	sdata = bpf_local_storage_update(bsb,
+ 					 (struct bpf_local_storage_map *)map,
+ 					 value, map_flags, GFP_ATOMIC);
+ 	return PTR_ERR_OR_ZERO(sdata);
+@@ -131,29 +128,35 @@ BPF_CALL_5(bpf_inode_storage_get, struct bpf_map *, map, struct inode *, inode,
+ 	   void *, value, u64, flags, gfp_t, gfp_flags)
+ {
+ 	struct bpf_local_storage_data *sdata;
++	struct bpf_storage_blob *bsb;
+ 
+ 	WARN_ON_ONCE(!bpf_rcu_lock_held());
+ 	if (flags & ~(BPF_LOCAL_STORAGE_GET_F_CREATE))
+ 		return (unsigned long)NULL;
+ 
+-	/* explicitly check that the inode_storage_ptr is not
++	if (!inode)
++		return (unsigned long)NULL;
++
++	/* explicitly check that the blob is not
+ 	 * NULL as inode_storage_lookup returns NULL in this case and
+ 	 * bpf_local_storage_update expects the owner to have a
+ 	 * valid storage pointer.
+ 	 */
+-	if (!inode || !inode_storage_ptr(inode))
++	bsb = bpf_inode(inode);
++	if (!bsb)
+ 		return (unsigned long)NULL;
+ 
+ 	sdata = inode_storage_lookup(inode, map, true);
+ 	if (sdata)
+ 		return (unsigned long)sdata->data;
+ 
+-	/* This helper must only called from where the inode is guaranteed
+-	 * to have a refcount and cannot be freed.
++	/* This helper must only be called from places where the lifetime of the
++	 * inode is guaranteed. Either by being refcounted or by being protected
++	 * by an RCU read-side critical section.
+ 	 */
+ 	if (flags & BPF_LOCAL_STORAGE_GET_F_CREATE) {
+ 		sdata = bpf_local_storage_update(
+-			inode, (struct bpf_local_storage_map *)map, value,
++			bsb, (struct bpf_local_storage_map *)map, value,
+ 			BPF_NOEXIST, gfp_flags);
+ 		return IS_ERR(sdata) ? (unsigned long)NULL :
+ 					     (unsigned long)sdata->data;
+@@ -169,8 +172,9 @@ BPF_CALL_2(bpf_inode_storage_delete,
+ 	if (!inode)
+ 		return -EINVAL;
+ 
+-	/* This helper must only called from where the inode is guaranteed
+-	 * to have a refcount and cannot be freed.
++	/* This helper must only be called from places where the lifetime of the
++	 * inode is guaranteed. Either by being refcounted or by being protected
++	 * by an RCU read-side critical section.
+ 	 */
+ 	return inode_storage_delete(inode, map);
+ }
+diff --git a/kernel/bpf/hashtab.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/bpf/hashtab.c
 --- a/kernel/bpf/hashtab.c
-+++ b/kernel/bpf/hashtab.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/bpf/hashtab.c
 @@ -195,20 +195,30 @@ static bool htab_is_percpu(const struct bpf_htab *htab)
  		htab->map.map_type == BPF_MAP_TYPE_LRU_PERCPU_HASH;
  }
@@ -5614,10 +5829,9 @@ index 26883a997e717b8a3f8ad83cc85fa495d099e356..43eab7d0b1a5bfb529c0805f9311197d
  			}
  			num_elems++;
  			ret = callback_fn((u64)(long)map, (u64)(long)key,
-diff --git a/kernel/bpf/verifier.c b/kernel/bpf/verifier.c
-index 18562550f3707ceb96cea3dd677057caf8c4d70e..c67897317ef025ee5eca7957079625d78b381659 100644
+diff --git a/kernel/bpf/verifier.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/bpf/verifier.c
 --- a/kernel/bpf/verifier.c
-+++ b/kernel/bpf/verifier.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/bpf/verifier.c
 @@ -5382,6 +5382,9 @@ static int map_kptr_match_type(struct bpf_verifier_env *env,
  	int perm_flags;
  	const char *reg_name = "";
@@ -5637,10 +5851,9 @@ index 18562550f3707ceb96cea3dd677057caf8c4d70e..c67897317ef025ee5eca7957079625d7
  		goto bad_type;
  
  	/* We need to verify reg->type and reg->btf, before accessing reg->btf */
-diff --git a/kernel/cgroup/cgroup.c b/kernel/cgroup/cgroup.c
-index 793921a2674fbb4403d5609a7cc09cb6dc35fb40..83698ece8af464ffe979bddda423b4ab921d6a3a 100644
+diff --git a/kernel/cgroup/cgroup.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/cgroup/cgroup.c
 --- a/kernel/cgroup/cgroup.c
-+++ b/kernel/cgroup/cgroup.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/cgroup/cgroup.c
 @@ -3908,33 +3908,62 @@ static int cgroup_cpu_pressure_show(struct seq_file *seq, void *v)
  static ssize_t pressure_write(struct kernfs_open_file *of, char *buf,
  			      size_t nbytes, enum psi_res res)
@@ -5791,10 +6004,9 @@ index 793921a2674fbb4403d5609a7cc09cb6dc35fb40..83698ece8af464ffe979bddda423b4ab
  	return ret;
  
  err:
-diff --git a/kernel/cgroup/rstat.c b/kernel/cgroup/rstat.c
-index c4ce2f5a9745f60b65b6a5d65409a5281606e43e..d8bdebdeac0234c40b5bee56cf827c5ce3476314 100644
+diff --git a/kernel/cgroup/rstat.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/cgroup/rstat.c
 --- a/kernel/cgroup/rstat.c
-+++ b/kernel/cgroup/rstat.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/cgroup/rstat.c
 @@ -1,6 +1,7 @@
  // SPDX-License-Identifier: GPL-2.0-only
  #include "cgroup-internal.h"
@@ -5849,10 +6061,9 @@ index c4ce2f5a9745f60b65b6a5d65409a5281606e43e..d8bdebdeac0234c40b5bee56cf827c5c
  	put_cpu_ptr(rstatc);
  }
  
-diff --git a/kernel/futex/core.c b/kernel/futex/core.c
-index fb9b390e08a24cff1341940d22db6063402d9630..55e95e80a22a37c1076016d836b72ded1464d08e 100644
+diff --git a/kernel/futex/core.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/futex/core.c
 --- a/kernel/futex/core.c
-+++ b/kernel/futex/core.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/futex/core.c
 @@ -686,8 +686,11 @@ retry:
  		return -1;
  
@@ -5963,10 +6174,9 @@ index fb9b390e08a24cff1341940d22db6063402d9630..55e95e80a22a37c1076016d836b72ded
  	/*
  	 * Ok, this dying thread is truly holding a futex
  	 * of interest. Set the OWNER_DIED bit atomically
-diff --git a/kernel/futex/pi.c b/kernel/futex/pi.c
-index 635c7d5d42220b089102fa13336e9a099d2f0916..ccd5d19dea68a7eafb378d58f59532d5d9b74de5 100644
+diff --git a/kernel/futex/pi.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/futex/pi.c
 --- a/kernel/futex/pi.c
-+++ b/kernel/futex/pi.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/futex/pi.c
 @@ -918,7 +918,7 @@ int fixup_pi_owner(u32 __user *uaddr, struct futex_q *q, int locked)
  int futex_lock_pi(u32 __user *uaddr, unsigned int flags, ktime_t *time, int trylock)
  {
@@ -5984,10 +6194,9 @@ index 635c7d5d42220b089102fa13336e9a099d2f0916..ccd5d19dea68a7eafb378d58f59532d5
  	ret = get_futex_key(uaddr, flags, &q.key, FUTEX_WRITE);
  	if (unlikely(ret != 0))
  		goto out;
-diff --git a/kernel/futex/requeue.c b/kernel/futex/requeue.c
-index f4a69942780f615e5d2a9a486d203feb7cb5bca0..bdc966eda60c407719127e8bc83c3c6a05dbf6de 100644
+diff --git a/kernel/futex/requeue.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/futex/requeue.c
 --- a/kernel/futex/requeue.c
-+++ b/kernel/futex/requeue.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/futex/requeue.c
 @@ -149,8 +149,16 @@ static inline void futex_requeue_pi_complete(struct futex_q *q, int locked)
  	} while (!atomic_try_cmpxchg(&q->requeue_state, &old, new));
  
@@ -6029,10 +6238,9 @@ index f4a69942780f615e5d2a9a486d203feb7cb5bca0..bdc966eda60c407719127e8bc83c3c6a
  		plist_del(&q->list, &hb->chain);
  		futex_hb_waiters_dec(hb);
  	}
-diff --git a/kernel/futex/syscalls.c b/kernel/futex/syscalls.c
-index 7a3da1c4894b47335735d0d37973301e7fc22159..6c00e2f555ea1f2efeb83fa5b4f11f8cdfa34a51 100644
+diff --git a/kernel/futex/syscalls.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/futex/syscalls.c
 --- a/kernel/futex/syscalls.c
-+++ b/kernel/futex/syscalls.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/futex/syscalls.c
 @@ -461,6 +461,14 @@ SYSCALL_DEFINE4(futex_requeue,
  	if (ret)
  		return ret;
@@ -6048,10 +6256,9 @@ index 7a3da1c4894b47335735d0d37973301e7fc22159..6c00e2f555ea1f2efeb83fa5b4f11f8c
  	cmpval = futexes[0].w.val;
  
  	return futex_requeue(u64_to_user_ptr(futexes[0].w.uaddr), futexes[0].w.flags,
-diff --git a/kernel/irq/irqdomain.c b/kernel/irq/irqdomain.c
-index e0bff21f30e0a997464b48cc2bdfa67196d76009..675b7a356e595615a5589b77a731118b6545e126 100644
+diff --git a/kernel/irq/irqdomain.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/irq/irqdomain.c
 --- a/kernel/irq/irqdomain.c
-+++ b/kernel/irq/irqdomain.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/irq/irqdomain.c
 @@ -1632,7 +1632,7 @@ static int irq_domain_alloc_irqs_locked(struct irq_domain *domain, int irq_base,
  	for (i = 0; i < nr_irqs; i++) {
  		ret = irq_domain_trim_hierarchy(virq + i);
@@ -6070,10 +6277,9 @@ index e0bff21f30e0a997464b48cc2bdfa67196d76009..675b7a356e595615a5589b77a731118b
  out_free_irq_data:
  	irq_domain_free_irq_data(virq, nr_irqs);
  out_free_desc:
-diff --git a/kernel/irq_work.c b/kernel/irq_work.c
-index a65f9370e165d08269d2d40ad57b79d3d8a688e5..6573b78887c0d4c1b54b1ecedcc8df9bab62e1b8 100644
+diff --git a/kernel/irq_work.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/irq_work.c
 --- a/kernel/irq_work.c
-+++ b/kernel/irq_work.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/irq_work.c
 @@ -293,6 +293,12 @@ void irq_work_sync(struct irq_work *work)
  	    !arch_irq_work_has_interrupt()) {
  		rcuwait_wait_event(&work->irqwait, !irq_work_is_busy(work),
@@ -6095,10 +6301,9 @@ index a65f9370e165d08269d2d40ad57b79d3d8a688e5..6573b78887c0d4c1b54b1ecedcc8df9b
  	irq_work_run_list(this_cpu_ptr(&lazy_list));
  }
  
-diff --git a/kernel/rcu/tree.c b/kernel/rcu/tree.c
-index 7b073b8b5e91af3acb5385205d771ea4d606f946..c281866fb907fa7f55a2913beb926a88590eb1ba 100644
+diff --git a/kernel/rcu/tree.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/rcu/tree.c
 --- a/kernel/rcu/tree.c
-+++ b/kernel/rcu/tree.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/rcu/tree.c
 @@ -1065,38 +1065,6 @@ static bool rcu_future_gp_cleanup(struct rcu_node *rnp)
  	return needmore;
  }
@@ -6156,10 +6361,9 @@ index 7b073b8b5e91af3acb5385205d771ea4d606f946..c281866fb907fa7f55a2913beb926a88
  	smp_store_release(&rdp->barrier_seq_snap, gseq);
  }
  
-diff --git a/kernel/rcu/tree.h b/kernel/rcu/tree.h
-index 8ba04b179416a036136e18a53236d055585fdfc0..98856a64a266de9705f20287f3eba18cc388f884 100644
+diff --git a/kernel/rcu/tree.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/rcu/tree.h
 --- a/kernel/rcu/tree.h
-+++ b/kernel/rcu/tree.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/rcu/tree.h
 @@ -202,7 +202,7 @@ struct rcu_data {
  					/*  during and after the last grace */
  					/* period it is aware of. */
@@ -6186,10 +6390,9 @@ index 8ba04b179416a036136e18a53236d055585fdfc0..98856a64a266de9705f20287f3eba18c
  static bool rcu_nocb_flush_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
  				  unsigned long j, bool lazy);
  static void call_rcu_nocb(struct rcu_data *rdp, struct rcu_head *head,
-diff --git a/kernel/rcu/tree_exp.h b/kernel/rcu/tree_exp.h
-index 6814d96fdbe4f06fea1d3530924da8e17635a86e..e0c1e19933e15a91e56a77857f4fd3adef33ee8d 100644
+diff --git a/kernel/rcu/tree_exp.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/rcu/tree_exp.h
 --- a/kernel/rcu/tree_exp.h
-+++ b/kernel/rcu/tree_exp.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/rcu/tree_exp.h
 @@ -202,7 +202,7 @@ static void __rcu_report_exp_rnp(struct rcu_node *rnp,
  		if (rnp->parent == NULL) {
  			raw_spin_unlock_irqrestore_rcu_node(rnp, flags);
@@ -6199,10 +6402,9 @@ index 6814d96fdbe4f06fea1d3530924da8e17635a86e..e0c1e19933e15a91e56a77857f4fd3ad
  
  			break;
  		}
-diff --git a/kernel/rcu/tree_nocb.h b/kernel/rcu/tree_nocb.h
-index a1a5942d70170bb4f0a829ab217ded19a627f136..3d184bbd13ef0df33acafd9f4b29f1537ddcc33c 100644
+diff --git a/kernel/rcu/tree_nocb.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/rcu/tree_nocb.h
 --- a/kernel/rcu/tree_nocb.h
-+++ b/kernel/rcu/tree_nocb.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/rcu/tree_nocb.h
 @@ -192,7 +192,7 @@ static void rcu_init_one_nocb(struct rcu_node *rnp)
  
  static bool __wake_nocb_gp(struct rcu_data *rdp_gp,
@@ -6400,10 +6602,9 @@ index a1a5942d70170bb4f0a829ab217ded19a627f136..3d184bbd13ef0df33acafd9f4b29f153
  {
  	return false;
  }
-diff --git a/kernel/rcu/tree_plugin.h b/kernel/rcu/tree_plugin.h
-index b08522e706de657d501622dc1822d722ed6c6205..62b85334afa9aae6a1b8e6d958c98fa42c46ec20 100644
+diff --git a/kernel/rcu/tree_plugin.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/rcu/tree_plugin.h
 --- a/kernel/rcu/tree_plugin.h
-+++ b/kernel/rcu/tree_plugin.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/rcu/tree_plugin.h
 @@ -487,8 +487,8 @@ rcu_preempt_deferred_qs_irqrestore(struct task_struct *t, unsigned long flags)
  	union rcu_special special;
  
@@ -6583,10 +6784,9 @@ index b08522e706de657d501622dc1822d722ed6c6205..62b85334afa9aae6a1b8e6d958c98fa4
  		rcu_momentary_eqs();
  out:
  	rcu_tasks_qs(current, preempt);
-diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index 3caa5431908f7474d8c15591975c530fa6b380dc..4c840388432ae0e397933857a9cb0005d7175ba8 100644
+diff --git a/kernel/sched/core.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/core.c
 --- a/kernel/sched/core.c
-+++ b/kernel/sched/core.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/core.c
 @@ -5075,6 +5075,7 @@ static void __sched_fork(unsigned long clone_flags, struct task_struct *p)
  	p->se.nr_migrations		= 0;
  	p->se.vruntime			= 0;
@@ -6640,10 +6840,9 @@ index 3caa5431908f7474d8c15591975c530fa6b380dc..4c840388432ae0e397933857a9cb0005
  		balance_push_set(cpu, false);
  		set_cpu_active(cpu, true);
  		sched_update_numa(cpu, true);
-diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
-index 66f23b05963028c8990d0d56654fb132b6a34bcb..8e8898e8b56e8abccff855a778bd02421665d3bf 100644
+diff --git a/kernel/sched/cpufreq_schedutil.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/cpufreq_schedutil.c
 --- a/kernel/sched/cpufreq_schedutil.c
-+++ b/kernel/sched/cpufreq_schedutil.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/cpufreq_schedutil.c
 @@ -61,6 +61,29 @@ static DEFINE_PER_CPU(struct sugov_cpu, sugov_cpu);
  
  /************************ Governor internals ***********************/
@@ -6721,10 +6920,9 @@ index 66f23b05963028c8990d0d56654fb132b6a34bcb..8e8898e8b56e8abccff855a778bd0242
  	return 0;
  }
  
-diff --git a/kernel/sched/deadline.c b/kernel/sched/deadline.c
-index 7c4dd5714e43af4487efc65f5be7377baace9d06..62a9f4abdb8aefb6738d2c3b0a5ec8564b10447b 100644
+diff --git a/kernel/sched/deadline.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/deadline.c
 --- a/kernel/sched/deadline.c
-+++ b/kernel/sched/deadline.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/deadline.c
 @@ -453,7 +453,7 @@ static void task_non_contending(struct sched_dl_entity *dl_se)
  			if (!dl_task(p) || READ_ONCE(p->__state) == TASK_DEAD) {
  				struct dl_bw *dl_b = dl_bw_of(task_cpu(p));
@@ -6825,10 +7023,9 @@ index 7c4dd5714e43af4487efc65f5be7377baace9d06..62a9f4abdb8aefb6738d2c3b0a5ec856
  
  #ifdef CONFIG_RT_MUTEXES
  	dl_se->pi_se			= dl_se;
-diff --git a/kernel/sched/debug.c b/kernel/sched/debug.c
-index 131188c9b99f352de2e5249221e908472c5dfb01..86c9212c02591757338dbf6eca697c646e23dcf3 100644
+diff --git a/kernel/sched/debug.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/debug.c
 --- a/kernel/sched/debug.c
-+++ b/kernel/sched/debug.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/debug.c
 @@ -380,6 +380,9 @@ static ssize_t sched_fair_server_write(struct file *filp, const char __user *ubu
  			return  -EINVAL;
  		}
@@ -6839,10 +7036,9 @@ index 131188c9b99f352de2e5249221e908472c5dfb01..86c9212c02591757338dbf6eca697c64
  		update_rq_clock(rq);
  		dl_server_stop(&rq->fair_server);
  
-diff --git a/kernel/sched/ext.c b/kernel/sched/ext.c
-index 57ba00910dd583f4f6033d3e10b528a1083aed29..4e0e59046a47ad4d6c99f0e000293da75706a044 100644
+diff --git a/kernel/sched/ext.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/ext.c
 --- a/kernel/sched/ext.c
-+++ b/kernel/sched/ext.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/ext.c
 @@ -730,8 +730,9 @@ enum scx_enq_flags {
  	 * %SCX_OPS_ENQ_LAST is specified, they're ops.enqueue()'d with the
  	 * %SCX_ENQ_LAST flag set.
@@ -7635,10 +7831,9 @@ index 57ba00910dd583f4f6033d3e10b528a1083aed29..4e0e59046a47ad4d6c99f0e000293da7
  BTF_ID_FLAGS(func, scx_bpf_exit_bstr, KF_TRUSTED_ARGS)
  BTF_ID_FLAGS(func, scx_bpf_error_bstr, KF_TRUSTED_ARGS)
  BTF_ID_FLAGS(func, scx_bpf_dump_bstr, KF_TRUSTED_ARGS)
-diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index 3723601613da49e5dbdd179d1a1ffc1a474dfc9a..9932ef9a4fdd0b8ab023df29bf4cb792c08c7716 100644
+diff --git a/kernel/sched/fair.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/fair.c
 --- a/kernel/sched/fair.c
-+++ b/kernel/sched/fair.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/fair.c
 @@ -4505,7 +4505,8 @@ static inline void
  update_tg_cfs_runnable(struct cfs_rq *cfs_rq, struct sched_entity *se, struct cfs_rq *gcfs_rq)
  {
@@ -7776,10 +7971,9 @@ index 3723601613da49e5dbdd179d1a1ffc1a474dfc9a..9932ef9a4fdd0b8ab023df29bf4cb792
  	do {
  		struct sg_lb_stats *sgs = &tmp_sgs;
  		int local_group;
-diff --git a/kernel/sched/idle.c b/kernel/sched/idle.c
-index 624ef809f6715934e70083d8dac2c3d8923bcd1e..1f0f0d9a5a5cf6041a09537444c5581774eb10f6 100644
+diff --git a/kernel/sched/idle.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/idle.c
 --- a/kernel/sched/idle.c
-+++ b/kernel/sched/idle.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/idle.c
 @@ -155,6 +155,14 @@ static int call_cpuidle(struct cpuidle_driver *drv, struct cpuidle_device *dev,
  	return cpuidle_enter(drv, dev, next_state);
  }
@@ -7874,10 +8068,9 @@ index 624ef809f6715934e70083d8dac2c3d8923bcd1e..1f0f0d9a5a5cf6041a09537444c55817
  		arch_cpu_idle_exit();
  	}
  
-diff --git a/kernel/sched/pelt.c b/kernel/sched/pelt.c
-index 3cf78dc9e8a26e2dd45001980905c8666bc69d6f..d27c7290070c7b0e9cb509d706fab468d5519b9d 100644
+diff --git a/kernel/sched/pelt.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/pelt.c
 --- a/kernel/sched/pelt.c
-+++ b/kernel/sched/pelt.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/pelt.c
 @@ -98,7 +98,7 @@ static u32 __accumulate_pelt_segments(u64 periods, u32 d1, u32 d3)
   *      d1 y^p + 1024 \Sum y^n + d3 y^0		(Step 2)
   *                     n=1
@@ -7887,10 +8080,21 @@ index 3cf78dc9e8a26e2dd45001980905c8666bc69d6f..d27c7290070c7b0e9cb509d706fab468
  accumulate_sum(u64 delta, struct sched_avg *sa,
  	       unsigned long load, unsigned long runnable, int running)
  {
-diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
-index 5912d818e859efcb9cdbcab5afd39e98e7eec4e5..9e7a7e4758f7d5e80db469ad9abce281b69bc890 100644
+@@ -139,9 +139,9 @@ accumulate_sum(u64 delta, struct sched_avg *sa,
+ 	sa->period_contrib = delta;
+ 
+ 	if (load)
+-		sa->load_sum += load * contrib;
++		sa->load_sum += (u64)load * contrib;
+ 	if (runnable)
+-		sa->runnable_sum += runnable * contrib << SCHED_CAPACITY_SHIFT;
++		sa->runnable_sum += (u64)runnable * contrib << SCHED_CAPACITY_SHIFT;
+ 	if (running)
+ 		sa->util_sum += contrib << SCHED_CAPACITY_SHIFT;
+ 
+diff --git a/kernel/sched/psi.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/psi.c
 --- a/kernel/sched/psi.c
-+++ b/kernel/sched/psi.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/psi.c
 @@ -1135,6 +1135,12 @@ void psi_cgroup_free(struct cgroup *cgroup)
  		return;
  
@@ -8021,10 +8225,9 @@ index 5912d818e859efcb9cdbcab5afd39e98e7eec4e5..9e7a7e4758f7d5e80db469ad9abce281
  	smp_store_release(&seq->private, new);
  	mutex_unlock(&seq->lock);
  
-diff --git a/kernel/sched/rt.c b/kernel/sched/rt.c
-index 5e4263893d8c2ac23526a070fe7bbd942c0bc44b..b9528cfe6a79c357edf19276b461756cca91cb53 100644
+diff --git a/kernel/sched/rt.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/rt.c
 --- a/kernel/sched/rt.c
-+++ b/kernel/sched/rt.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/rt.c
 @@ -1589,6 +1589,11 @@ bool cpu_busy_with_softirqs(int cpu)
  	return softirqs & LONG_SOFTIRQ_MASK;
  }
@@ -8065,10 +8268,9 @@ index 5e4263893d8c2ac23526a070fe7bbd942c0bc44b..b9528cfe6a79c357edf19276b461756c
  	u64 period, runtime;
  
  	period = ktime_to_ns(tg->rt_bandwidth.rt_period);
-diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
-index 69dc7727ef9afb074eb4e43d3f24c72973aafbfb..dee41242a9b07930910812b5af60bc7718a5e2e3 100644
+diff --git a/kernel/sched/sched.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/sched.h
 --- a/kernel/sched/sched.h
-+++ b/kernel/sched/sched.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/sched.h
 @@ -824,9 +824,10 @@ struct cfs_rq {
  /* scx_rq->flags, protected by the rq lock */
  enum scx_rq_flags {
@@ -8092,10 +8294,9 @@ index 69dc7727ef9afb074eb4e43d3f24c72973aafbfb..dee41242a9b07930910812b5af60bc77
  
  extern void init_entity_runnable_average(struct sched_entity *se);
  extern void post_init_entity_util_avg(struct task_struct *p);
-diff --git a/kernel/sched/stats.h b/kernel/sched/stats.h
-index bc31cdf240efafd04bd8a7e183b0d766bdc16168..1404a23bb43454f1ffdfcfc1ebe32be083846ef2 100644
+diff --git a/kernel/sched/stats.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/stats.h
 --- a/kernel/sched/stats.h
-+++ b/kernel/sched/stats.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/stats.h
 @@ -181,12 +181,28 @@ static inline void psi_dequeue(struct task_struct *p, int flags)
  	 * TSK_RUNNING and TSK_IOWAIT for us when it moves TSK_ONCPU.
  	 * Do nothing here.
@@ -8129,10 +8330,9 @@ index bc31cdf240efafd04bd8a7e183b0d766bdc16168..1404a23bb43454f1ffdfcfc1ebe32be0
  
  	/*
  	 * When migrating a task to another CPU, clear all psi
-diff --git a/kernel/sched/syscalls.c b/kernel/sched/syscalls.c
-index 7887aa0c708bf56bd7e549627474ce83168be1f5..3e9373bf28b5b2172bf300196638b66b6ac6908c 100644
+diff --git a/kernel/sched/syscalls.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/syscalls.c
 --- a/kernel/sched/syscalls.c
-+++ b/kernel/sched/syscalls.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/syscalls.c
 @@ -361,8 +361,8 @@ static bool check_same_owner(struct task_struct *p)
  static int uclamp_validate(struct task_struct *p,
  			   const struct sched_attr *attr)
@@ -8189,10 +8389,9 @@ index 7887aa0c708bf56bd7e549627474ce83168be1f5..3e9373bf28b5b2172bf300196638b66b
  		trace_android_rvh_setscheduler(p);
  	}
  	__setscheduler_uclamp(p, attr);
-diff --git a/kernel/sched/topology.c b/kernel/sched/topology.c
-index e46183eaf2904482fd2f8ec98ecb4723c1cdc519..109c8cbd9791daca6b964c1419cae975cfd8c29a 100644
+diff --git a/kernel/sched/topology.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/topology.c
 --- a/kernel/sched/topology.c
-+++ b/kernel/sched/topology.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/sched/topology.c
 @@ -2640,13 +2640,25 @@ int __init sched_init_domains(const struct cpumask *cpu_map)
  static void detach_destroy_domains(const struct cpumask *cpu_map)
  {
@@ -8221,10 +8420,9 @@ index e46183eaf2904482fd2f8ec98ecb4723c1cdc519..109c8cbd9791daca6b964c1419cae975
  
  	rcu_read_lock();
  	for_each_cpu(i, cpu_map)
-diff --git a/kernel/softirq.c b/kernel/softirq.c
-index a09546d37f31b6faa3df3fb6c4e08dda8d6fa8cc..9afb568bedbc0e86ae829fc292029ef32a0932fb 100644
+diff --git a/kernel/softirq.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/softirq.c
 --- a/kernel/softirq.c
-+++ b/kernel/softirq.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/softirq.c
 @@ -561,7 +561,7 @@ static __u32 softirq_deferred_for_rt(__u32 *pending)
  {
  	__u32 deferred = 0;
@@ -8234,10 +8432,9 @@ index a09546d37f31b6faa3df3fb6c4e08dda8d6fa8cc..9afb568bedbc0e86ae829fc292029ef3
  		deferred = *pending & LONG_SOFTIRQ_MASK;
  		*pending &= ~LONG_SOFTIRQ_MASK;
  	}
-diff --git a/kernel/time/alarmtimer.c b/kernel/time/alarmtimer.c
-index 8bf888641694918dbbd72de297adedae1aa0386d..59aa7b68367a8442ac6724cc0cacad9b129d5947 100644
+diff --git a/kernel/time/alarmtimer.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/alarmtimer.c
 --- a/kernel/time/alarmtimer.c
-+++ b/kernel/time/alarmtimer.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/alarmtimer.c
 @@ -614,7 +614,7 @@ static s64 alarm_timer_forward(struct k_itimer *timr, ktime_t now)
  {
  	struct alarm *alarm = &timr->it.alarm.alarmtimer;
@@ -8247,10 +8444,9 @@ index 8bf888641694918dbbd72de297adedae1aa0386d..59aa7b68367a8442ac6724cc0cacad9b
  }
  
  /**
-diff --git a/kernel/time/clockevents.c b/kernel/time/clockevents.c
-index 78c7bd64d0ddf70d164db298708487916436173f..695d1e47221236c59fae0d078bc61f8471fb67f2 100644
+diff --git a/kernel/time/clockevents.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/clockevents.c
 --- a/kernel/time/clockevents.c
-+++ b/kernel/time/clockevents.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/clockevents.c
 @@ -557,33 +557,40 @@ void clockevents_handle_noop(struct clock_event_device *dev)
  {
  }
@@ -8313,10 +8509,9 @@ index 78c7bd64d0ddf70d164db298708487916436173f..695d1e47221236c59fae0d078bc61f84
  			list_del(&dev->list);
  		}
  	}
-diff --git a/kernel/time/hrtimer.c b/kernel/time/hrtimer.c
-index 06b45382f3ace977ba2e5f61181b4f47c0fa5828..3f319857e3775d4346bb7486f386ef5079e8e344 100644
+diff --git a/kernel/time/hrtimer.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/hrtimer.c
 --- a/kernel/time/hrtimer.c
-+++ b/kernel/time/hrtimer.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/hrtimer.c
 @@ -494,17 +494,10 @@ debug_init(struct hrtimer *timer, clockid_t clockid,
  	trace_hrtimer_init(timer, clockid, mode);
  }
@@ -8468,10 +8663,9 @@ index 06b45382f3ace977ba2e5f61181b4f47c0fa5828..3f319857e3775d4346bb7486f386ef50
  	}
  }
  
-diff --git a/kernel/time/posix-cpu-timers.c b/kernel/time/posix-cpu-timers.c
-index 0c65b15813437e2e6dc68e749bc4169622fc06aa..33211c78d02a54e0529da67b589d9529d67d4397 100644
+diff --git a/kernel/time/posix-cpu-timers.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/posix-cpu-timers.c
 --- a/kernel/time/posix-cpu-timers.c
-+++ b/kernel/time/posix-cpu-timers.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/posix-cpu-timers.c
 @@ -41,7 +41,7 @@ void posix_cputimers_group_init(struct posix_cputimers *pct, u64 cpu_limit)
   */
  int update_rlimit_cpu(struct task_struct *task, unsigned long rlim_new)
@@ -8500,10 +8694,9 @@ index 0c65b15813437e2e6dc68e749bc4169622fc06aa..33211c78d02a54e0529da67b589d9529
  			posix_cpu_timer_del(&timer);
  		} else {
  			while (error == TIMER_RETRY) {
-diff --git a/kernel/time/tick-broadcast.c b/kernel/time/tick-broadcast.c
-index ed58eebb4e8f423cf0af169b17b09d94061cbb6a..4901724a0b864ff5c5bc02662f3a2d7c8e77f0ef 100644
+diff --git a/kernel/time/tick-broadcast.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/tick-broadcast.c
 --- a/kernel/time/tick-broadcast.c
-+++ b/kernel/time/tick-broadcast.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/tick-broadcast.c
 @@ -162,23 +162,31 @@ static bool tick_set_oneshot_wakeup_device(struct clock_event_device *newdev,
   */
  void tick_install_broadcast_device(struct clock_event_device *dev, int cpu)
@@ -8566,10 +8759,9 @@ index ed58eebb4e8f423cf0af169b17b09d94061cbb6a..4901724a0b864ff5c5bc02662f3a2d7c
  
  	if (!bc || (bc->features & CLOCK_EVT_FEAT_HRTIMER))
  		return -EBUSY;
-diff --git a/kernel/time/tick-internal.h b/kernel/time/tick-internal.h
-index 5f2105e637bdf0df16718f35afbc9cc0ca4edec5..91355e84cf64b35bfa7b0cf1b4e60d7676e6eedb 100644
+diff --git a/kernel/time/tick-internal.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/tick-internal.h
 --- a/kernel/time/tick-internal.h
-+++ b/kernel/time/tick-internal.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/tick-internal.h
 @@ -53,6 +53,8 @@ static inline void clockevent_set_state(struct clock_event_device *dev,
  }
  
@@ -8579,10 +8771,9 @@ index 5f2105e637bdf0df16718f35afbc9cc0ca4edec5..91355e84cf64b35bfa7b0cf1b4e60d76
  extern void clockevents_exchange_device(struct clock_event_device *old,
  					struct clock_event_device *new);
  extern void clockevents_switch_state(struct clock_event_device *dev,
-diff --git a/kernel/time/tick-sched.c b/kernel/time/tick-sched.c
-index ed59a40bbf60869c6456bc5aa5f3154d59f1f0a2..84ca58eff0e41a992e5968e32d49fc75c4e886a9 100644
+diff --git a/kernel/time/tick-sched.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/tick-sched.c
 --- a/kernel/time/tick-sched.c
-+++ b/kernel/time/tick-sched.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/tick-sched.c
 @@ -388,9 +388,21 @@ static bool can_stop_full_tick(int cpu, struct tick_sched *ts)
  	return true;
  }
@@ -8628,10 +8819,9 @@ index ed59a40bbf60869c6456bc5aa5f3154d59f1f0a2..84ca58eff0e41a992e5968e32d49fc75
  	} while (read_seqcount_retry(&ts->idle_sleeptime_seq, seq));
  
  	return ktime_to_us(idle);
-diff --git a/kernel/time/timekeeping.c b/kernel/time/timekeeping.c
-index 442bced39fb550dd4c5e91860f8dd5061e40030f..4425a0c5add087716b491ac7a77bed3bd7628ea4 100644
+diff --git a/kernel/time/timekeeping.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/timekeeping.c
 --- a/kernel/time/timekeeping.c
-+++ b/kernel/time/timekeeping.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/timekeeping.c
 @@ -2023,6 +2023,11 @@ static __always_inline void timekeeping_apply_adjustment(struct timekeeper *tk,
  	 *	xtime_nsec_2 = xtime_nsec_1 - offset
  	 * Which simplifies to:
@@ -8684,10 +8874,9 @@ index 442bced39fb550dd4c5e91860f8dd5061e40030f..4425a0c5add087716b491ac7a77bed3b
  			*cwsseq = tk->clock_was_set_seq;
  			*offs_real = tk->offs_real;
  			*offs_boot = tk->offs_boot;
-diff --git a/kernel/time/timer.c b/kernel/time/timer.c
-index 9c58240f027bf1409c4c6cb119629b85a3ae5c32..00f745429fb34eed250d30d08a500e6c8d4d369a 100644
+diff --git a/kernel/time/timer.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/timer.c
 --- a/kernel/time/timer.c
-+++ b/kernel/time/timer.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/timer.c
 @@ -45,6 +45,7 @@
  #include <linux/compat.h>
  #include <linux/random.h>
@@ -8704,10 +8893,9 @@ index 9c58240f027bf1409c4c6cb119629b85a3ae5c32..00f745429fb34eed250d30d08a500e6c
  		raw_spin_unlock(&old_base->lock);
  		raw_spin_unlock_irq(&new_base->lock);
  		put_cpu_ptr(&timer_bases);
-diff --git a/kernel/time/timer_migration.c b/kernel/time/timer_migration.c
-index 72538baa7a1fb01a76e0998cbc7a423dd782e8b6..e8cc341c850097c8f19a8b900a798d8afedc9f3c 100644
+diff --git a/kernel/time/timer_migration.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/timer_migration.c
 --- a/kernel/time/timer_migration.c
-+++ b/kernel/time/timer_migration.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/time/timer_migration.c
 @@ -931,8 +931,12 @@ static void tmigr_handle_remote_cpu(unsigned int cpu, u64 now,
  	/* Drop the lock to allow the remote CPU to exit idle */
  	raw_spin_unlock_irq(&tmc->lock);
@@ -8723,10 +8911,9 @@ index 72538baa7a1fb01a76e0998cbc7a423dd782e8b6..e8cc341c850097c8f19a8b900a798d8a
  
  	/*
  	 * Lock ordering needs to be preserved - timer_base locks before tmigr
-diff --git a/kernel/workqueue.c b/kernel/workqueue.c
-index d2622689c07d15585bfe9fc612715deb61300de0..66edeeef44f585cf763b129785fb29f56256d3b8 100644
+diff --git a/kernel/workqueue.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/workqueue.c
 --- a/kernel/workqueue.c
-+++ b/kernel/workqueue.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/kernel/workqueue.c
 @@ -122,6 +122,8 @@ enum wq_internal_consts {
  	MAYDAY_INTERVAL		= HZ / 10,	/* and then every 100ms */
  	CREATE_COOLDOWN		= HZ,		/* time to breath after fail */
@@ -9098,10 +9285,9 @@ index d2622689c07d15585bfe9fc612715deb61300de0..66edeeef44f585cf763b129785fb29f5
  }
  
  static void __init restrict_unbound_cpumask(const char *name, const struct cpumask *mask)
-diff --git a/mm/backing-dev.c b/mm/backing-dev.c
-index f913e673e7168b98acde921cdb7e6d638a4879ac..1b5c3042570eb90187d86efb18689d8cd161c02f 100644
+diff --git a/mm/backing-dev.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/backing-dev.c
 --- a/mm/backing-dev.c
-+++ b/mm/backing-dev.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/backing-dev.c
 @@ -905,8 +905,9 @@ static void cleanup_offline_cgwbs_workfn(struct work_struct *work)
  			continue;
  
@@ -9114,10 +9300,9 @@ index f913e673e7168b98acde921cdb7e6d638a4879ac..1b5c3042570eb90187d86efb18689d8c
  		spin_lock_irq(&cgwb_lock);
  
  		wb_put(wb);
-diff --git a/mm/filemap.c b/mm/filemap.c
-index 9a7e8f1fc84ac0095971e730b8ebbf6576be6790..8e90ddc28048095024db4f645b0ef80ec0423010 100644
+diff --git a/mm/filemap.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/filemap.c
 --- a/mm/filemap.c
-+++ b/mm/filemap.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/filemap.c
 @@ -140,15 +140,6 @@ EXPORT_SYMBOL_GPL(_trace_android_rvh_mapping_shrinkable);
  EXPORT_TRACEPOINT_SYMBOL_GPL(mm_filemap_delete_from_page_cache);
  EXPORT_TRACEPOINT_SYMBOL_GPL(mm_filemap_add_to_page_cache);
@@ -9269,10 +9454,9 @@ index 9a7e8f1fc84ac0095971e730b8ebbf6576be6790..8e90ddc28048095024db4f645b0ef80e
  		addr += (xas.xa_index - last_pgoff) << PAGE_SHIFT;
  		vmf->pte += xas.xa_index - last_pgoff;
  		last_pgoff = xas.xa_index;
-diff --git a/mm/huge_memory.c b/mm/huge_memory.c
-index cfcb2492110408608023ff6e114d81bab7742ade..617ca36cc80990eb8ded50a1fcb8b79688c56aca 100644
+diff --git a/mm/huge_memory.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/huge_memory.c
 --- a/mm/huge_memory.c
-+++ b/mm/huge_memory.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/huge_memory.c
 @@ -3194,7 +3194,7 @@ static void __split_huge_page_tail(struct folio *folio, int tail,
  }
  
@@ -9319,10 +9503,9 @@ index cfcb2492110408608023ff6e114d81bab7742ade..617ca36cc80990eb8ded50a1fcb8b796
  		ret = 0;
  	} else {
  		spin_unlock(&ds_queue->split_queue_lock);
-diff --git a/mm/internal.h b/mm/internal.h
-index edbcd44edb6c7573dfecb9e16cb9196d21de4029..171605cbaabd901a3f478d715cae0acd137842cd 100644
+diff --git a/mm/internal.h b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/internal.h
 --- a/mm/internal.h
-+++ b/mm/internal.h
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/internal.h
 @@ -403,7 +403,6 @@ unsigned find_lock_entries(struct address_space *mapping, pgoff_t *start,
  		pgoff_t end, struct folio_batch *fbatch, pgoff_t *indices);
  unsigned find_get_entries(struct address_space *mapping, pgoff_t *start,
@@ -9373,10 +9556,9 @@ index edbcd44edb6c7573dfecb9e16cb9196d21de4029..171605cbaabd901a3f478d715cae0acd
  
  /* mremap.c */
  unsigned long move_page_tables(struct vm_area_struct *vma,
-diff --git a/mm/kfence/core.c b/mm/kfence/core.c
-index b301ca3375086361cc453bd5d1c371e48be7908a..71ccf6be50aad465f2ae4c0d9d5e724634d38fcf 100644
+diff --git a/mm/kfence/core.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/kfence/core.c
 --- a/mm/kfence/core.c
-+++ b/mm/kfence/core.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/kfence/core.c
 @@ -13,6 +13,7 @@
  #include <linux/hash.h>
  #include <linux/irq_work.h>
@@ -9406,10 +9588,9 @@ index b301ca3375086361cc453bd5d1c371e48be7908a..71ccf6be50aad465f2ae4c0d9d5e7246
  	/*
  	 * If the pool has already been initialized by arch, there is no need to
  	 * re-allocate the memory pool.
-diff --git a/mm/khugepaged.c b/mm/khugepaged.c
-index bf6f4d4374470138f2c55ba3d0c737bfaa7c6ae2..4764133a0469610de430d83c698ae58c360c7ab8 100644
+diff --git a/mm/khugepaged.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/khugepaged.c
 --- a/mm/khugepaged.c
-+++ b/mm/khugepaged.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/khugepaged.c
 @@ -20,6 +20,7 @@
  #include <linux/rcupdate_wait.h>
  #include <linux/swapops.h>
@@ -9605,10 +9786,9 @@ index bf6f4d4374470138f2c55ba3d0c737bfaa7c6ae2..4764133a0469610de430d83c698ae58c
  	__folio_set_locked(new_folio);
  	if (is_shmem)
  		__folio_set_swapbacked(new_folio);
-diff --git a/mm/memcontrol.c b/mm/memcontrol.c
-index 4cf940da65abd9d09ae86c5c63c6399b5111faa9..d6d2d9fcc87a019c7816bcc485be2dd15b40154a 100644
+diff --git a/mm/memcontrol.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/memcontrol.c
 --- a/mm/memcontrol.c
-+++ b/mm/memcontrol.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/memcontrol.c
 @@ -586,7 +586,7 @@ static inline void memcg_rstat_updated(struct mem_cgroup *memcg, int val)
  	if (!val)
  		return;
@@ -9679,10 +9859,9 @@ index 4cf940da65abd9d09ae86c5c63c6399b5111faa9..d6d2d9fcc87a019c7816bcc485be2dd1
  static int charge_memcg(struct folio *folio, struct mem_cgroup *memcg,
  			gfp_t gfp)
  {
-diff --git a/mm/memory.c b/mm/memory.c
-index f1e027581752487f0efa5b3cef5fe9067459192c..379380cf4cc7bb241cd23c5b7973ddb8f9a92efe 100644
+diff --git a/mm/memory.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/memory.c
 --- a/mm/memory.c
-+++ b/mm/memory.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/memory.c
 @@ -1595,6 +1595,113 @@ static inline int zap_present_ptes(struct mmu_gather *tlb,
  	return 1;
  }
@@ -9944,10 +10123,9 @@ index f1e027581752487f0efa5b3cef5fe9067459192c..379380cf4cc7bb241cd23c5b7973ddb8
  		return false;
  	if (!folio_trylock(folio))
  		return false;
-diff --git a/mm/migrate.c b/mm/migrate.c
-index 68cce62bdd92f47e2586bd51f81a7e7d1c92951e..709458be3a4d61f6cbb82eaead46591820b053e0 100644
+diff --git a/mm/migrate.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/migrate.c
 --- a/mm/migrate.c
-+++ b/mm/migrate.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/migrate.c
 @@ -1363,6 +1363,8 @@ static int migrate_folio_move(free_folio_t put_new_folio, unsigned long private,
  	int rc;
  	int old_page_state = 0;
@@ -9995,10 +10173,9 @@ index 68cce62bdd92f47e2586bd51f81a7e7d1c92951e..709458be3a4d61f6cbb82eaead465918
  
  			/*
  			 * The rare folio on the deferred split list should
-diff --git a/mm/mmap.c b/mm/mmap.c
-index 04196a8c646b1cbebe0d76c28d782960737721c6..542b8f1487c5e0b9d057a3bfae8bcb387061d4ff 100644
+diff --git a/mm/mmap.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/mmap.c
 --- a/mm/mmap.c
-+++ b/mm/mmap.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/mmap.c
 @@ -1047,7 +1047,8 @@ static int acct_stack_growth(struct vm_area_struct *vma,
  	 * Overcommit..  This must be the final test, as it will
  	 * update security statistics.
@@ -10047,10 +10224,9 @@ index 04196a8c646b1cbebe0d76c28d782960737721c6..542b8f1487c5e0b9d057a3bfae8bcb38
  	tlb_gather_mmu(&tlb, mm);
  	next = vma_next(&vmi);
  	if (new_end > old_start) {
-diff --git a/mm/page_alloc.c b/mm/page_alloc.c
-index 3da165f4e64a93c08d88f4359818c001f2ce3741..3f960db4d92ed67447de0f9bde39aad32f87fec6 100644
+diff --git a/mm/page_alloc.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/page_alloc.c
 --- a/mm/page_alloc.c
-+++ b/mm/page_alloc.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/page_alloc.c
 @@ -291,6 +291,8 @@ unsigned int pageblock_order __read_mostly;
  
  static void __free_pages_ok(struct page *page, unsigned int order,
@@ -10268,10 +10444,9 @@ index 3da165f4e64a93c08d88f4359818c001f2ce3741..3f960db4d92ed67447de0f9bde39aad3
  
  	/* First allocation attempt */
  	page = get_page_from_freelist(alloc_gfp, order, alloc_flags, &ac);
-diff --git a/mm/page_counter.c b/mm/page_counter.c
-index b249d15af9dd80f8a7ba8ff8521e745e1e949b70..9203b448e4f558c588d8f69c75cb9c645df36333 100644
+diff --git a/mm/page_counter.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/page_counter.c
 --- a/mm/page_counter.c
-+++ b/mm/page_counter.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/page_counter.c
 @@ -8,6 +8,7 @@
  #include <linux/page_counter.h>
  #include <linux/atomic.h>
@@ -10316,10 +10491,9 @@ index b249d15af9dd80f8a7ba8ff8521e745e1e949b70..9203b448e4f558c588d8f69c75cb9c64
  	}
  
  	return ep;
-diff --git a/mm/percpu.c b/mm/percpu.c
-index 7f0beef33258d5eaac282678c470ff90e14756d0..11d5bb5051b7f5a3914b3d3137c26d3f1e681e80 100644
+diff --git a/mm/percpu.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/percpu.c
 --- a/mm/percpu.c
-+++ b/mm/percpu.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/percpu.c
 @@ -1733,9 +1733,8 @@ static void pcpu_alloc_tag_free_hook(struct pcpu_chunk *chunk, int off, size_t s
   * @gfp: allocation flags
   *
@@ -10352,10 +10526,9 @@ index 7f0beef33258d5eaac282678c470ff90e14756d0..11d5bb5051b7f5a3914b3d3137c26d3f
  	is_atomic = !gfpflags_allow_blocking(gfp);
  	do_warn = !(gfp & __GFP_NOWARN);
  
-diff --git a/mm/shmem.c b/mm/shmem.c
-index 956f7ba334df90b8fddd8abffa7a9879a386734b..e87bc6714a09fa33145ab35a34a8f563b2702178 100644
+diff --git a/mm/shmem.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/shmem.c
 --- a/mm/shmem.c
-+++ b/mm/shmem.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/shmem.c
 @@ -504,15 +504,27 @@ static int shmem_replace_entry(struct address_space *mapping,
  
  /*
@@ -10726,10 +10899,9 @@ index 956f7ba334df90b8fddd8abffa7a9879a386734b..e87bc6714a09fa33145ab35a34a8f563
  		error = -EEXIST;
  	if (error == -EIO)
  		shmem_set_folio_swapin_error(inode, index, folio, swap);
-diff --git a/mm/swap_state.c b/mm/swap_state.c
-index 14f33d723c9bd1c8d03870d9cebec6684a80c9fb..dad3071ab1009ea19d89ba3f0132dc9749088240 100644
+diff --git a/mm/swap_state.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/swap_state.c
 --- a/mm/swap_state.c
-+++ b/mm/swap_state.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/swap_state.c
 @@ -319,7 +319,6 @@ void free_pages_and_swap_cache(struct encoded_page **pages, int nr)
  	struct folio_batch folios;
  	unsigned int refs[PAGEVEC_SIZE];
@@ -10754,10 +10926,9 @@ index 14f33d723c9bd1c8d03870d9cebec6684a80c9fb..dad3071ab1009ea19d89ba3f0132dc97
  skip:
  	/* The folio was likely read above, so no need for plugging here */
  	folio = __read_swap_cache_async(targ_entry, gfp_mask, mpol, targ_ilx,
-diff --git a/mm/truncate.c b/mm/truncate.c
-index fdcdbd68a8c0a5b3bd60d3d8de3bcc677009990f..88e5a00766bc37e15db0b82e4eeeaa27b90e5002 100644
+diff --git a/mm/truncate.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/truncate.c
 --- a/mm/truncate.c
-+++ b/mm/truncate.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/truncate.c
 @@ -600,6 +600,7 @@ static int folio_launder(struct address_space *mapping, struct folio *folio)
  int folio_unmap_invalidate(struct address_space *mapping, struct folio *folio,
  			   gfp_t gfp)
@@ -10780,10 +10951,9 @@ index fdcdbd68a8c0a5b3bd60d3d8de3bcc677009990f..88e5a00766bc37e15db0b82e4eeeaa27
  	return 1;
  failed:
  	xa_unlock_irq(&mapping->i_pages);
-diff --git a/mm/util.c b/mm/util.c
-index e46aae75acd780def8263929b66f20173b0e7c25..649bef84054a52644a3cad110c9e2c6d50326ee0 100644
+diff --git a/mm/util.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/util.c
 --- a/mm/util.c
-+++ b/mm/util.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/util.c
 @@ -621,14 +621,16 @@ static gfp_t kmalloc_gfp_adjust(gfp_t flags, size_t size)
  	 * We want to attempt a large physically contiguous block first because
  	 * it is less likely to fragment multiple larger blocks and therefore
@@ -10804,10 +10974,9 @@ index e46aae75acd780def8263929b66f20173b0e7c25..649bef84054a52644a3cad110c9e2c6d
  
  		/* nofail semantic is implemented by the vmalloc fallback */
  		flags &= ~__GFP_NOFAIL;
-diff --git a/mm/vma.c b/mm/vma.c
-index 6853faba3d80833b4f9f0dc0bb4fc559fffa88e9..f42b5f43968a8f0b0efeacd68387cf4e9251fc30 100644
+diff --git a/mm/vma.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/vma.c
 --- a/mm/vma.c
-+++ b/mm/vma.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/vma.c
 @@ -353,7 +353,6 @@ void unmap_region(struct ma_state *mas, struct vm_area_struct *vma,
  	struct mm_struct *mm = vma->vm_mm;
  	struct mmu_gather tlb;
@@ -10824,10 +10993,9 @@ index 6853faba3d80833b4f9f0dc0bb4fc559fffa88e9..f42b5f43968a8f0b0efeacd68387cf4e
  	tlb_gather_mmu(&tlb, vms->vma->vm_mm);
  	update_hiwater_rss(vms->vma->vm_mm);
  	unmap_vmas(&tlb, mas_detach, vms->vma, vms->start, vms->end,
-diff --git a/mm/vmalloc.c b/mm/vmalloc.c
-index 95bf14f3915fe8bfd26792ffc7289b320a7797f2..e6d0b8cc222bb0d567113e10c34438c6b7710b2b 100644
+diff --git a/mm/vmalloc.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/vmalloc.c
 --- a/mm/vmalloc.c
-+++ b/mm/vmalloc.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/vmalloc.c
 @@ -2198,11 +2198,14 @@ decay_va_pool_node(struct vmap_node *vn, bool full_decay)
  	reclaim_list_global(&decay_list);
  }
@@ -10855,10 +11023,9 @@ index 95bf14f3915fe8bfd26792ffc7289b320a7797f2..e6d0b8cc222bb0d567113e10c34438c6
  	}
  
  	kasan_release_vmalloc(start, end, start, end, KASAN_VMALLOC_TLB_FLUSH);
-diff --git a/mm/vmscan.c b/mm/vmscan.c
-index 33275e025eb3cd4a8f02f558114dc0ea258bc113..a6516a246a3914d828e3ed30677b1b4b8931ff53 100755
+diff --git a/mm/vmscan.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/vmscan.c
 --- a/mm/vmscan.c
-+++ b/mm/vmscan.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/mm/vmscan.c
 @@ -884,6 +884,12 @@ enum folio_references {
  	FOLIOREF_ACTIVATE,
  };
@@ -11342,10 +11509,9 @@ index 33275e025eb3cd4a8f02f558114dc0ea258bc113..a6516a246a3914d828e3ed30677b1b4b
  
  		if (nr_reclaimed < nr_to_reclaim || proportional_reclaim)
  			continue;
-diff --git a/net/bridge/netfilter/nf_conntrack_bridge.c b/net/bridge/netfilter/nf_conntrack_bridge.c
-index 6482de4d87509241b7b42a40cf1f4d23422cc073..10127b7588efa6cb1a58de36840afe89ca21293a 100644
+diff --git a/net/bridge/netfilter/nf_conntrack_bridge.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/bridge/netfilter/nf_conntrack_bridge.c
 --- a/net/bridge/netfilter/nf_conntrack_bridge.c
-+++ b/net/bridge/netfilter/nf_conntrack_bridge.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/bridge/netfilter/nf_conntrack_bridge.c
 @@ -40,9 +40,13 @@ static int nf_br_ip_fragment(struct net *net, struct sock *sk,
  	int err = 0;
  
@@ -11363,10 +11529,9 @@ index 6482de4d87509241b7b42a40cf1f4d23422cc073..10127b7588efa6cb1a58de36840afe89
  
  	iph = ip_hdr(skb);
  
-diff --git a/net/core/filter.c b/net/core/filter.c
-index 7813b46cbfa3b42d6df14c449208a00d1dbe8ec9..9aa261a3b6ec56572728f5fae83e6789e939564f 100644
+diff --git a/net/core/filter.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/core/filter.c
 --- a/net/core/filter.c
-+++ b/net/core/filter.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/core/filter.c
 @@ -4394,6 +4394,8 @@ u32 xdp_master_redirect(struct xdp_buff *xdp)
  	struct net_device *master, *slave;
  
@@ -11390,10 +11555,9 @@ index 7813b46cbfa3b42d6df14c449208a00d1dbe8ec9..9aa261a3b6ec56572728f5fae83e6789
  		tp->snd_cwnd_clamp = val;
  		tp->snd_ssthresh = val;
  		break;
-diff --git a/net/core/gro.c b/net/core/gro.c
-index 1e7febabca6bdd7d097aac5c65b94d269e0dd35e..5bec00b22dc2fca3097af73b8c08074c3cc0948c 100644
+diff --git a/net/core/gro.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/core/gro.c
 --- a/net/core/gro.c
-+++ b/net/core/gro.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/core/gro.c
 @@ -497,9 +497,10 @@ found_ptype:
  	NAPI_GRO_CB(skb)->count = 1;
  	if (unlikely(skb_is_gso(skb))) {
@@ -11407,10 +11571,9 @@ index 1e7febabca6bdd7d097aac5c65b94d269e0dd35e..5bec00b22dc2fca3097af73b8c08074c
  			NAPI_GRO_CB(skb)->flush = 1;
  	}
  
-diff --git a/net/core/page_pool.c b/net/core/page_pool.c
-index 458b040a8655d1a1e17b6e52c0aee960eceb5eec..8052a4441ccb9685066bc411d5ed4576f6578201 100644
+diff --git a/net/core/page_pool.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/core/page_pool.c
 --- a/net/core/page_pool.c
-+++ b/net/core/page_pool.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/core/page_pool.c
 @@ -1012,7 +1012,8 @@ netmem_ref page_pool_alloc_frag_netmem(struct page_pool *pool,
  	if (WARN_ON(size > max_size))
  		return 0;
@@ -11421,10 +11584,9 @@ index 458b040a8655d1a1e17b6e52c0aee960eceb5eec..8052a4441ccb9685066bc411d5ed4576
  	*offset = pool->frag_offset;
  
  	if (netmem && *offset + size > max_size) {
-diff --git a/net/core/skbuff.c b/net/core/skbuff.c
-index 40c643b8adef1e4d6c686c34e6a1dff4c3887d82..2bc3db6eaff6e28365e756db142c08601a484b60 100644
+diff --git a/net/core/skbuff.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/core/skbuff.c
 --- a/net/core/skbuff.c
-+++ b/net/core/skbuff.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/core/skbuff.c
 @@ -6677,6 +6677,11 @@ static int pskb_carve_inside_header(struct sk_buff *skb, const u32 off,
  	skb_copy_from_linear_data_offset(skb, off, data, new_hlen);
  	skb->len -= off;
@@ -11449,10 +11611,9 @@ index 40c643b8adef1e4d6c686c34e6a1dff4c3887d82..2bc3db6eaff6e28365e756db142c0860
  	memcpy((struct skb_shared_info *)(data + size),
  	       skb_shinfo(skb), offsetof(struct skb_shared_info, frags[0]));
  	if (skb_orphan_frags(skb, gfp_mask)) {
-diff --git a/net/core/sock.c b/net/core/sock.c
-index 4d4f4f8caa57950c783a1e8523db3006d3eb831a..33591107a32a5bec191f87286fb01057edaf7e6f 100644
+diff --git a/net/core/sock.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/core/sock.c
 --- a/net/core/sock.c
-+++ b/net/core/sock.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/core/sock.c
 @@ -3728,7 +3728,14 @@ int sock_gettstamp(struct socket *sock, void __user *userstamp,
  	struct sock *sk = sock->sk;
  	struct timespec64 ts;
@@ -11469,10 +11630,9 @@ index 4d4f4f8caa57950c783a1e8523db3006d3eb831a..33591107a32a5bec191f87286fb01057
  	ts = ktime_to_timespec64(sock_read_timestamp(sk));
  	if (ts.tv_sec == -1)
  		return -ENOENT;
-diff --git a/net/ipv4/af_inet.c b/net/ipv4/af_inet.c
-index fbf366b240e27b4235660b1f761f3c70bd1d6c37..7ed1b9a799125954538015c0018116468f602ed0 100644
+diff --git a/net/ipv4/af_inet.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/af_inet.c
 --- a/net/ipv4/af_inet.c
-+++ b/net/ipv4/af_inet.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/af_inet.c
 @@ -156,7 +156,7 @@ void inet_sock_destruct(struct sock *sk)
  	WARN_ON_ONCE(sk->sk_wmem_queued);
  	WARN_ON_ONCE(sk_forward_alloc_get(sk));
@@ -11482,10 +11642,9 @@ index fbf366b240e27b4235660b1f761f3c70bd1d6c37..7ed1b9a799125954538015c001811646
  	dst_release(rcu_dereference_protected(sk->sk_dst_cache, 1));
  	dst_release(rcu_dereference_protected(sk->sk_rx_dst, 1));
  }
-diff --git a/net/ipv4/icmp.c b/net/ipv4/icmp.c
-index 508b23204edc5bd593e59b567225945913587b44..28f43a20ad47c812a2dda40ad86bc64539f25e25 100644
+diff --git a/net/ipv4/icmp.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/icmp.c
 --- a/net/ipv4/icmp.c
-+++ b/net/ipv4/icmp.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/icmp.c
 @@ -247,7 +247,8 @@ bool icmp_global_allow(struct net *net)
  	if (delta < HZ / 50)
  		return false;
@@ -11496,10 +11655,9 @@ index 508b23204edc5bd593e59b567225945913587b44..28f43a20ad47c812a2dda40ad86bc645
  	if (!incr)
  		return false;
  
-diff --git a/net/ipv4/inet_connection_sock.c b/net/ipv4/inet_connection_sock.c
-index 74ac047be224cda5100d20a5939b9980bf4adea3..2e9bbd298de0517726ee6c8ff6696629a4812d0c 100644
+diff --git a/net/ipv4/inet_connection_sock.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/inet_connection_sock.c
 --- a/net/ipv4/inet_connection_sock.c
-+++ b/net/ipv4/inet_connection_sock.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/inet_connection_sock.c
 @@ -158,12 +158,10 @@ static bool inet_use_bhash2_on_bind(const struct sock *sk)
  {
  #if IS_ENABLED(CONFIG_IPV6)
@@ -11581,10 +11739,9 @@ index 74ac047be224cda5100d20a5939b9980bf4adea3..2e9bbd298de0517726ee6c8ff6696629
  	}
  	if (queue->fastopenq.rskq_rst_head) {
  		/* Free all the reqs queued in rskq_rst_head. */
-diff --git a/net/ipv4/ip_output.c b/net/ipv4/ip_output.c
-index ba51fc42531c26f5f73e42ef35c68131c9062ecd..caa5ac10173d1feb3ecd46b26656c64f766ac66c 100644
+diff --git a/net/ipv4/ip_output.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/ip_output.c
 --- a/net/ipv4/ip_output.c
-+++ b/net/ipv4/ip_output.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/ip_output.c
 @@ -779,9 +779,13 @@ int ip_do_fragment(struct net *net, struct sock *sk, struct sk_buff *skb,
  	int err = 0;
  
@@ -11613,10 +11770,9 @@ index ba51fc42531c26f5f73e42ef35c68131c9062ecd..caa5ac10173d1feb3ecd46b26656c64f
  	mtu = mtu - hlen;	/* Size of data space */
  	IPCB(skb)->flags |= IPSKB_FRAG_COMPLETE;
  	ll_rs = LL_RESERVED_SPACE(rt->dst.dev);
-diff --git a/net/ipv4/metrics.c b/net/ipv4/metrics.c
-index 8ddac1f595ed8cc6077e027f53db7db3c7387843..71704a586b39bc815974e42c3cb656b1368eed90 100644
+diff --git a/net/ipv4/metrics.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/metrics.c
 --- a/net/ipv4/metrics.c
-+++ b/net/ipv4/metrics.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/metrics.c
 @@ -60,6 +60,11 @@ static int ip_metrics_convert(struct nlattr *fc_mx,
  	if (ecn_ca)
  		metrics[RTAX_FEATURES - 1] |= DST_FEATURE_ECN_CA;
@@ -11629,10 +11785,9 @@ index 8ddac1f595ed8cc6077e027f53db7db3c7387843..71704a586b39bc815974e42c3cb656b1
  	return 0;
  }
  
-diff --git a/net/ipv4/sysctl_net_ipv4.c b/net/ipv4/sysctl_net_ipv4.c
-index a79b2a52ce01e6c1a1257ba31c17ac2f51ba19ec..7d19212c244d1eca21e4e52b876c42891eb2aeb6 100644
+diff --git a/net/ipv4/sysctl_net_ipv4.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/sysctl_net_ipv4.c
 --- a/net/ipv4/sysctl_net_ipv4.c
-+++ b/net/ipv4/sysctl_net_ipv4.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/sysctl_net_ipv4.c
 @@ -1018,7 +1018,9 @@ static struct ctl_table ipv4_net_table[] = {
  		.data		= &init_net.ipv4.sysctl_tcp_reordering,
  		.maxlen		= sizeof(int),
@@ -11664,10 +11819,9 @@ index a79b2a52ce01e6c1a1257ba31c17ac2f51ba19ec..7d19212c244d1eca21e4e52b876c4289
  		}
  	}
  
-diff --git a/net/ipv4/tcp.c b/net/ipv4/tcp.c
-index 09e2f8546ac4ccf5d1a0c82bfb32d54b23344509..30a84530e1ccb213a44d30cbbb2809a92c84dcb4 100644
+diff --git a/net/ipv4/tcp.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp.c
 --- a/net/ipv4/tcp.c
-+++ b/net/ipv4/tcp.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp.c
 @@ -454,7 +454,7 @@ void tcp_init_sock(struct sock *sk)
  	 * initialization of these values.
  	 */
@@ -11736,11 +11890,20 @@ index 09e2f8546ac4ccf5d1a0c82bfb32d54b23344509..30a84530e1ccb213a44d30cbbb2809a9
  	case TCP_ULP:
  		if (copy_from_sockptr(&len, optlen, sizeof(int)))
  			return -EFAULT;
-diff --git a/net/ipv4/tcp_cong.c b/net/ipv4/tcp_cong.c
-index 0306d257fa6461e1b5e0c3edf0a1173c7d819b4b..eba40a8ab3fa1ca212f01d256cf491c21aebf756 100644
+diff --git a/net/ipv4/tcp_cong.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_cong.c
 --- a/net/ipv4/tcp_cong.c
-+++ b/net/ipv4/tcp_cong.c
-@@ -222,7 +222,7 @@ void tcp_assign_congestion_control(struct sock *sk)
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_cong.c
+@@ -147,6 +147,9 @@ int tcp_update_congestion_control(struct tcp_congestion_ops *ca, struct tcp_cong
+ 	struct tcp_congestion_ops *existing;
+ 	int ret = 0;
+ 
++	if (ca == old_ca)
++		return 0;
++
+ 	ca->key = jhash(ca->name, sizeof(ca->name), strlen(ca->name));
+ 
+ 	spin_lock(&tcp_cong_list_lock);
+@@ -222,7 +225,7 @@ void tcp_assign_congestion_control(struct sock *sk)
  	ca = rcu_dereference(net->ipv4.tcp_congestion_control);
  	if (unlikely(!bpf_try_module_get(ca, ca->owner)))
  		ca = &tcp_reno;
@@ -11749,7 +11912,7 @@ index 0306d257fa6461e1b5e0c3edf0a1173c7d819b4b..eba40a8ab3fa1ca212f01d256cf491c2
  	rcu_read_unlock();
  
  	memset(icsk->icsk_ca_priv, 0, sizeof(icsk->icsk_ca_priv));
-@@ -252,7 +252,7 @@ static void tcp_reinit_congestion_control(struct sock *sk,
+@@ -252,7 +255,7 @@ static void tcp_reinit_congestion_control(struct sock *sk,
  	struct inet_connection_sock *icsk = inet_csk(sk);
  
  	tcp_cleanup_congestion_control(sk);
@@ -11758,7 +11921,7 @@ index 0306d257fa6461e1b5e0c3edf0a1173c7d819b4b..eba40a8ab3fa1ca212f01d256cf491c2
  	icsk->icsk_ca_setsockopt = 1;
  	memset(icsk->icsk_ca_priv, 0, sizeof(icsk->icsk_ca_priv));
  
-@@ -270,8 +270,12 @@ void tcp_cleanup_congestion_control(struct sock *sk)
+@@ -270,8 +273,12 @@ void tcp_cleanup_congestion_control(struct sock *sk)
  {
  	struct inet_connection_sock *icsk = inet_csk(sk);
  
@@ -11772,7 +11935,7 @@ index 0306d257fa6461e1b5e0c3edf0a1173c7d819b4b..eba40a8ab3fa1ca212f01d256cf491c2
  	bpf_module_put(icsk->icsk_ca_ops, icsk->icsk_ca_ops->owner);
  }
  
-@@ -286,12 +290,12 @@ int tcp_set_default_congestion_control(struct net *net, const char *name)
+@@ -286,12 +293,12 @@ int tcp_set_default_congestion_control(struct net *net, const char *name)
  	ca = tcp_ca_find_autoload(name);
  	if (!ca) {
  		ret = -ENOENT;
@@ -11787,10 +11950,9 @@ index 0306d257fa6461e1b5e0c3edf0a1173c7d819b4b..eba40a8ab3fa1ca212f01d256cf491c2
  	} else {
  		prev = xchg(&net->ipv4.tcp_congestion_control, ca);
  		if (prev)
-diff --git a/net/ipv4/tcp_cubic.c b/net/ipv4/tcp_cubic.c
-index 76c23675ae50ab50c977dc1de79a3df57db98ef6..f32726c2949683c1e468dbb5cb0017406fa1c0c2 100644
+diff --git a/net/ipv4/tcp_cubic.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_cubic.c
 --- a/net/ipv4/tcp_cubic.c
-+++ b/net/ipv4/tcp_cubic.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_cubic.c
 @@ -503,16 +503,26 @@ static const struct btf_kfunc_id_set tcp_cubic_kfunc_set = {
  
  static int __init cubictcp_register(void)
@@ -11820,10 +11982,9 @@ index 76c23675ae50ab50c977dc1de79a3df57db98ef6..f32726c2949683c1e468dbb5cb001740
  
  	cube_rtt_scale = (bic_scale * 10);	/* 1024*c/rtt */
  
-diff --git a/net/ipv4/tcp_dctcp.c b/net/ipv4/tcp_dctcp.c
-index 8a45a4aea9335916121ec533f6d4399ee019208b..f489eb5fc775f79bd74e78a5abf5bde455a09346 100644
+diff --git a/net/ipv4/tcp_dctcp.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_dctcp.c
 --- a/net/ipv4/tcp_dctcp.c
-+++ b/net/ipv4/tcp_dctcp.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_dctcp.c
 @@ -111,7 +111,7 @@ __bpf_kfunc static void dctcp_init(struct sock *sk)
  	/* No ECN support? Fall back to Reno. Also need to clear
  	 * ECT from sk since it is set during 3WHS for DCTCP.
@@ -11842,10 +12003,9 @@ index 8a45a4aea9335916121ec533f6d4399ee019208b..f489eb5fc775f79bd74e78a5abf5bde4
  			info->dctcp.dctcp_enabled = 1;
  			info->dctcp.dctcp_ce_state = (u16) ca->ce_state;
  			info->dctcp.dctcp_alpha = ca->dctcp_alpha;
-diff --git a/net/ipv4/tcp_input.c b/net/ipv4/tcp_input.c
-index 444105ea8793c5a205016a41496e73662f1c08e9..87a1d2d0e692b314e2333d16d9513f11ddc1fee0 100644
+diff --git a/net/ipv4/tcp_input.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_input.c
 --- a/net/ipv4/tcp_input.c
-+++ b/net/ipv4/tcp_input.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_input.c
 @@ -105,7 +105,8 @@ int sysctl_tcp_max_orphans __read_mostly = NR_FILE;
  #define FLAG_DSACK_TLP		0x20000 /* DSACK for tail loss probe */
  
@@ -11972,10 +12132,9 @@ index 444105ea8793c5a205016a41496e73662f1c08e9..87a1d2d0e692b314e2333d16d9513f11
  		syncookies = READ_ONCE(net->ipv4.sysctl_tcp_syncookies);
  
  		if (syncookies == 2 || inet_csk_reqsk_queue_is_full(sk)) {
-diff --git a/net/ipv4/tcp_ipv4.c b/net/ipv4/tcp_ipv4.c
-index 7808bf19d3b58ea2cb199157e3ffc5c1e2149d9a..c78850280d31cc50d9e87b0b5e848dce78cd66ef 100644
+diff --git a/net/ipv4/tcp_ipv4.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_ipv4.c
 --- a/net/ipv4/tcp_ipv4.c
-+++ b/net/ipv4/tcp_ipv4.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_ipv4.c
 @@ -1221,7 +1221,7 @@ static int tcp_v4_send_synack(const struct sock *sk, struct dst_entry *dst,
   */
  static void tcp_v4_reqsk_destructor(struct request_sock *req)
@@ -12074,10 +12233,9 @@ index 7808bf19d3b58ea2cb199157e3ffc5c1e2149d9a..c78850280d31cc50d9e87b0b5e848dce
  		tcp_fastopen_ctx_destroy(net);
  	}
  
-diff --git a/net/ipv4/tcp_metrics.c b/net/ipv4/tcp_metrics.c
-index 03c068ea27b6ad3283b8365f31706c11ecdd07f2..e3146240519f9096ec9b79397aedd9e431af3b27 100644
+diff --git a/net/ipv4/tcp_metrics.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_metrics.c
 --- a/net/ipv4/tcp_metrics.c
-+++ b/net/ipv4/tcp_metrics.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_metrics.c
 @@ -484,8 +484,11 @@ void tcp_init_metrics(struct sock *sk)
  		goto reset;
  	}
@@ -12092,10 +12250,9 @@ index 03c068ea27b6ad3283b8365f31706c11ecdd07f2..e3146240519f9096ec9b79397aedd9e4
  
  	val = READ_ONCE(net->ipv4.sysctl_tcp_no_ssthresh_metrics_save) ?
  	      0 : tcp_metric_get(tm, TCP_METRIC_SSTHRESH);
-diff --git a/net/ipv4/tcp_minisocks.c b/net/ipv4/tcp_minisocks.c
-index f3e4fc9572196cedb1912c40b5587d5e8fc359af..6593074a1ed7c62ea8ac8e6e017bc046b1f3f0fa 100644
+diff --git a/net/ipv4/tcp_minisocks.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_minisocks.c
 --- a/net/ipv4/tcp_minisocks.c
-+++ b/net/ipv4/tcp_minisocks.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_minisocks.c
 @@ -469,7 +469,7 @@ void tcp_ca_openreq_child(struct sock *sk, const struct dst_entry *dst)
  		ca = tcp_ca_find_key(ca_key);
  		if (likely(ca && bpf_try_module_get(ca, ca->owner))) {
@@ -12105,10 +12262,9 @@ index f3e4fc9572196cedb1912c40b5587d5e8fc359af..6593074a1ed7c62ea8ac8e6e017bc046
  			ca_got_dst = true;
  		}
  		rcu_read_unlock();
-diff --git a/net/ipv4/tcp_offload.c b/net/ipv4/tcp_offload.c
-index 591b957384b291e02940422e3154d5fe2da2fe02..fbdeca5a0822a48bbfb9fd352bae769bd25b3700 100644
+diff --git a/net/ipv4/tcp_offload.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_offload.c
 --- a/net/ipv4/tcp_offload.c
-+++ b/net/ipv4/tcp_offload.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_offload.c
 @@ -339,14 +339,20 @@ struct sk_buff *tcp_gro_receive(struct list_head *head, struct sk_buff *skb,
  
  	mss = skb_shinfo(p)->gso_size;
@@ -12185,10 +12341,9 @@ index 591b957384b291e02940422e3154d5fe2da2fe02..fbdeca5a0822a48bbfb9fd352bae769b
  
  	return tcp_gro_receive(head, skb, th);
  
-diff --git a/net/ipv4/tcp_output.c b/net/ipv4/tcp_output.c
-index d75c1cdfa558cfdefb103ac40ba25f42c172330a..81378527a65cfb53ed627dff603bec6b946a0ba5 100644
+diff --git a/net/ipv4/tcp_output.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_output.c
 --- a/net/ipv4/tcp_output.c
-+++ b/net/ipv4/tcp_output.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_output.c
 @@ -2456,7 +2456,7 @@ static int tcp_mtu_probe(struct sock *sk)
  	struct sk_buff *skb, *nskb, *next;
  	struct net *net = sock_net(sk);
@@ -12233,10 +12388,9 @@ index d75c1cdfa558cfdefb103ac40ba25f42c172330a..81378527a65cfb53ed627dff603bec6b
  	}
  	rcu_read_unlock();
  }
-diff --git a/net/ipv4/tcp_timer.c b/net/ipv4/tcp_timer.c
-index 1b7ba5e8282d61ee155ac366b4066ba9c8928962..103f0ea9596bd47da337afeb47179f04dc326ed1 100644
+diff --git a/net/ipv4/tcp_timer.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_timer.c
 --- a/net/ipv4/tcp_timer.c
-+++ b/net/ipv4/tcp_timer.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv4/tcp_timer.c
 @@ -50,7 +50,8 @@ static u32 tcp_clamp_rto_to_user_timeout(const struct sock *sk)
  u32 tcp_clamp_probe0_to_user_timeout(const struct sock *sk, u32 when)
  {
@@ -12256,10 +12410,9 @@ index 1b7ba5e8282d61ee155ac366b4066ba9c8928962..103f0ea9596bd47da337afeb47179f04
  
  	return min_t(u32, remaining, when);
  }
-diff --git a/net/ipv6/addrconf.c b/net/ipv6/addrconf.c
-index 44a093cfcbefe6c6d62850012a28fde95308d642..6899b8ab5523bd5df887fefc26aac7c77ff5250e 100644
+diff --git a/net/ipv6/addrconf.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/addrconf.c
 --- a/net/ipv6/addrconf.c
-+++ b/net/ipv6/addrconf.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/addrconf.c
 @@ -3664,12 +3664,12 @@ static void addrconf_permanent_addr(struct net *net, struct net_device *dev)
  		if ((ifp->flags & IFA_F_PERMANENT) &&
  		    fixup_permanent_addr(net, idev, ifp) < 0) {
@@ -12276,10 +12429,9 @@ index 44a093cfcbefe6c6d62850012a28fde95308d642..6899b8ab5523bd5df887fefc26aac7c7
  		}
  	}
  
-diff --git a/net/ipv6/exthdrs.c b/net/ipv6/exthdrs.c
-index e48a64f00f51286f64a1b07fbabefe5c8ba8dd18..231f62b2a447ac2ac69b648c6a026d230e50201b 100644
+diff --git a/net/ipv6/exthdrs.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/exthdrs.c
 --- a/net/ipv6/exthdrs.c
-+++ b/net/ipv6/exthdrs.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/exthdrs.c
 @@ -907,16 +907,27 @@ static bool ipv6_hop_ra(struct sk_buff *skb, int optoff)
  
  static bool ipv6_hop_ioam(struct sk_buff *skb, int optoff)
@@ -12343,10 +12495,9 @@ index e48a64f00f51286f64a1b07fbabefe5c8ba8dd18..231f62b2a447ac2ac69b648c6a026d23
  	return false;
  }
  
-diff --git a/net/ipv6/icmp.c b/net/ipv6/icmp.c
-index 13a796bfc2f93e205d3d372378fc6ef64af0a960..13514283b01ffbf915763a7f6137f972bd25f412 100644
+diff --git a/net/ipv6/icmp.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/icmp.c
 --- a/net/ipv6/icmp.c
-+++ b/net/ipv6/icmp.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/icmp.c
 @@ -900,7 +900,6 @@ static int icmpv6_rcv(struct sk_buff *skb)
  	struct net *net = dev_net_rcu(skb->dev);
  	struct net_device *dev = icmp6_dev(skb);
@@ -12380,10 +12531,9 @@ index 13a796bfc2f93e205d3d372378fc6ef64af0a960..13514283b01ffbf915763a7f6137f972
  
  		/*
  		 * error of unknown type.
-diff --git a/net/ipv6/ioam6.c b/net/ipv6/ioam6.c
-index 08c929513065772dca3666c92326a47f2dae0631..b6ed67d7027c108906815801e270bccfb4ccb32a 100644
+diff --git a/net/ipv6/ioam6.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/ioam6.c
 --- a/net/ipv6/ioam6.c
-+++ b/net/ipv6/ioam6.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/ioam6.c
 @@ -694,6 +694,20 @@ struct ioam6_namespace *ioam6_namespace(struct net *net, __be16 id)
  	return rhashtable_lookup_fast(&nsdata->namespaces, &id, rht_ns_params);
  }
@@ -12405,10 +12555,9 @@ index 08c929513065772dca3666c92326a47f2dae0631..b6ed67d7027c108906815801e270bccf
  static void __ioam6_fill_trace_data(struct sk_buff *skb,
  				    struct ioam6_namespace *ns,
  				    struct ioam6_trace_hdr *trace,
-diff --git a/net/ipv6/ioam6_iptunnel.c b/net/ipv6/ioam6_iptunnel.c
-index 9e4774771023b3cb3456868971562c12b1c845d6..7cbff7a0501bb4466ce1a19f4a04f7cf5bdb9e7a 100644
+diff --git a/net/ipv6/ioam6_iptunnel.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/ioam6_iptunnel.c
 --- a/net/ipv6/ioam6_iptunnel.c
-+++ b/net/ipv6/ioam6_iptunnel.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/ioam6_iptunnel.c
 @@ -22,9 +22,6 @@
  #include <net/ip6_route.h>
  #include <net/addrconf.h>
@@ -12434,10 +12583,9 @@ index 9e4774771023b3cb3456868971562c12b1c845d6..7cbff7a0501bb4466ce1a19f4a04f7cf
  
  	return true;
  }
-diff --git a/net/ipv6/ndisc.c b/net/ipv6/ndisc.c
-index 480c906cb374c0279f858c32a3a605e35a45fea2..64bd0cbb67d70bfd1a24b5cb5077224e42fb6116 100644
+diff --git a/net/ipv6/ndisc.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/ndisc.c
 --- a/net/ipv6/ndisc.c
-+++ b/net/ipv6/ndisc.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/ndisc.c
 @@ -1220,6 +1220,9 @@ static void ndisc_ra_useropt(struct sk_buff *ra, struct nd_opt_hdr *opt)
  	ndmsg->nduseropt_icmp_type = icmp6h->icmp6_type;
  	ndmsg->nduseropt_icmp_code = icmp6h->icmp6_code;
@@ -12448,10 +12596,9 @@ index 480c906cb374c0279f858c32a3a605e35a45fea2..64bd0cbb67d70bfd1a24b5cb5077224e
  
  	memcpy(ndmsg + 1, opt, opt->nd_opt_len << 3);
  
-diff --git a/net/ipv6/route.c b/net/ipv6/route.c
-index 884bc63f1b3638c14c9e90f554eba9b15526c7c0..186fafde3f364bd6fb1e1620e2467f4c72c8ee92 100644
+diff --git a/net/ipv6/route.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/route.c
 --- a/net/ipv6/route.c
-+++ b/net/ipv6/route.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/route.c
 @@ -482,6 +482,9 @@ void fib6_select_path(const struct net *net, struct fib6_result *res,
  		const struct fib6_nh *nh = sibling->fib6_nh;
  		int nh_upper_bound;
@@ -12471,10 +12618,9 @@ index 884bc63f1b3638c14c9e90f554eba9b15526c7c0..186fafde3f364bd6fb1e1620e2467f4c
  		}
  
  		rcu_read_unlock();
-diff --git a/net/ipv6/tcp_ipv6.c b/net/ipv6/tcp_ipv6.c
-index a84dbd50984e2e8c34f429cf54e1febf81438171..55ecc285f4ffbd3840d5850f2b4d0ac89c4bec93 100644
+diff --git a/net/ipv6/tcp_ipv6.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/tcp_ipv6.c
 --- a/net/ipv6/tcp_ipv6.c
-+++ b/net/ipv6/tcp_ipv6.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/tcp_ipv6.c
 @@ -1866,6 +1866,7 @@ lookup:
  		}
  	}
@@ -12499,10 +12645,9 @@ index a84dbd50984e2e8c34f429cf54e1febf81438171..55ecc285f4ffbd3840d5850f2b4d0ac8
  			goto process;
  		}
  	}
-diff --git a/net/ipv6/tcpv6_offload.c b/net/ipv6/tcpv6_offload.c
-index 36c6c4be2b1a0fd4bdb78d6b1f26079c0ea76968..066c5fa5ba51239b0c8c09d9bbeac1b2ea63ad6e 100644
+diff --git a/net/ipv6/tcpv6_offload.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/tcpv6_offload.c
 --- a/net/ipv6/tcpv6_offload.c
-+++ b/net/ipv6/tcpv6_offload.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/ipv6/tcpv6_offload.c
 @@ -29,7 +29,18 @@ static void tcp6_check_fraglist_gro(struct list_head *head, struct sk_buff *skb,
  
  	p = tcp_gro_lookup(head, th);
@@ -12532,10 +12677,9 @@ index 36c6c4be2b1a0fd4bdb78d6b1f26079c0ea76968..066c5fa5ba51239b0c8c09d9bbeac1b2
  	if (sk)
  		sock_gen_put(sk);
  #endif /* IS_ENABLED(CONFIG_IPV6) */
-diff --git a/net/netfilter/nf_conntrack_ecache.c b/net/netfilter/nf_conntrack_ecache.c
-index 69948e1d6974e3509010f7aeffd8487228990b71..6526bdcca580fd884d120ddcb67283346c74bd64 100644
+diff --git a/net/netfilter/nf_conntrack_ecache.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/nf_conntrack_ecache.c
 --- a/net/netfilter/nf_conntrack_ecache.c
-+++ b/net/netfilter/nf_conntrack_ecache.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/nf_conntrack_ecache.c
 @@ -237,6 +237,8 @@ void nf_ct_expect_event_report(enum ip_conntrack_expect_events event,
  	struct nf_ct_event_notifier *notify;
  	struct nf_conntrack_ecache *e;
@@ -12545,10 +12689,9 @@ index 69948e1d6974e3509010f7aeffd8487228990b71..6526bdcca580fd884d120ddcb6728334
  	rcu_read_lock();
  	notify = rcu_dereference(net->ct.nf_conntrack_event_cb);
  	if (!notify)
-diff --git a/net/netfilter/nf_conntrack_expect.c b/net/netfilter/nf_conntrack_expect.c
-index 21fa550966f07e24067c7278b313a5d4183622e8..a642dfb4875820a6112f8e71a742de6951c7088f 100644
+diff --git a/net/netfilter/nf_conntrack_expect.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/nf_conntrack_expect.c
 --- a/net/netfilter/nf_conntrack_expect.c
-+++ b/net/netfilter/nf_conntrack_expect.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/nf_conntrack_expect.c
 @@ -51,6 +51,7 @@ void nf_ct_unlink_expect_report(struct nf_conntrack_expect *exp,
  	struct net *net = nf_ct_exp_net(exp);
  	struct nf_conntrack_net *cnet;
@@ -12612,10 +12755,9 @@ index 21fa550966f07e24067c7278b313a5d4183622e8..a642dfb4875820a6112f8e71a742de69
  	return 0;
  out:
  	spin_unlock_bh(&nf_conntrack_expect_lock);
-diff --git a/net/netfilter/nf_conntrack_netlink.c b/net/netfilter/nf_conntrack_netlink.c
-index 18a91c031554cb02e06cfa10f9c2bb6214218903..9827ce60d70d393c28c398a7362494f53423db75 100644
+diff --git a/net/netfilter/nf_conntrack_netlink.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/nf_conntrack_netlink.c
 --- a/net/netfilter/nf_conntrack_netlink.c
-+++ b/net/netfilter/nf_conntrack_netlink.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/nf_conntrack_netlink.c
 @@ -1078,13 +1078,13 @@ static int ctnetlink_filter_match_tuple(struct nf_conntrack_tuple *filter_tuple,
  		break;
  	case NFPROTO_IPV6:
@@ -12865,10 +13007,9 @@ index 18a91c031554cb02e06cfa10f9c2bb6214218903..9827ce60d70d393c28c398a7362494f5
  
  	exp->class = class;
  	exp->master = ct;
-diff --git a/net/netfilter/nf_queue.c b/net/netfilter/nf_queue.c
-index 7f12e56e6e526bcf55b7ff3e31e85a068ad2985d..c0c9ea5fc4e19842f2194f573719db685d45021b 100644
+diff --git a/net/netfilter/nf_queue.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/nf_queue.c
 --- a/net/netfilter/nf_queue.c
-+++ b/net/netfilter/nf_queue.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/nf_queue.c
 @@ -60,12 +60,14 @@ static void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
  	struct nf_hook_state *state = &entry->state;
  
@@ -12936,10 +13077,9 @@ index 7f12e56e6e526bcf55b7ff3e31e85a068ad2985d..c0c9ea5fc4e19842f2194f573719db68
  	__nf_queue_entry_init_physdevs(entry);
  
  	if (!nf_queue_entry_get_refs(entry)) {
-diff --git a/net/netfilter/nfnetlink_queue.c b/net/netfilter/nfnetlink_queue.c
-index d2773ce9b58533f14d9a72050d2b0075ca4f61ac..65b60957c811f8e5b43e0ef59c4271e7c94eac93 100644
+diff --git a/net/netfilter/nfnetlink_queue.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/nfnetlink_queue.c
 --- a/net/netfilter/nfnetlink_queue.c
-+++ b/net/netfilter/nfnetlink_queue.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/nfnetlink_queue.c
 @@ -30,7 +30,10 @@
  #include <linux/netfilter/nf_conntrack_common.h>
  #include <linux/list.h>
@@ -13579,10 +13719,9 @@ index d2773ce9b58533f14d9a72050d2b0075ca4f61ac..65b60957c811f8e5b43e0ef59c4271e7
  	rcu_barrier(); /* Wait for completion of call_rcu()'s */
  }
  
-diff --git a/net/netfilter/xt_CHECKSUM.c b/net/netfilter/xt_CHECKSUM.c
-index c8a639f561684107cdab4332b6c3aff30e81fdb1..9fe0e1c6ce779076658d8af1fbcf28219eb6e675 100644
+diff --git a/net/netfilter/xt_CHECKSUM.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/xt_CHECKSUM.c
 --- a/net/netfilter/xt_CHECKSUM.c
-+++ b/net/netfilter/xt_CHECKSUM.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/xt_CHECKSUM.c
 @@ -15,6 +15,7 @@
  
  #include <linux/netfilter_ipv4/ip_tables.h>
@@ -13604,10 +13743,9 @@ index c8a639f561684107cdab4332b6c3aff30e81fdb1..9fe0e1c6ce779076658d8af1fbcf2821
  
  	return XT_CONTINUE;
  }
-diff --git a/net/netfilter/xt_NFQUEUE.c b/net/netfilter/xt_NFQUEUE.c
-index 466da23e36ff474234cb0d4e1138c09a1d48daf4..b32d153e3a1862a1e8acdd63315cafb73b9ec969 100644
+diff --git a/net/netfilter/xt_NFQUEUE.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/xt_NFQUEUE.c
 --- a/net/netfilter/xt_NFQUEUE.c
-+++ b/net/netfilter/xt_NFQUEUE.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/xt_NFQUEUE.c
 @@ -91,7 +91,7 @@ nfqueue_tg_v3(struct sk_buff *skb, const struct xt_action_param *par)
  
  	if (info->queues_total > 1) {
@@ -13617,10 +13755,9 @@ index 466da23e36ff474234cb0d4e1138c09a1d48daf4..b32d153e3a1862a1e8acdd63315cafb7
  
  			queue = info->queuenum + cpu % info->queues_total;
  		} else {
-diff --git a/net/netfilter/xt_quota2.c b/net/netfilter/xt_quota2.c
-index e05616ee2be9c5165f67a68ac567a76cc10da50b..a2cbfa40191161a9dbd45010ef5092d2d707f7d0 100644
+diff --git a/net/netfilter/xt_quota2.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/xt_quota2.c
 --- a/net/netfilter/xt_quota2.c
-+++ b/net/netfilter/xt_quota2.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netfilter/xt_quota2.c
 @@ -209,7 +209,7 @@ q2_get_counter(const struct xt_quota_mtinfo2 *q)
  	/* No need to hold a lock while getting a new counter */
  	new_e = q2_new_counter(q, false);
@@ -13654,10 +13791,9 @@ index e05616ee2be9c5165f67a68ac567a76cc10da50b..a2cbfa40191161a9dbd45010ef5092d2
  }
  
  static int quota_mt2_check(const struct xt_mtchk_param *par)
-diff --git a/net/netlink/af_netlink.c b/net/netlink/af_netlink.c
-index 8b060465a2be1a6b8c25965a19bcf04f9f8746f2..636eb4d27008205f5a5e6f757409593ec97961f4 100644
+diff --git a/net/netlink/af_netlink.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netlink/af_netlink.c
 --- a/net/netlink/af_netlink.c
-+++ b/net/netlink/af_netlink.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/netlink/af_netlink.c
 @@ -463,7 +463,7 @@ netlink_unlock_table(void)
  
  struct netlink_compare_arg
@@ -13742,10 +13878,9 @@ index 8b060465a2be1a6b8c25965a19bcf04f9f8746f2..636eb4d27008205f5a5e6f757409593e
  		atomic_sub(skb->truesize, &sk->sk_rmem_alloc);
  		goto errout_skb;
  	}
-diff --git a/net/sched/sch_codel.c b/net/sched/sch_codel.c
-index afd9805cb68e2c24d051a58feda9b60ac8be8220..29f5a98a3bab0a9dee45832ad8dabf51fb121df4 100644
+diff --git a/net/sched/sch_codel.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/sched/sch_codel.c
 --- a/net/sched/sch_codel.c
-+++ b/net/sched/sch_codel.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/sched/sch_codel.c
 @@ -56,7 +56,7 @@ static void drop_func(struct sk_buff *skb, void *ctx)
  	qdisc_qstats_drop(sch);
  }
@@ -13819,10 +13954,9 @@ index afd9805cb68e2c24d051a58feda9b60ac8be8220..29f5a98a3bab0a9dee45832ad8dabf51
  	.init		=	codel_init,
  	.reset		=	codel_reset,
  	.change 	=	codel_change,
-diff --git a/net/sched/sch_fq.c b/net/sched/sch_fq.c
-index 1af9768cd8ff6e1dcb6d9092ad1647ff0c43561d..682daf79af373a73ab5214c1201f4c5e15c41e62 100644
+diff --git a/net/sched/sch_fq.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/sched/sch_fq.c
 --- a/net/sched/sch_fq.c
-+++ b/net/sched/sch_fq.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/sched/sch_fq.c
 @@ -815,6 +815,7 @@ static void fq_reset(struct Qdisc *sch)
  	for (idx = 0; idx < FQ_BANDS; idx++) {
  		q->band_flows[idx].new_flows.first = NULL;
@@ -13831,10 +13965,9 @@ index 1af9768cd8ff6e1dcb6d9092ad1647ff0c43561d..682daf79af373a73ab5214c1201f4c5e
  	}
  	q->delayed		= RB_ROOT;
  	q->flows		= 0;
-diff --git a/net/sched/sch_fq_codel.c b/net/sched/sch_fq_codel.c
-index 551b7cbdae90c5bbd8dec6fbdef1ec362cf50bed..12bf6ba095dc6a14bd3a295d9f9049d1ec727747 100644
+diff --git a/net/sched/sch_fq_codel.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/sched/sch_fq_codel.c
 --- a/net/sched/sch_fq_codel.c
-+++ b/net/sched/sch_fq_codel.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/sched/sch_fq_codel.c
 @@ -278,7 +278,7 @@ static void drop_func(struct sk_buff *skb, void *ctx)
  	qdisc_qstats_drop(sch);
  }
@@ -13903,10 +14036,9 @@ index 551b7cbdae90c5bbd8dec6fbdef1ec362cf50bed..12bf6ba095dc6a14bd3a295d9f9049d1
  	.init		=	fq_codel_init,
  	.reset		=	fq_codel_reset,
  	.destroy	=	fq_codel_destroy,
-diff --git a/net/sched/sch_netem.c b/net/sched/sch_netem.c
-index 2270547b51df8eac674d8247edf19193818c6fe8..498c18d7d9c39bb61ce1814df042c89e766ffc93 100644
+diff --git a/net/sched/sch_netem.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/sched/sch_netem.c
 --- a/net/sched/sch_netem.c
-+++ b/net/sched/sch_netem.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/sched/sch_netem.c
 @@ -226,10 +226,10 @@ static bool loss_4state(struct netem_sched_data *q)
  		if (rnd < clg->a4) {
  			clg->state = LOST_IN_GAP_PERIOD;
@@ -14050,10 +14182,9 @@ index 2270547b51df8eac674d8247edf19193818c6fe8..498c18d7d9c39bb61ce1814df042c89e
  	ret = netem_change(sch, opt, extack);
  	if (ret)
  		pr_info("netem: change failed\n");
-diff --git a/net/sched/sch_taprio.c b/net/sched/sch_taprio.c
-index 1620f0fd78ce7ca681af12b3d9fd37ca38ef704d..f1709efb5f04e7d1d8fcdcbcd7948edda48486fa 100644
+diff --git a/net/sched/sch_taprio.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/sched/sch_taprio.c
 --- a/net/sched/sch_taprio.c
-+++ b/net/sched/sch_taprio.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/sched/sch_taprio.c
 @@ -633,7 +633,7 @@ static int taprio_enqueue(struct sk_buff *skb, struct Qdisc *sch,
  	queue = skb_get_queue_mapping(skb);
  
@@ -14117,10 +14248,9 @@ index 1620f0fd78ce7ca681af12b3d9fd37ca38ef704d..f1709efb5f04e7d1d8fcdcbcd7948edd
  		new->flags |= TCQ_F_ONETXQUEUE | TCQ_F_NOPARENT;
  
  	if (dev->flags & IFF_UP)
-diff --git a/net/unix/garbage.c b/net/unix/garbage.c
-index 66fd606c43f45d2f745c08061379e3e9cfedc92d..65c2ed252ffd6280f17625e65295a24420c81427 100644
+diff --git a/net/unix/garbage.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/unix/garbage.c
 --- a/net/unix/garbage.c
-+++ b/net/unix/garbage.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/unix/garbage.c
 @@ -173,6 +173,7 @@ static void unix_del_edge(struct scm_fp_list *fpl, struct unix_edge *edge)
  	if (!vertex->out_degree) {
  		edge->predecessor->vertex = NULL;
@@ -14129,10 +14259,9 @@ index 66fd606c43f45d2f745c08061379e3e9cfedc92d..65c2ed252ffd6280f17625e65295a244
  	}
  }
  
-diff --git a/net/xfrm/xfrm_output.c b/net/xfrm/xfrm_output.c
-index 85f8acd20b721b5809fe41dfa67fb054959c44d4..3248f675c885f1105d62e26bb0449d8a7c049439 100644
+diff --git a/net/xfrm/xfrm_output.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/xfrm/xfrm_output.c
 --- a/net/xfrm/xfrm_output.c
-+++ b/net/xfrm/xfrm_output.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/xfrm/xfrm_output.c
 @@ -810,16 +810,22 @@ int xfrm_output(struct sock *sk, struct sk_buff *skb)
  	}
  
@@ -14161,10 +14290,9 @@ index 85f8acd20b721b5809fe41dfa67fb054959c44d4..3248f675c885f1105d62e26bb0449d8a
  }
  EXPORT_SYMBOL_GPL(xfrm_output);
  
-diff --git a/net/xfrm/xfrm_policy.c b/net/xfrm/xfrm_policy.c
-index 8e358fa812d68e10dd87011fe66b1965ed811235..b73d7f2f95dcdbc9e9e1e96e59e07ff4dd5179a7 100644
+diff --git a/net/xfrm/xfrm_policy.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/xfrm/xfrm_policy.c
 --- a/net/xfrm/xfrm_policy.c
-+++ b/net/xfrm/xfrm_policy.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/xfrm/xfrm_policy.c
 @@ -4257,17 +4257,21 @@ out_byidx:
  	return -ENOMEM;
  }
@@ -14210,10 +14338,9 @@ index 8e358fa812d68e10dd87011fe66b1965ed811235..b73d7f2f95dcdbc9e9e1e96e59e07ff4
  out_unlock:
  	rcu_read_unlock();
  	return pol;
-diff --git a/net/xfrm/xfrm_user.c b/net/xfrm/xfrm_user.c
-index 6d54f91d30c8a6748d74a1af49ddcd1002020b55..c29a0130a1687394075953de45ea67b81ee73711 100644
+diff --git a/net/xfrm/xfrm_user.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/xfrm/xfrm_user.c
 --- a/net/xfrm/xfrm_user.c
-+++ b/net/xfrm/xfrm_user.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/net/xfrm/xfrm_user.c
 @@ -4060,6 +4060,7 @@ static int build_mapping(struct sk_buff *skb, struct xfrm_state *x,
  
  	um = nlmsg_data(nlh);
@@ -14222,10 +14349,21 @@ index 6d54f91d30c8a6748d74a1af49ddcd1002020b55..c29a0130a1687394075953de45ea67b8
  	memcpy(&um->id.daddr, &x->id.daddr, sizeof(um->id.daddr));
  	um->id.spi = x->id.spi;
  	um->id.family = x->props.family;
-diff --git a/security/landlock/fs.c b/security/landlock/fs.c
-index 511e6ae8b79c9ef29b0b13ba330b33c00725ef9b..f0e94cb74fca1f358a26de2c92562117f2b68c43 100644
+diff --git a/security/bpf/hooks.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/security/bpf/hooks.c
+--- a/security/bpf/hooks.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/security/bpf/hooks.c
+@@ -12,7 +12,7 @@ static struct security_hook_list bpf_lsm_hooks[] __ro_after_init = {
+ 	LSM_HOOK_INIT(NAME, bpf_lsm_##NAME),
+ 	#include <linux/lsm_hook_defs.h>
+ 	#undef LSM_HOOK
+-	LSM_HOOK_INIT(inode_free_security, bpf_inode_storage_free),
++	LSM_HOOK_INIT(inode_free_security_rcu, bpf_inode_storage_free),
+ 	LSM_HOOK_INIT(task_free, bpf_task_storage_free),
+ };
+ 
+diff --git a/security/landlock/fs.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/security/landlock/fs.c
 --- a/security/landlock/fs.c
-+++ b/security/landlock/fs.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/security/landlock/fs.c
 @@ -849,15 +849,6 @@ static bool is_access_to_paths_allowed(
  				     child1_is_directory, layer_masks_parent2,
  				     layer_masks_child2,
@@ -14294,10 +14432,9 @@ index 511e6ae8b79c9ef29b0b13ba330b33c00725ef9b..f0e94cb74fca1f358a26de2c92562117
  			break;
  		}
  		parent_dentry = dget_parent(walker_path.dentry);
-diff --git a/sound/core/pcm_native.c b/sound/core/pcm_native.c
-index 6417178ca0978643fba304a93396c69c392bdbd9..aaa03d1e6338bc00cb1af79a17b7af652bd426a6 100644
+diff --git a/sound/core/pcm_native.c b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/sound/core/pcm_native.c
 --- a/sound/core/pcm_native.c
-+++ b/sound/core/pcm_native.c
++++ b/mnt/c/EdMory/oplus_sm8850/work/tmp9501txny/sound/core/pcm_native.c
 @@ -751,11 +751,32 @@ EXPORT_SYMBOL_GPL(snd_pcm_runtime_buffer_set_silence);
  #define is_oss_stream(substream)	false
  #endif

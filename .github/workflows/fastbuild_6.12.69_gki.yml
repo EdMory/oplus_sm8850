@@ -440,7 +440,7 @@ jobs:
           echo "LZ4KDS 补丁应用完成"
 
       - name: 应用 LE9UO 与 Kcompressd 补丁
-        if: inputs.le9uo_enable
+        if: inputs.lz4kds_enable && inputs.le9uo_enable
         run: |
           echo "正在应用LE9UO 与 Kcompressd 补丁…"
           cd kernel_workspace/common
@@ -451,12 +451,12 @@ jobs:
           #LE9UO编入内核后默认启用
           #匿名页硬下限。低于该比例时，le9uo 保护匿名页，范围0%-100%，为了适配16GB RAM设备，默认为1%
           echo "CONFIG_ANON_MIN_RATIO=1" >> ./arch/arm64/configs/gki_defconfig
-          #干净文件页硬下限。提高它会保留更多文件缓存，也可能让系统更早触发 OOM，范围0%-100%，默认为1%
-          echo "CONFIG_CLEAN_MIN_RATIO=1" >> ./arch/arm64/configs/gki_defconfig
+          #干净文件页硬下限。提高它会保留更多文件缓存，也可能让系统更早触发 OOM，范围0%-100%，默认为4%
+          echo "CONFIG_CLEAN_MIN_RATIO=4" >> ./arch/arm64/configs/gki_defconfig
           #干净文件页软阈值。低于该比例时优先回收可换出的匿名页，回收压力最高时可放宽。通常应设为大于或等于 CLEAN_MIN_RATIO，范围0-100，默认为15
           echo "CONFIG_CLEAN_LOW_RATIO=15" >> ./arch/arm64/configs/gki_defconfig
-          #Kcompressd-Unofficial编入内核后默认启用
-          #在设备上可以通过sysctl -w vm.kcompressd=24 指令修改队列深度，范围0-256，默认为24
+          #在设备上可以通过sysctl -w vm.kcompressd=24 指令修改队列深度，范围0-256，修改为200
+          sed -i 's/kcompressd_depth __read_mostly = 24;/kcompressd_depth __read_mostly = 200;/' mm/page_io.c
           echo "LE9UO 与 Kcompressd补丁应用完成"
           
       - name: 应用 PMICWD 修复补丁

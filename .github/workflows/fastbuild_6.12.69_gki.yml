@@ -455,8 +455,8 @@ jobs:
           echo "CONFIG_CLEAN_MIN_RATIO=4" >> ./arch/arm64/configs/gki_defconfig
           #干净文件页软阈值。低于该比例时优先回收可换出的匿名页，回收压力最高时可放宽。通常应设为大于或等于 CLEAN_MIN_RATIO，范围0-100，默认为15
           echo "CONFIG_CLEAN_LOW_RATIO=15" >> ./arch/arm64/configs/gki_defconfig
-          #在设备上可以通过sysctl -w vm.kcompressd=24 指令修改队列深度，范围0-256，修改为200
-          sed -i 's/kcompressd_depth __read_mostly = 24;/kcompressd_depth __read_mostly = 200;/' mm/page_io.c
+          #将内核默认 vm.swappiness 从 60 修改为 200（vm.kcompressd 范围0-256，默认为 24）
+          sed -i 's/int vm_swappiness = 60;/int vm_swappiness = 200;/' mm/vmscan.c
           echo "LE9UO 与 Kcompressd补丁应用完成"
           
       - name: 应用 PMICWD 修复补丁

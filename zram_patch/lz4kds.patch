@@ -16644,7 +16644,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zcomp.h b/drivers/cryst
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
 --- a/drivers/crystalfrostwork/crystal_hybridswap/zms.c
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
-@@ -0,0 +1,5021 @@
+@@ -0,0 +1,5022 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Zsmalloc-inspired volatile backing storage for Crystal zram writeback.
@@ -16778,10 +16778,11 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +};
 +
 +struct zms_handle_entry {
-+	u32 id:18, size:13, flags:1;
-+	u32 slot:7, generation:2, next:23;
++	u32 id:19, size:13;
++	u32 slot:7, flags:1, generation:24;
++	u32 next;
 +};
-+static_assert(sizeof(struct zms_handle_entry) == 8);
++static_assert(sizeof(struct zms_handle_entry) == 12);
 +
 +struct zms_load_snapshot {
 +	struct zms_block *block;
@@ -17023,7 +17024,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +
 +static bool zp_matches(struct zms_handle_entry *e, unsigned long token)
 +{
-+	return e && (!ZMS_PAIR || e->generation == (upper_32_bits(token) & 3U));
++	return e && (!ZMS_PAIR || e->generation == upper_32_bits(token));
 +}
 +
 +static int zp_reserve_id(struct zms *zms, unsigned long *out)

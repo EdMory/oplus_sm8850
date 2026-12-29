@@ -7664,7 +7664,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/pressure.c b/drivers/cr
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
 --- a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
-@@ -0,0 +1,4917 @@
+@@ -0,0 +1,4960 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <linux/cgroup.h>
@@ -9350,18 +9350,24 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +static bool crystal_sddc_source_snapshot(struct crystal_sddc *sddc,
 +		const struct crystal_sddc_candidate *candidate,
 +		const struct crystal_sddc_job_key *target, void *payload,
-+		const void *exact, struct crystal_sddc_source *source)
++		const void *exact, struct crystal_sddc_source *source,
++		bool *stale)
 +{
 +	struct zram *zram = sddc->zram;
 +	unsigned long object;
 +
++	if (stale)
++		*stale = false;
 +	memset(source, 0, sizeof(*source));
 +	source->key.index = CRYSTAL_SDDC_NO_SLOT;
 +	if (crystal_sddc_index_cell_ref(candidate->cell)) {
 +		source->ref = crystal_sddc_ref_pin_id(sddc,
 +				crystal_sddc_index_cell_id(candidate->cell));
-+		if (!source->ref)
++		if (!source->ref) {
++			if (stale)
++				*stale = true;
 +			return false;
++		}
 +
 +		goto pinned;
 +	}
@@ -9376,13 +9382,23 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +
 +		if (pre_obj == SDDC_RESERVED)
 +			return false;
-+		if (pre_flags & (BIT(ZRAM_SAME) | BIT(ZRAM_WB) | BIT(ZRAM_UNDER_WB)))
++		if (pre_flags & (BIT(ZRAM_SAME) | BIT(ZRAM_WB))) {
++			if (stale)
++				*stale = true;
++			return false;
++		}
++		if (pre_flags & BIT(ZRAM_UNDER_WB))
 +			return false;
 +		if (!pre_obj) {
 +			u32 pre_size = pre_flags & (BIT(ZRAM_FLAG_SHIFT) - 1);
 +			u32 pre_prio = (pre_flags >> ZRAM_COMP_PRIORITY_BIT1) &
 +				       ZRAM_COMP_PRIORITY_MASK;
 +
++			if (pre_size == 0) {
++				if (stale)
++					*stale = true;
++				return false;
++			}
 +			if (pre_size != target->size || pre_prio != target->prio)
 +				return false;
 +		}
@@ -9393,8 +9409,12 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	if (object == SDDC_RESERVED)
 +		goto unlock;
 +	if (crystal_sddc_test_flag(zram, candidate->index, ZRAM_SAME) ||
-+	    crystal_sddc_test_flag(zram, candidate->index, ZRAM_WB) ||
-+	    crystal_sddc_test_flag(zram, candidate->index, ZRAM_UNDER_WB))
++	    crystal_sddc_test_flag(zram, candidate->index, ZRAM_WB)) {
++		if (stale)
++			*stale = true;
++		goto unlock;
++	}
++	if (crystal_sddc_test_flag(zram, candidate->index, ZRAM_UNDER_WB))
 +		goto unlock;
 +
 +	source->key.index = candidate->index;
@@ -9402,8 +9422,11 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	if ((object & SDDC_KIND_MASK) == CRYSTAL_SDDC_REF) {
 +		source->ref = crystal_sddc_resident_pin_locked(sddc,
 +				candidate->index, CRYSTAL_SDDC_REF);
-+		if (!source->ref)
++		if (!source->ref) {
++			if (stale)
++				*stale = true;
 +			goto unlock;
++		}
 +
 +		crystal_sddc_slot_unlock(zram, candidate->index);
 +		goto pinned;
@@ -9414,7 +9437,12 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	source->key.handle = zram->table[candidate->index].handle;
 +	source->key.size = crystal_sddc_obj_size(zram, candidate->index);
 +	source->key.prio = crystal_sddc_priority(zram, candidate->index);
-+	if (!source->key.handle || source->key.size < CRYSTAL_SDDC_SAMPLE_SIZE ||
++	if (!source->key.handle) {
++		if (stale)
++			*stale = true;
++		goto unlock;
++	}
++	if (source->key.size < CRYSTAL_SDDC_SAMPLE_SIZE ||
 +	    source->key.size > PAGE_SIZE || source->key.prio != target->prio)
 +		goto unlock;
 +
@@ -9426,10 +9454,16 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	return true;
 +
 +pinned:
++	if (!crystal_sddc_ref_valid_common(sddc, source->ref)) {
++		if (stale)
++			*stale = true;
++		crystal_sddc_ref_put(sddc, source->ref);
++		source->ref = NULL;
++		return false;
++	}
 +	source->key.size = source->ref->size;
 +	source->key.prio = source->ref->prio;
 +	if (source->key.prio == target->prio && (!exact || source->key.size == target->size) &&
-+	    crystal_sddc_ref_valid_common(sddc, source->ref) &&
 +	    sddc_candidate_payload(zram, source->ref->handle, source->key.size, payload, exact))
 +		return true;
 +	crystal_sddc_ref_put(sddc, source->ref);
@@ -9655,13 +9689,13 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +static bool crystal_sddc_try_alias(struct crystal_sddc *sddc,
 +		const struct crystal_sddc_job_key *target, const void *target_data,
 +		const struct crystal_sddc_candidate *candidate,
-+		struct crystal_sddc_workspace *workspace)
++		struct crystal_sddc_workspace *workspace, bool *stale)
 +{
 +	struct crystal_sddc_source source;
 +	u32 page_hash = 0;
 +	bool committed = false;
 +
-+	if (!crystal_sddc_source_snapshot(sddc, candidate, target, NULL, target_data, &source))
++	if (!crystal_sddc_source_snapshot(sddc, candidate, target, NULL, target_data, &source, stale))
 +		return false;
 +
 +	if (source.ordinary) {
@@ -9849,7 +9883,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	*delta_tried = false;
 +
 +	if (!crystal_sddc_source_snapshot(sddc, &ranked->candidate, target,
-+			workspace->ref_data, NULL, &source))
++			workspace->ref_data, NULL, &source, NULL))
 +		return false;
 +
 +	if (crystal_sddc_equal_ordered(target_data, target->size,
@@ -9941,12 +9975,21 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +				ARRAY_SIZE(workspace->candidates));
 +	spin_unlock(&sddc->index_lock);
 +	for (i = 0; i < min_t(unsigned int, count, 2U); i++) {
++		bool stale = false;
++
 +		attempts++;
 +		if (crystal_sddc_try_alias(sddc, target, target_data,
-+				&candidates[i], workspace)) {
++				&candidates[i], workspace, &stale)) {
 +			this_cpu_inc(sddc->hot->alias_hits);
 +			converted = true;
 +			goto out;
++		}
++		if (stale) {
++			spin_lock(&sddc->index_lock);
++			if (sddc->exact_index[candidates[i].bucket_index].cells[candidates[i].way] ==
++			    candidates[i].cell)
++				sddc->exact_index[candidates[i].bucket_index].cells[candidates[i].way] = 0;
++			spin_unlock(&sddc->index_lock);
 +		}
 +	}
 +	if (attempts) {
@@ -16601,7 +16644,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zcomp.h b/drivers/cryst
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
 --- a/drivers/crystalfrostwork/crystal_hybridswap/zms.c
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
-@@ -0,0 +1,5049 @@
+@@ -0,0 +1,5021 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Zsmalloc-inspired volatile backing storage for Crystal zram writeback.
@@ -16773,10 +16816,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	atomic64_t flush_deferred_blocks;
 +	atomic64_t zero_fill_pages;
 +	atomic64_t nospc_items;
-+	atomic64_t batch_partial_fallbacks;
-+	atomic64_t batch_fallback_items;
-+	atomic64_t batch_stale_items;
-+	atomic64_t batch_failed_bios;
 +
 +	atomic64_t gc_pair_repacks, gc_target_picks, gc_target_reuses;
 +	atomic64_t gc_read_pages, gc_write_pages, read_ewma_us;
@@ -16848,8 +16887,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	atomic_long_t alloc_blocks;
 +	atomic_long_t alloc_run_successes;
 +	atomic_long_t alloc_run_failures;
-+	atomic_long_t reclaim_before_alloc_calls;
-+	atomic_long_t reclaim_before_alloc_handles;
 +	atomic_long_t read_merge_waits;
 +	atomic_long_t read_merge_wakeups;
 +	atomic_long_t read_merge_hits;
@@ -17599,10 +17636,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		"flush_deferred_blocks: %lld\n"
 +		"zero_fill_pages: %lld\n"
 +		"nospc_items: %lld\n"
-+		"batch_partial_fallbacks: %lld\n"
-+		"batch_fallback_items: %lld\n"
-+		"batch_stale_items: %lld\n"
-+		"batch_failed_bios: %lld\n"
 +		"slot_bytes: %llu\nfree_slot_bytes: %llu\nlayout_meta_bytes: %llu\n"
 +		"handle_bitmap_bytes: %llu\nqueued_dirty_pairs: %u\n"
 +		"flush_batches: %lld\nflush_batch_bios: %lld\n"
@@ -17638,10 +17671,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		atomic64_read(&zms->flush_deferred_blocks),
 +		atomic64_read(&zms->zero_fill_pages),
 +		atomic64_read(&zms->nospc_items),
-+		atomic64_read(&zms->batch_partial_fallbacks),
-+		atomic64_read(&zms->batch_fallback_items),
-+		atomic64_read(&zms->batch_stale_items),
-+		atomic64_read(&zms->batch_failed_bios), bytes,
++		bytes,
 +		bytes - min_t(u64, bytes, percpu_counter_sum_positive(&zms->statcounters[ZMS_STAT_PACKED_BYTES])),
 +		meta, bitmap_bytes, READ_ONCE(zms->nr_dirty),
 +		atomic64_read(&zms->flush_batches), atomic64_read(&zms->flush_batch_bios),
@@ -19296,8 +19326,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		reclaimed = zms_reclaim_pending(zms, ZMS_RECLAIM_BEFORE_ALLOC_MAX);
 +		mutex_lock(&class->lock);
 +		if (reclaimed) {
-+			atomic_long_inc(&zms->reclaim_before_alloc_calls);
-+			atomic_long_add(reclaimed, &zms->reclaim_before_alloc_handles);
 +		}
 +		block = zms_find_available_block_locked(zms, class, units, group, stream);
 +		if (block)
@@ -20533,10 +20561,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		stats->alloc_run_avg_segment_pages =
 +			total / stats->alloc_run_segments;
 +	}
-+	stats->reclaim_before_alloc_calls =
-+		atomic_long_read(&zms->reclaim_before_alloc_calls);
-+	stats->reclaim_before_alloc_handles =
-+		atomic_long_read(&zms->reclaim_before_alloc_handles);
 +	stats->load_resident_hits = atomic_long_read(&zms->load_resident_hits);
 +	stats->cache_misses = atomic_long_read(&zms->cache_misses);
 +	stats->load_disk_misses = atomic_long_read(&zms->disk_read_objects);
@@ -21255,7 +21279,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		atomic64_add(run->pages, &zms->batch_pages);
 +		bio_put(run->bio);
 +		if (run->ret) {
-+			atomic64_inc(&zms->batch_failed_bios);
 +			continue;
 +		}
 +		for (j = 0; j < run->pages; j++) {
@@ -21314,17 +21337,10 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +			zms_block_ref_put(zms, s->block);
 +		if (items[i].ret == -EAGAIN)
 +			retry++;
-+		else if (items[i].ret == -ESTALE || items[i].ret == -ENOENT)
-+			atomic64_inc(&zms->batch_stale_items);
 +	}
 +	mempool_free(ctx, zms->contexts);
-+	if (retry) {
-+		atomic64_add(retry, &zms->batch_fallback_items);
-+		if (retry < nr)
-+			atomic64_inc(&zms->batch_partial_fallbacks);
-+		else
-+			atomic64_inc(&zms->batch_fallbacks);
-+	}
++	if (retry >= nr)
++		atomic64_inc(&zms->batch_fallbacks);
 +	return true;
 +}
 +
@@ -21342,7 +21358,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		batched = zp_batch(zms, items, nr, gfp, io);
 +		if (!batched) {
 +			atomic64_inc(&zms->batch_fallbacks);
-+			atomic64_add(nr, &zms->batch_fallback_items);
 +		}
 +	}
 +	for (i = 0; i < nr; i++) {
@@ -21654,7 +21669,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.h b/drivers/crystalfrostwork/crystal_hybridswap/zms.h
 --- a/drivers/crystalfrostwork/crystal_hybridswap/zms.h
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.h
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,205 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef _CRYSTAL_HYBRIDSWAP_ZMS_H_
 +#define _CRYSTAL_HYBRIDSWAP_ZMS_H_
@@ -21778,8 +21793,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.h b/drivers/crystal
 +	unsigned long alloc_run_contiguous_page_pct;
 +	unsigned long alloc_run_segments;
 +	unsigned long alloc_run_avg_segment_pages;
-+	unsigned long reclaim_before_alloc_calls;
-+	unsigned long reclaim_before_alloc_handles;
 +	unsigned long load_resident_hits;
 +	unsigned long load_disk_misses;
 +	unsigned long cache_misses;
@@ -22794,7 +22807,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_bridge.c b/drivers
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
 --- a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c
-@@ -0,0 +1,6363 @@
+@@ -0,0 +1,6359 @@
 +/*
 + * Compressed RAM block device
 + *
@@ -26406,8 +26419,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c b/drivers/cr
 +		"alloc_run_contiguous_page_pct: %lu\n"
 +		"alloc_run_segments: %lu\n"
 +		"alloc_run_avg_segment_pages: %lu\n"
-+		"reclaim_before_alloc_calls: %lu\n"
-+		"reclaim_before_alloc_handles: %lu\n"
 +		"load_resident_hits: %lu\n"
 +		"load_disk_misses: %lu\n"
 +		"cache_misses: %lu\ndisk_read_objects: %lu\n"
@@ -26481,8 +26492,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zram_drv.c b/drivers/cr
 +		stats->alloc_run_contiguous_page_pct,
 +		stats->alloc_run_segments,
 +		stats->alloc_run_avg_segment_pages,
-+		stats->reclaim_before_alloc_calls,
-+		stats->reclaim_before_alloc_handles,
 +		stats->load_resident_hits,
 +		stats->load_disk_misses,
 +		stats->cache_misses, stats->load_disk_misses,

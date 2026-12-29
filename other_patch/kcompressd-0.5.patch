@@ -14,7 +14,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
  #include "swap.h"
  
  #undef CREATE_TRACE_POINTS
-@@ -238,6 +244,226 @@
+@@ -238,6 +244,219 @@
  }
  
  /*
@@ -29,21 +29,24 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +#define KC_CRYSTAL_IO 1
 +#endif
 +#define KC_BATCH 8
-+#ifdef CONFIG_DEBUG_VM
-+atomic64_t kc_reasons[KC_REASON_COUNT];
-+#endif
-+static atomic64_t kc_handoffs, kc_full, kc_freed, kc_putbacks;
-+static int kcompressd_depth __read_mostly = 24;
++
++struct kcompressd_stats {
++	atomic64_t handoffs;
++	atomic64_t freed;
++	atomic64_t putbacks;
++};
++static_assert(sizeof(struct kcompressd_stats) == 24);
++
++static struct kcompressd_stats kc_stats;
++static atomic64_t kc_full;
++static int kcompressd_depth __read_mostly = 128;
 +static int kc_handoff __read_mostly = 1;
 +
 +struct kcompress_queue {
-+	struct folio *batch[KC_BATCH];
-+	struct folio_batch release;
-+	unsigned int inflight;
-+	DECLARE_KFIFO(folios, struct folio *, KCOMPRESS_FIFO_SIZE);
-+	spinlock_t lock;
 +	wait_queue_head_t wait;
 +	struct task_struct *worker;
++	DECLARE_KFIFO_PTR(folios, struct folio *);
++	spinlock_t lock;
 +};
 +
 +static struct kcompress_queue *kcompress_queues[MAX_NUMNODES];
@@ -52,20 +55,8 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +static int kc_show(struct seq_file *m, void *unused)
 +{
 +	seq_printf(m, "handoffs %lld\nfreed %lld\nputbacks %lld\nqueue_full %lld\n",
-+		   atomic64_read(&kc_handoffs), atomic64_read(&kc_freed),
-+		   atomic64_read(&kc_putbacks), atomic64_read(&kc_full));
-+#ifdef CONFIG_DEBUG_VM
-+	{
-+		unsigned int i;
-+		static const char * const reasons[KC_REASON_COUNT] = {
-+			"swapout_failed", "reclaim_busy", "reclaim_ineligible",
-+			"reclaim_mapped", "reclaim_dirty", "reclaim_writeback",
-+			"reclaim_remove_failed"
-+		};
-+		for (i = 0; i < KC_REASON_COUNT; i++)
-+			seq_printf(m, "%s %lld\n", reasons[i], atomic64_read(&kc_reasons[i]));
-+	}
-+#endif
++		   atomic64_read(&kc_stats.handoffs), atomic64_read(&kc_stats.freed),
++		   atomic64_read(&kc_stats.putbacks), atomic64_read(&kc_full));
 +	return 0;
 +}
 +
@@ -135,7 +126,8 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +static int kcompressd_thread(void *data)
 +{
 +	struct kcompress_queue *q = data;
-+	struct folio **items = q->batch;
++	struct folio *items[KC_BATCH];
++	struct folio_batch release;
 +	unsigned int nr;
 +
 +	current->flags |= PF_MEMALLOC | PF_KSWAPD;
@@ -145,18 +137,15 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +		while ((nr = kfifo_out_spinlocked(&q->folios, items, KC_BATCH, &q->lock))) {
 +			unsigned int i, freed = 0, putbacks = 0;
 +
-+			folio_batch_init(&q->release);
++			folio_batch_init(&release);
 +			for (i = 0; i < nr; i++)
-+				kcompress_write(items[i], &q->release, &freed, &putbacks);
-+			if (folio_batch_count(&q->release))
-+				folios_put(&q->release);
++				kcompress_write(items[i], &release, &freed, &putbacks);
++			if (folio_batch_count(&release))
++				folios_put(&release);
 +			if (freed)
-+				atomic64_add(freed, &kc_freed);
++				atomic64_add(freed, &kc_stats.freed);
 +			if (putbacks)
-+				atomic64_add(putbacks, &kc_putbacks);
-+			spin_lock(&q->lock);
-+			q->inflight -= nr;
-+			spin_unlock(&q->lock);
++				atomic64_add(putbacks, &kc_stats.putbacks);
 +			cond_resched();
 +		}
 +		if (kthread_should_stop())
@@ -172,12 +161,16 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +	q = kzalloc_node(sizeof(*q), GFP_KERNEL, nid);
 +	if (!q)
 +		return;
-+	INIT_KFIFO(q->folios);
++	if (kfifo_alloc(&q->folios, KCOMPRESS_FIFO_SIZE, GFP_KERNEL)) {
++		kfree(q);
++		return;
++	}
 +	spin_lock_init(&q->lock);
 +	init_waitqueue_head(&q->wait);
 +	q->worker = kthread_create_on_node(kcompressd_thread, q, nid,
 +					  "kcompressd%d", nid);
 +	if (IS_ERR(q->worker)) {
++		kfifo_free(&q->folios);
 +		kfree(q);
 +		return;
 +	}
@@ -194,14 +187,14 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +	if (!q)
 +		return;
 +	kthread_stop(q->worker);
-+	while (kfifo_get(&q->folios, &folio)) {
++	while (kfifo_get(&q->folios, &folio))
 +		kcompress_write(folio, NULL, &freed, &putbacks);
-+	}
 +	if (freed)
-+		atomic64_add(freed, &kc_freed);
++		atomic64_add(freed, &kc_stats.freed);
 +	if (putbacks)
-+		atomic64_add(putbacks, &kc_putbacks);
++		atomic64_add(putbacks, &kc_stats.putbacks);
 +	kcompress_queues[nid] = NULL;
++	kfifo_free(&q->folios);
 +	kfree(q);
 +}
 +
@@ -210,7 +203,8 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +	unsigned int depth = READ_ONCE(kcompressd_depth);
 +	struct kcompress_queue *q;
 +
-+	if (!depth || !current_is_kswapd() || !folio_test_anon(folio) ||
++	if (!READ_ONCE(kc_handoff) || !depth || !current_is_kswapd() ||
++	    !folio_test_anon(folio) ||
 +	    current != READ_ONCE(folio_pgdat(folio)->kswapd))
 +		return false;
 +	q = kcompress_queues[folio_nid(folio)];
@@ -221,7 +215,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +		return false;
 +
 +	spin_lock(&q->lock);
-+	if (q->inflight >= depth) {
++	if (kfifo_len(&q->folios) >= depth) {
 +		spin_unlock(&q->lock);
 +		atomic64_inc(&kc_full);
 +		return false;
@@ -230,8 +224,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +		spin_unlock(&q->lock);
 +		return false;
 +	}
-+	q->inflight++;
-+	atomic64_inc(&kc_handoffs);
++	atomic64_inc(&kc_stats.handoffs);
 +	spin_unlock(&q->lock);
 +	wake_up(&q->wait);
 +	return true;
@@ -241,7 +234,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
   * We may have stale swap cache pages in memory: notice
   * them here and get rid of the unnecessary final write.
   */
-@@ -279,14 +505,6 @@
+@@ -279,14 +498,6 @@
  		 */
  		swap_zeromap_folio_clear(folio);
  	}
@@ -256,7 +249,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
  
  	__swap_writepage(folio, wbc);
  	return 0;
-@@ -418,6 +636,25 @@
+@@ -418,6 +629,25 @@
  	struct bio_vec bv;
  	struct bio bio;
  
@@ -282,7 +275,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
  	bio_init(&bio, sis->bdev, &bv, 1,
  		 REQ_OP_WRITE | REQ_SWAP | wbc_to_write_flags(wbc));
  	bio.bi_iter.bi_sector = swap_folio_sector(folio);
-@@ -429,6 +666,9 @@
+@@ -429,6 +659,9 @@
  	folio_start_writeback(folio);
  	folio_unlock(folio);
  
@@ -292,7 +285,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
  	submit_bio_wait(&bio);
  	__end_swap_bio_write(&bio);
  }
-@@ -593,6 +833,15 @@
+@@ -593,6 +826,15 @@
  	trace_android_rvh_swap_read_folio_bdev_sync(sis->bdev,
  		swap_folio_sector(folio) + get_start_sect(sis->bdev),
  		&folio->page, &read);
@@ -311,23 +304,18 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 diff --git a/mm/swap.h b/mm/swap.h
 --- a/mm/swap.h
 +++ b/mm/swap.h
-@@ -9,6 +9,15 @@
+@@ -9,6 +9,10 @@
  #include <linux/blk_types.h> /* for bio_end_io_t */
  
  /* linux/mm/page_io.c */
 +bool kc_enqueue(struct folio *folio);
-+enum kc_reason {
-+	KC_FAILED, KC_BUSY, KC_INELIGIBLE, KC_MAPPED, KC_DIRTY,
-+	KC_WRITEBACK, KC_REMOVE, KC_REASON_COUNT
-+};
-+extern atomic64_t kc_reasons[KC_REASON_COUNT];
 +bool kc_finish_reclaim(struct folio *folio, bool success);
 +void kcompressd_start(int nid);
 +void kcompressd_stop(int nid);
  int sio_pool_init(void);
  struct swap_iocb;
  void swap_read_folio(struct folio *folio, struct swap_iocb **plug);
-@@ -107,6 +116,9 @@
+@@ -107,6 +111,9 @@
  }
  
  #else /* CONFIG_SWAP */
@@ -362,41 +350,26 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  		res = mapping->a_ops->writepage(&folio->page, &wbc);
  		if (res < 0)
  			handle_write_error(mapping, folio, res);
-@@ -862,6 +870,41 @@
+@@ -862,6 +870,26 @@
  	return 0;
  }
  
 +#ifdef CONFIG_SWAP
 +bool kc_finish_reclaim(struct folio *folio, bool success)
 +{
-+	enum kc_reason reason = KC_FAILED;
 +	bool freed = false;
 +
 +	trace_mm_vmscan_write_folio(folio);
 +	node_stat_add_folio(folio, NR_VMSCAN_WRITE);
-+	if (success && !folio_trylock(folio)) {
-+		reason = KC_BUSY;
-+	} else if (success) {
-+		if (!folio_test_swapcache(folio) || folio_test_mlocked(folio) || folio_test_lru(folio))
-+			reason = KC_INELIGIBLE;
-+		else if (folio_mapped(folio))
-+			reason = KC_MAPPED;
-+		else if (folio_test_dirty(folio))
-+			reason = KC_DIRTY;
-+		else if (folio_test_writeback(folio))
-+			reason = KC_WRITEBACK;
-+		else {
-+			reason = KC_REMOVE;
++	if (success && folio_trylock(folio)) {
++		if (folio_test_swapcache(folio) && !folio_test_mlocked(folio) &&
++		    !folio_test_lru(folio) && !folio_mapped(folio) &&
++		    !folio_test_dirty(folio) && !folio_test_writeback(folio))
 +			freed = remove_mapping(folio_mapping(folio), folio) != 0;
-+		}
 +		folio_unlock(folio);
 +	}
-+	if (!freed) {
-+		#ifdef CONFIG_DEBUG_VM
-+		atomic64_inc(&kc_reasons[reason]);
-+		#endif
++	if (!freed)
 +		folio_putback_lru(folio);
-+	}
 +	return freed;
 +}
 +#endif
@@ -404,7 +377,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  /**
   * folio_putback_lru - Put previously isolated folio onto appropriate LRU list.
   * @folio: Folio to be returned to an LRU list.
-@@ -1475,6 +1518,9 @@
+@@ -1475,6 +1503,9 @@
  					nr_pages = 1;
  				}
  				goto activate_locked;
@@ -414,7 +387,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  			case PAGE_SUCCESS:
  				if (nr_pages > 1 && !folio_test_large(folio)) {
  					sc->nr_scanned -= (nr_pages - 1);
-@@ -7674,6 +7720,7 @@
+@@ -7674,6 +7705,7 @@
  
  	pgdat_kswapd_lock(pgdat);
  	if (!pgdat->kswapd) {
@@ -422,7 +395,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  		pgdat->kswapd = kthread_run(kswapd, pgdat, "kswapd%d", nid);
  		if (IS_ERR(pgdat->kswapd)) {
  			/* failure at boot is fatal */
-@@ -7681,6 +7728,7 @@
+@@ -7681,6 +7713,7 @@
  				   nid, PTR_ERR(pgdat->kswapd));
  			BUG_ON(system_state < SYSTEM_RUNNING);
  			pgdat->kswapd = NULL;
@@ -430,7 +403,7 @@ diff --git a/mm/vmscan.c b/mm/vmscan.c
  		}
  	}
  	pgdat_kswapd_unlock(pgdat);
-@@ -7700,6 +7748,7 @@
+@@ -7700,6 +7733,7 @@
  	if (kswapd) {
  		kthread_stop(kswapd);
  		pgdat->kswapd = NULL;

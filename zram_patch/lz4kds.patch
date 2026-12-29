@@ -127,9 +127,9 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/Kconfig b/drivers/cryst
 +	depends on CRYSTAL_HYBRIDSWAP
 +	default y
 +config CRYSTAL_HYBRIDSWAP_ZMS_PAIR
-+	bool "Experimental ZMS two-page mixed-size writeback"
++	bool "ZMS two-page mixed-size writeback"
 +	depends on CRYSTAL_HYBRIDSWAP_ZRAM_WRITEBACK && ARM64_4K_PAGES
-+	default n
++	default y
 +	help
 +	  Pack mixed compressed objects in two-page extents. Disable for
 +	  the fixed size-class allocator. Select before building the kernel.
@@ -7664,7 +7664,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/pressure.c b/drivers/cr
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
 --- a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
-@@ -0,0 +1,4987 @@
+@@ -0,0 +1,5006 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <linux/cgroup.h>
@@ -7732,6 +7732,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +static unsigned int crystal_sddc_delta_min = CRYSTAL_SDDC_DELTA_MIN_SIZE;
 +static unsigned int crystal_sddc_exact_bits = 17;
 +static bool crystal_sddc_delta_proof;
++static bool crystal_sddc_integrity_hash;
 +static unsigned int crystal_sddc_exact_alloc_bits = 17;
 +
 +#define CRYSTAL_SDDC_CELL_ID_BITS	24
@@ -9458,6 +9459,24 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	    candidate->index >= sddc->nr_slots)
 +		return false;
 +
++	if (exact) {
++		unsigned long pre_obj = READ_ONCE(zram->table[candidate->index].sddc_object);
++		unsigned long pre_flags = READ_ONCE(zram->table[candidate->index].flags);
++
++		if (pre_obj == SDDC_RESERVED)
++			return false;
++		if (pre_flags & (BIT(ZRAM_SAME) | BIT(ZRAM_WB) | BIT(ZRAM_UNDER_WB)))
++			return false;
++		if (!pre_obj) {
++			u32 pre_size = pre_flags & (BIT(ZRAM_FLAG_SHIFT) - 1);
++			u32 pre_prio = (pre_flags >> ZRAM_COMP_PRIORITY_BIT1) &
++				       ZRAM_COMP_PRIORITY_MASK;
++
++			if (pre_size != target->size || pre_prio != target->prio)
++				return false;
++		}
++	}
++
 +	crystal_sddc_slot_lock(zram, candidate->index);
 +	object = zram->table[candidate->index].sddc_object;
 +	if (object == SDDC_RESERVED)
@@ -11176,12 +11195,12 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		crystal_read_record(zram, kind == CRYSTAL_SDDC_DELTA ? CR_READ_DELTA :
 +			kind == CRYSTAL_SDDC_ALIAS ? CR_READ_ALIAS : CR_READ_REF, start);
 +	if (!ret) {
-+		if (size == PAGE_SIZE)
++		if (size != PAGE_SIZE)
++			ret = -EIO;
++		else if (unlikely(READ_ONCE(crystal_sddc_integrity_hash)))
 +			ret = crystal_sddc_check_page_hash(sddc, index, gen,
 +				ref, kind, ref->size, target_size, wire_size,
 +				page_hash, dst, "resident_read_locked");
-+		else
-+			ret = -EIO;
 +	}
 +out:
 +	kunmap_local(dst);
@@ -11493,12 +11512,12 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		u32 hash = kind == CRYSTAL_SDDC_DELTA ?
 +			le32_to_cpu(header->page_hash) : ref->page_hash;
 +
-+		if (size == PAGE_SIZE)
++		if (size != PAGE_SIZE)
++			ret = -EIO;
++		else if (unlikely(READ_ONCE(crystal_sddc_integrity_hash)))
 +			ret = crystal_sddc_check_page_hash(sddc, index, snapshot->gen,
 +				ref, kind, ref->size, target_size, (u32)wire_size,
 +				hash, dst, "native_wb_read");
-+		else
-+			ret = -EIO;
 +	}
 +	kunmap_local(dst);
 +out:
@@ -16671,7 +16690,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zcomp.h b/drivers/cryst
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
 --- a/drivers/crystalfrostwork/crystal_hybridswap/zms.c
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
-@@ -0,0 +1,5344 @@
+@@ -0,0 +1,5046 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Zsmalloc-inspired volatile backing storage for Crystal zram writeback.
@@ -16687,11 +16706,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +#include <linux/mempool.h>
 +#include <linux/wait_bit.h>
 +#include <linux/sort.h>
-+#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR)
 +typedef u32 zp_disk_t;
-+#else
-+typedef unsigned long zp_disk_t;
-+#endif
 +#include <linux/bio.h>
 +#include <linux/atomic.h>
 +#include <linux/bitmap.h>
@@ -16778,15 +16793,10 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	bool referenced, bd_stat_dirty;
 +};
 +static_assert(sizeof(struct zp_resident) == 40);
-+#if ZMS_PAIR
 +#define ZR(b) ((b)->resident)
-+#else
-+#define ZR(b) (b)
-+#endif
 +
 +struct zms_block {
 +	atomic_t pin_state;
-+#if ZMS_PAIR
 +	u8 valid_mask;
 +	bool dirty, reading;
 +	s8 read_ret;
@@ -16795,27 +16805,8 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	u8 fragmented, occupied, used, fullness:3, listed:1;
 +	u32 head;
 +	struct zp_resident *resident;
-+#else
-+	u32 group, prev, next;
-+	u8 stream, room, fragmented, valid_mask;
-+	bool dirty, reading;
-+	struct list_head link;
-+	u8 dirty_mask, single, sibling_pending;
-+	bool bd_stat_dirty, referenced;
-+	bool listed;
-+	int read_ret;
-+	unsigned int occupied, pages, slots, used, class_size;
-+	enum zms_fullness fullness;
-+	unsigned long *bitmap;
-+	unsigned long *slot_handles;
-+	void *data;
-+	u16 last_store;
-+	struct list_head list;
-+	zp_disk_t blocks[];
-+#endif
 +};
 +
-+#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR)
 +static_assert(sizeof(struct zms_block) == 40);
 +static_assert(PAGE_SIZE == SZ_4K);
 +#define ZP_PAGES(b) 2U
@@ -16823,42 +16814,20 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +#define ZP_SIZE(b) ZP_UNIT
 +#define ZP_DISK(b, i) ((b)->first_block + (i))
 +#define ZP_BYTES(n) sizeof(struct zms_block)
-+#else
-+#define ZP_PAGES(b) ((b)->pages)
-+#define ZP_SLOTS(b) ((b)->slots)
-+#define ZP_SIZE(b) ((b)->class_size)
-+#define ZP_DISK(b, i) ((b)->blocks[i])
-+#define ZP_BYTES(n) struct_size((struct zms_block *)NULL, blocks, n)
-+#endif
 +
 +struct zms_class {
 +	unsigned int size;
 +	unsigned int pages_per_zspage;
 +	unsigned int slots_per_zspage;
 +	unsigned int listed_blocks;
-+#ifndef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
-+	struct list_head fullness[ZMS_NR_FULLNESS];
-+#endif
 +	struct mutex lock;
 +};
 +
-+#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR)
 +struct zms_handle_entry {
 +	u32 id:18, size:13, flags:1;
 +	u32 slot:7, generation:2, next:23;
 +};
 +static_assert(sizeof(struct zms_handle_entry) == 8);
-+#else
-+struct zms_handle_entry {
-+	struct zms_block *block;
-+	unsigned int offset;
-+	unsigned int size;
-+	unsigned int slot;
-+	u32 generation;
-+	u8 flags;
-+};
-+
-+#endif
 +
 +struct zms_load_snapshot {
 +	struct zms_block *block;
@@ -17078,17 +17047,10 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	return &zms->handle_locks[handle & (ZMS_HANDLE_LOCKS - 1)];
 +}
 +
-+#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR)
 +#define ZBLOCK(z, e) ((z)->directory[(e)->id])
 +#define ZOFFSET(e) ((e)->slot * ZP_UNIT)
 +#define ZMOVE(e, b, off) ((e)->id = ZP_DISK((b), 0) >> 1)
 +#define ZRESET(e) ((e)->id = 0)
-+#else
-+#define ZBLOCK(z, e) ((e)->block)
-+#define ZOFFSET(e) ((e)->offset)
-+#define ZMOVE(e, b, off) do { (e)->block = (b); (e)->offset = (off); } while (0)
-+#define ZRESET(e) ZMOVE(e, NULL, 0)
-+#endif
 +
 +/* Published chunks are stable until reset under the device init lock. */
 +static struct zms_handle_entry *zp_entry(struct zms *zms, unsigned long id)
@@ -17319,7 +17281,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +
 +static bool zp_prepare_res(struct zms_block *b, gfp_t gfp)
 +{
-+#if ZMS_PAIR
 +	struct zp_resident *r;
 +
 +	if (b->resident)
@@ -17330,37 +17291,24 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	INIT_LIST_HEAD(&r->link);
 +	r->owner = b;
 +	smp_store_release(&b->resident, r);
-+#endif
 +	return true;
 +}
 +
 +static void *zms_block_data_load(const struct zms_block *block)
 +{
-+#if ZMS_PAIR
 +	struct zp_resident *r = smp_load_acquire(&block->resident);
 +
 +	return r ? smp_load_acquire(&r->data) : NULL;
-+#else
-+	return smp_load_acquire(&block->data);
-+#endif
 +}
 +
 +static void zms_block_data_publish(struct zms_block *block, void *data)
 +{
-+#if ZMS_PAIR
 +	smp_store_release(&block->resident->data, data);
-+#else
-+	smp_store_release(&block->data, data);
-+#endif
 +}
 +
 +static bool zp_cached(struct zms_block *b)
 +{
-+#if ZMS_PAIR
 +	return b->resident && !b->dirty && !list_empty(&b->resident->link);
-+#else
-+	return false;
-+#endif
 +}
 +
 +static void *zp_alloc(struct zms *zms, struct zms_block *b, gfp_t gfp)
@@ -17399,7 +17347,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +{
 +	void *data = zms_block_data_load(block);
 +
-+#if ZMS_PAIR
 +	struct zp_resident *r = block->resident;
 +
 +	if (!r)
@@ -17412,10 +17359,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	else if (data)
 +		zp_free(zms, data);
 +	kfree(r);
-+#else
-+	zms_block_data_publish(block, NULL);
-+	kvfree(data);
-+#endif
 +}
 +
 +static struct page *zms_data_page(void *addr)
@@ -17898,7 +17841,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +
 +static unsigned long *zp_bitmap(struct zms *zms, struct zms_block *b, unsigned long *bits)
 +{
-+#if ZMS_PAIR
 +	u32 h;
 +
 +	bitmap_zero(bits, 128);
@@ -17911,14 +17853,10 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		h = e->next;
 +	}
 +	return bits;
-+#else
-+	return b->bitmap;
-+#endif
 +}
 +
 +static u8 zp_live_mask(struct zms *zms, struct zms_block *b)
 +{
-+#if ZMS_PAIR
 +	u32 h;
 +	u8 mask = 0;
 +
@@ -17931,9 +17869,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		h = e->next;
 +	}
 +	return mask;
-+#else
-+	return 3;
-+#endif
 +}
 +
 +static int zms_read_frozen_block_unlocked(struct zms *zms,
@@ -18274,7 +18209,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +
 +static unsigned long zp_at(struct zms *zms, struct zms_block *b, unsigned int slot)
 +{
-+#if ZMS_PAIR
 +	u32 h;
 +
 +	for (h = b->head; h; ) {
@@ -18287,9 +18221,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		h = e->next;
 +	}
 +	return 0;
-+#else
-+	return b->slot_handles[slot];
-+#endif
 +}
 +
 +static bool zp_grow(struct zms *zms, struct zms_block *b, gfp_t gfp)
@@ -18300,7 +18231,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +static void zp_set(struct zms *zms, struct zms_block *b, unsigned int slot,
 +		   unsigned long handle, unsigned int units)
 +{
-+#if ZMS_PAIR
 +	if (handle) {
 +		struct zms_handle_entry *e = zp_entry(zms, handle);
 +
@@ -18333,9 +18263,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		}
 +		WARN_ON_ONCE(1);
 +	}
-+#else
-+	b->slot_handles[slot] = handle;
-+#endif
 +}
 +
 +/* The class mutex and freeze exclude movers, readers and final frees. */
@@ -18830,54 +18757,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +				     unsigned long target_pages, gfp_t gfp,
 +				     struct zms_io *io)
 +{
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
 +	return zp_flush_dirty(zms, class, target_pages, gfp, io, false);
-+#else
-+	bool saw_pinned;
-+	enum zms_fullness fullness;
-+
-+
-+restart:
-+	saw_pinned = false;
-+	for (fullness = ZMS_FG_LOW; fullness < ZMS_NR_FULLNESS; fullness++) {
-+		struct zms_block *block;
-+
-+		list_for_each_entry(block, &class->fullness[fullness], list) {
-+			bool account_bd_stat;
-+			int ret;
-+
-+			if (target_pages && zms_dirty_pages(zms) <= target_pages)
-+				return 0;
-+			if (!block->dirty)
-+				continue;
-+			if (zms_defer_partial(zms, block, target_pages && target_pages == zms->dirty_low_pages))
-+				continue;
-+			if (!zms_block_freeze(block)) {
-+				saw_pinned = true;
-+				continue;
-+			}
-+			account_bd_stat = ZR(block)->bd_stat_dirty;
-+			mutex_unlock(&class->lock);
-+			ret = zms_write_block(zms, block, gfp, io,
-+					      account_bd_stat);
-+			mutex_lock(&class->lock);
-+			if (!ret) {
-+				zms_clear_dirty_locked(zms, block);
-+				zms_release_block_data_locked(zms, block);
-+			}
-+			zms_block_unfreeze(zms, block);
-+			if (ret)
-+				return ret;
-+			goto restart;
-+		}
-+	}
-+
-+	if (target_pages && zms_dirty_pages(zms) <= target_pages)
-+		return 0;
-+	if (saw_pinned)
-+		return -EAGAIN;
-+	return 0;
-+#endif
 +}
 +
 +static int zms_flush_class_locked(struct zms *zms, struct zms_class *class,
@@ -19235,12 +19115,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +
 +	zp_uncache(zms, block);
 +	zms_clear_dirty_locked(zms, block);
-+#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR)
 +	block->head = 0;
-+#else
-+	bitmap_free(block->bitmap);
-+	kvfree(block->slot_handles);
-+#endif
 +	zms_block_data_clear(zms, block);
 +	kfree(block);
 +}
@@ -19270,9 +19145,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		return;
 +
 +	block->fullness = zms_block_fullness(block);
-+#ifndef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
-+	list_add_tail(&block->list, &class->fullness[block->fullness]);
-+#endif
 +	block->listed = true;
 +	if (ZMS_PAIR) {
 +		atomic_long_inc(&zms->live_pairs);
@@ -19292,9 +19164,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		return;
 +
 +	zms_fullness_stats_add(zms, block->fullness, -(s64)ZP_PAGES(block));
-+#ifndef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
-+	list_del_init(&block->list);
-+#endif
 +	if (ZMS_PAIR) {
 +		zms_clear_dirty_locked(zms, block);
 +		zp_unindex(zms, block);
@@ -19333,9 +19202,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		return;
 +
 +	zms_fullness_stats_add(zms, old_fullness, -(s64)ZP_PAGES(block));
-+#ifndef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
-+	list_move_tail(&block->list, &class->fullness[fullness]);
-+#endif
 +	block->fullness = fullness;
 +	zms_fullness_stats_add(zms, block->fullness, ZP_PAGES(block));
 +}
@@ -19343,24 +19209,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +static struct zms_block *zms_find_available_block_locked(struct zms *zms,
 +		struct zms_class *class, unsigned int units, u32 group, u8 stream)
 +{
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
 +	return zp_pick(zms, units, group, stream);
-+#else
-+	int fullness;
-+
-+	for (fullness = ZMS_FG_ALMOST_FULL; fullness >= ZMS_FG_LOW; fullness--) {
-+		struct zms_block *block;
-+
-+		list_for_each_entry(block, &class->fullness[fullness], list) {
-+			if (zms_block_freeze(block))
-+				return block;
-+		}
-+		if (fullness == ZMS_FG_LOW)
-+			break;
-+	}
-+
-+	return NULL;
-+#endif
 +}
 +
 +static struct zms_block *zms_alloc_block_locked(struct zms *zms,
@@ -19380,19 +19229,8 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		return NULL;
 +
 +
-+#ifndef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
-+	block->pages = class->pages_per_zspage;
-+	block->slots = class->slots_per_zspage;
-+	block->bitmap = bitmap_zalloc(ZP_SLOTS(block), gfp);
-+	if (!block->bitmap)
-+		goto err_block;
-+	block->slot_handles = kvcalloc(ZP_SLOTS(block), sizeof(*block->slot_handles), gfp);
-+	if (!block->slot_handles)
-+		goto err_block;
-+#else
 +	if (!zp_grow(zms, block, gfp))
 +		goto err_block;
-+#endif
 +
 +	if (!zp_prepare_res(block, gfp))
 +		goto err_block;
@@ -19401,7 +19239,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	if (!zms_block_data_load(block))
 +		goto err_block;
 +
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
 +	{
 +		zp_disk_t pair[2];
 +
@@ -19412,28 +19249,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		segments = 1;
 +		i = 2;
 +	}
-+#else
-+	if (zms_alloc_disk_run(zms, block->blocks, ZP_PAGES(block))) {
-+		if (ZP_PAGES(block) > 1)
-+			full_run = true;
-+		segments = ZP_PAGES(block) > 1 ? 1 : 0;
-+		i = ZP_PAGES(block);
-+	} else {
-+		if (ZP_PAGES(block) > 1)
-+			partial = zms_alloc_disk_partial_run(zms,
-+							     block->blocks,
-+							     ZP_PAGES(block),
-+							     &segments);
-+		for (i = partial; i < ZP_PAGES(block); i++) {
-+			ZP_DISK(block, i) = zms_alloc_disk_block(zms);
-+			if (!ZP_DISK(block, i))
-+				goto err_allocated_blocks;
-+			fallback++;
-+			if (ZP_PAGES(block) > 1)
-+				segments++;
-+		}
-+	}
-+#endif
 +	if (ZP_PAGES(block) > 1) {
 +		if (full_run) {
 +			atomic_long_inc(&zms->alloc_run_successes);
@@ -19447,24 +19262,11 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	}
 +	atomic_long_inc(&zms->alloc_blocks);
 +
-+#ifndef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
-+	block->class_size = class->size;
-+#endif
 +	block->fullness = ZMS_FG_LOW;
 +	atomic_set(&block->pin_state, 0);
-+#ifndef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
-+	INIT_LIST_HEAD(&block->list);
-+#endif
 +
 +	return block;
 +
-+#ifndef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
-+err_allocated_blocks:
-+	while (i > 0) {
-+		i--;
-+		zms_free_disk_block(zms, ZP_DISK(block, i));
-+	}
-+#endif
 +err_block:
 +	zms_free_block(zms, block);
 +	return NULL;
@@ -19525,9 +19327,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +					   struct zms_block *block,
 +					   unsigned long slot, size_t size)
 +{
-+#if !ZMS_PAIR
-+	bitmap_clear(block->bitmap, slot, zp_units(size));
-+#endif
 +	block->occupied -= zp_units(size);
 +	zp_set(zms, block, slot, 0, 0);
 +	zms_stat_add(zms, ZMS_STAT_OBJECTS, -1);
@@ -19689,7 +19488,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	return *bytes != SIZE_MAX;
 +}
 +
-+#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR)
 +/* Class lock protects the hint and reverse maps. Never fault in a cold page
 + * or compact a target on the deferred-free path. */
 +static bool zp_gather_fit(struct zms *zms, struct zms_block *dst, struct zms_block *src,
@@ -19813,7 +19611,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		zp_cache(zms, b);
 +	}
 +}
-+#endif
 +
 +static int zms_free_handle(struct zms *zms, unsigned long handle)
 +{
@@ -19902,19 +19699,14 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	zms_clear_pending(zms, handle);
 +	spin_unlock_irqrestore(zms_handle_lock(zms, handle), flags);
 +
-+#if !ZMS_PAIR
-+	bitmap_clear(block->bitmap, snapshot.slot, zp_units(snapshot.size));
-+#endif
 +	block->occupied -= zp_units(snapshot.size);
 +	zms_stat_add(zms, ZMS_STAT_OBJECTS, -1);
 +	zms_stat_add(zms, ZMS_STAT_STORED_BYTES, -(s64)snapshot.size);
 +	zms_stat_add(zms, ZMS_STAT_PACKED_BYTES, -(s64)class->size * zp_units(snapshot.size));
 +
 +	block->used--;
-+#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR)
 +	if (block->used)
 +		zp_reclaim_holes(zms, class, block, zp_mask(snapshot.offset, snapshot.size));
-+#endif
 +
 +	if (!block->used) {
 +		if (!zms_free_empty_block_locked(zms, class, block)) {
@@ -19940,10 +19732,10 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +{
 +	unsigned long pairs = atomic_long_read(&zms->live_pairs);
 +
-+	return ZMS_PAIR && pairs >= 128 && READ_ONCE(zms->gc_budget) >= 4 &&
++	return pairs >= 128 && READ_ONCE(zms->gc_budget) >= 4 &&
 +		!READ_ONCE(zms->nr_dirty) && !READ_ONCE(zms->pending_count) &&
-+		!zms_read_cost(zms) && READ_ONCE(zms->hole_units) >= pairs * 10 &&
-+		zms_stat_read_positive(zms, ZMS_STAT_LOW_BLOCKS) * 10 >= pairs;
++		(READ_ONCE(zms->hole_units) >= pairs * 4 ||
++		 zms_stat_read_positive(zms, ZMS_STAT_LOW_BLOCKS) * 25 >= pairs);
 +}
 +
 +bool zms_gc_pressure(struct zms *zms)
@@ -19959,7 +19751,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +
 +static struct zms_block *zms_compact_source_locked(struct zms *zms, struct zms_class *class)
 +{
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
 +	struct zms_block *block, *best = NULL;
 +	unsigned int best_reads = 3, eligible = 0, examined = 0;
 +	unsigned int cutoff = READ_ONCE(zms->gc_src);
@@ -19987,16 +19778,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		}
 +	}
 +	return best;
-+#else
-+	struct zms_block *block;
-+	enum zms_fullness fullness;
-+
-+	for (fullness = ZMS_FG_LOW; fullness <= ZMS_FG_MID; fullness++)
-+		list_for_each_entry(block, &class->fullness[fullness], list)
-+			if (!zms_block_pinned(block))
-+				return block;
-+	return NULL;
-+#endif
 +}
 +
 +struct zp_gc_cand {
@@ -20085,35 +19866,14 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +						   struct zms_block *hint,
 +						   struct zms_block *source)
 +{
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
 +	return zp_gc_target(zms, source, hint);
-+#else
-+	int fullness;
-+
-+	for (fullness = ZMS_FG_ALMOST_FULL; fullness >= ZMS_FG_LOW; fullness--) {
-+		struct zms_block *block;
-+
-+		list_for_each_entry(block, &class->fullness[fullness], list) {
-+			if (block != source && !zms_block_pinned(block))
-+				return block;
-+		}
-+		if (fullness == ZMS_FG_LOW)
-+			break;
-+	}
-+
-+	return NULL;
-+#endif
 +}
 +
 +static unsigned long zms_handle_for_entry_locked(struct zms *zms,
 +						 struct zms_block *block,
 +						 unsigned long slot)
 +{
-+	#if ZMS_PAIR
 +	if (!block || slot >= ZP_SLOTS(block))
-+#else
-+	if (!block || slot >= ZP_SLOTS(block) || !block->slot_handles)
-+#endif
 +		return 0;
 +
 +	return zp_at(zms, block, slot);
@@ -20195,9 +19955,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	       units * class->size);
 +	memset((char *)source_data + src_slot * class->size, 0, units * class->size);
 +
-+#if !ZMS_PAIR
-+	bitmap_set(target->bitmap, dst_slot, units);
-+#endif
 +	target->occupied += units;
 +	if (ZMS_PAIR) {
 +		ZR(target)->dirty_mask |= GENMASK(((dst_slot + units) * ZP_UNIT - 1) >> PAGE_SHIFT,
@@ -20210,9 +19967,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	zms_mark_dirty_locked(zms, target, false);
 +	zms_fix_fullness_locked(zms, class, target);
 +
-+#if !ZMS_PAIR
-+	bitmap_clear(source->bitmap, src_slot, units);
-+#endif
 +	source->occupied -= units;
 +	source->used--;
 +	if (source->used)
@@ -20260,8 +20014,8 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +
 +	unsigned int budget = READ_ONCE(zms->gc_budget);
 +
-+	if (ZMS_PAIR && !zms_gc_pressure(zms))
-+		budget = min(budget, 16U);
++	if (!zms_gc_pressure(zms))
++		budget = min(budget, 8U);
 +
 +	if (ZMS_PAIR && zms_read_cost(zms))
 +		budget = budget ? max(4U, round_down(budget / 2, 4U)) : 0;
@@ -20282,11 +20036,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +			if (ZMS_PAIR && budget < 4)
 +				break;
 +
-+#if ZMS_PAIR
 +			slot = source->head ? zp_entry(zms, source->head)->slot : ZP_SLOTS(source);
-+#else
-+			slot = find_first_bit(source->bitmap, ZP_SLOTS(source));
-+#endif
 +			if (slot >= ZP_SLOTS(source))
 +				break;
 +			if (target->occupied >= ZP_SLOTS(target)) {
@@ -20510,11 +20260,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		zms->classes[i].slots_per_zspage =
 +			zms->classes[i].pages_per_zspage * PAGE_SIZE /
 +			zms->classes[i].size;
-+#ifndef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
-+		for (fullness = ZMS_FG_LOW; fullness < ZMS_NR_FULLNESS;
-+		     fullness++)
-+			INIT_LIST_HEAD(&zms->classes[i].fullness[fullness]);
-+#endif
 +	}
 +
 +	if (ZMS_PAIR) {
@@ -20674,7 +20419,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	if (READ_ONCE(zms->ready))
 +		zms_flush_to(zms, 0, GFP_NOIO, &io);
 +	cancel_work_sync(&zms->free_work);
-+#ifdef CONFIG_CRYSTAL_HYBRIDSWAP_ZMS_PAIR
 +	if (zms->directory && atomic_long_read(&zms->live_pairs)) {
 +		mutex_lock(&zms->classes[0].lock);
 +		for (i = 1; i < zms->nr_blocks / 2; i++) {
@@ -20689,26 +20433,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +		}
 +		mutex_unlock(&zms->classes[0].lock);
 +	}
-+#else
-+	for (i = 0; i < ARRAY_SIZE(zms->classes); i++) {
-+		enum zms_fullness fullness;
-+
-+		for (fullness = ZMS_FG_LOW; fullness < ZMS_NR_FULLNESS;
-+		     fullness++) {
-+			struct zms_block *block;
-+			struct zms_block *tmp;
-+
-+			mutex_lock(&zms->classes[i].lock);
-+				list_for_each_entry_safe(block, tmp,
-+							 &zms->classes[i].fullness[fullness],
-+							 list) {
-+					zms_remove_block_locked(zms, &zms->classes[i], block);
-+					zms_free_block(zms, block);
-+				}
-+			mutex_unlock(&zms->classes[i].lock);
-+		}
-+	}
-+#endif
 +	if (zms->statcounters_ready)
 +		percpu_counter_destroy_many(zms->statcounters,
 +					    ZMS_NR_STAT_COUNTERS);
@@ -21043,9 +20767,6 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	if (zp_units(size) * class->size > size)
 +		memset((char *)data + slot * class->size + size, 0,
 +		       zp_units(size) * class->size - size);
-+#if !ZMS_PAIR
-+	bitmap_set(block->bitmap, slot, zp_units(size));
-+#endif
 +	block->occupied += zp_units(size);
 +	if (ZMS_PAIR)
 +		ZR(block)->dirty_mask |= GENMASK(((slot + zp_units(size)) * ZP_UNIT - 1) >> PAGE_SHIFT,

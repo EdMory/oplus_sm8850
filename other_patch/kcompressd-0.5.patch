@@ -39,7 +39,7 @@ diff --git a/mm/page_io.c b/mm/page_io.c
 +
 +static struct kcompressd_stats kc_stats;
 +static atomic64_t kc_full;
-+static int kcompressd_depth __read_mostly = 128;
++static int kcompressd_depth __read_mostly = 64;
 +static int kc_handoff __read_mostly = 1;
 +
 +struct kcompress_queue {

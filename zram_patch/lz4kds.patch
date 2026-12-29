@@ -7664,7 +7664,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/pressure.c b/drivers/cr
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
 --- a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c
-@@ -0,0 +1,5006 @@
+@@ -0,0 +1,4917 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <linux/cgroup.h>
@@ -7970,7 +7970,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	bool observe_worker_active;
 +	bool stopping;
 +	atomic_t feedback[256];
-+	struct crystal_sddc_stats stats;
++	struct crystal_sddc_stats *stats;
 +};
 +
 +struct crystal_sddc_source {
@@ -8380,7 +8380,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	if (!sddc || !page_data)
 +		return -EINVAL;
 +	if (!expected_hash) {
-+		atomic64_inc(&sddc->stats.integrity_skipped);
++		atomic64_inc(&sddc->stats->integrity_skipped);
 +		return -EIO;
 +	}
 +
@@ -8392,7 +8392,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	if (likely(actual_hash == expected_hash))
 +		return 0;
 +
-+	atomic64_inc(&sddc->stats.integrity_failures);
++	atomic64_inc(&sddc->stats->integrity_failures);
 +	chs_log_ratelimited(CHS_LOG_ERR,
 +		"sddc_integrity mismatch path=%s dev=%s index=%u kind=%u ref=%u:%u ref_size=%u target_size=%u wire_size=%u gen=%u expected_hash=0x%08x actual_hash=0x%08x ref_refs=%u\n",
 +		path ? path : "unknown", crystal_sddc_native_wb_disk_name(sddc),
@@ -8443,8 +8443,8 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +{
 +	crystal_sddc_zram_ref_account(sddc->zram, batch->memcg_id, batch->bytes, false);
 +	atomic64_sub(batch->bytes, &sddc->zram->stats.compr_data_size);
-+	atomic64_sub(batch->nr, &sddc->stats.refs);
-+	atomic64_sub(batch->bytes, &sddc->stats.ref_bytes);
++	atomic64_sub(batch->nr, &sddc->stats->refs);
++	atomic64_sub(batch->bytes, &sddc->stats->ref_bytes);
 +	if (batch->cold) {
 +		atomic64_sub(batch->cold, &sddc->cold_refs);
 +		atomic64_sub(batch->cold_bytes, &sddc->cold_bytes);
@@ -8778,72 +8778,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +			 CRYSTAL_SDDC_CELL_ID_MASK));
 +}
 +
-+static void crystal_sddc_index_quality(struct crystal_sddc *sddc,
-+		u32 cell, u32 *ref_count, u32 *size)
-+{
-+	struct zram *zram = sddc->zram;
-+	struct crystal_sddc_ref *ref = NULL;
-+	unsigned long entry;
-+	u32 index;
-+
-+	*ref_count = 0;
-+	*size = 0;
-+	if (!cell)
-+		return;
-+
-+	if (crystal_sddc_index_cell_ref(cell)) {
-+		ref = crystal_sddc_ref_pin_id(sddc,
-+				crystal_sddc_index_cell_id(cell));
-+		if (crystal_sddc_ref_valid_common(sddc, ref)) {
-+			*ref_count = crystal_sddc_ref_count_without_pin(ref);
-+			*size = ref->size;
-+		}
-+		crystal_sddc_ref_put(sddc, ref);
-+		return;
-+	}
-+
-+	index = crystal_sddc_index_slot(cell);
-+	if (index >= sddc->nr_slots || !zram->table) {
-+		/* An unresolvable cell is protected from eviction.  It will be
-+		 * rejected by source validation and naturally replaced later. */
-+		*ref_count = U32_MAX;
-+		*size = U32_MAX;
-+		return;
-+	}
-+
-+	/* Insertion runs under index_lock, while publication runs under a slot
-+	 * lock and then takes index_lock.  Never wait for the slot here: a
-+	 * blocking acquisition would invert that order and can deadlock against
-+	 * a concurrent publication.  A busy cell is simply protected for this
-+	 * insertion attempt and will be reconsidered on a later replacement. */
-+	if (!bit_spin_trylock(ZRAM_LOCK, &zram->table[index].flags)) {
-+		*ref_count = U32_MAX;
-+		*size = U32_MAX;
-+		return;
-+	}
-+	entry = zram->table[index].sddc_object;
-+	if (entry == SDDC_RESERVED) {
-+		*ref_count = U32_MAX;
-+		*size = U32_MAX;
-+		bit_spin_unlock(ZRAM_LOCK, &zram->table[index].flags);
-+		return;
-+	}
-+	if (entry)
-+		ref = crystal_sddc_resident_pin_locked(sddc, index, CRYSTAL_SDDC_REF);
-+	if (crystal_sddc_ref_valid_common(sddc, ref)) {
-+		*ref_count = crystal_sddc_ref_count_without_pin(ref);
-+		*size = ref->size;
-+	} else if (!entry) {
-+		*size = crystal_sddc_obj_size(zram, index);
-+	}
-+	bit_spin_unlock(ZRAM_LOCK, &zram->table[index].flags);
-+	crystal_sddc_ref_put(sddc, ref);
-+}
-+
-+/* Huawei's table keeps highly shared references resident even when a new
-+ * object has the same sample score.  Ordinary objects (ref_count == 0) and
-+ * one-use references are allowed to rotate on a tie so the table does not
-+ * become permanently pinned by its first occupants. */
++#if IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_SDDC_KUNIT_TEST)
 +static bool crystal_sddc_index_candidate_worse(u32 incumbent_ref,
 +		u32 incumbent_size, u32 candidate_ref, u32 candidate_size)
 +{
@@ -8853,6 +8788,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		return candidate_size < incumbent_size;
 +	return incumbent_ref <= 2;
 +}
++#endif
 +
 +static unsigned int crystal_sddc_bits(struct crystal_sddc *sddc,
 +		struct crystal_sddc_bucket *index)
@@ -8868,11 +8804,8 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		u32 slot_index)
 +{
 +	struct crystal_sddc_bucket *bucket;
-+	u32 replacement = U32_MAX;
-+	u32 replacement_ref = 0;
-+	u32 replacement_size = 0;
 +	u32 cell;
-+	unsigned int i;
++	unsigned int i, start;
 +
 +	if (slot_index >= sddc->nr_slots)
 +		return;
@@ -8890,38 +8823,16 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		}
 +	}
 +
-+	if (sddc->zram->table) {
-+		for (i = 0; i < CRYSTAL_SDDC_BUCKET_WAYS; i++) {
-+			u32 resident = bucket->cells[i];
-+			u32 slot;
-+
-+			if (crystal_sddc_index_cell_ref(resident))
-+				continue;
-+			slot = crystal_sddc_index_slot(resident);
-+			if (slot < sddc->nr_slots)
-+				prefetchw(&sddc->zram->table[slot].flags);
-+		}
-+	}
-+
++	start = (hash >> 24) & (CRYSTAL_SDDC_BUCKET_WAYS - 1);
 +	for (i = 0; i < CRYSTAL_SDDC_BUCKET_WAYS; i++) {
-+		u32 ref_count;
-+		u32 size;
++		unsigned int way = (start + i) & (CRYSTAL_SDDC_BUCKET_WAYS - 1);
 +
-+		crystal_sddc_index_quality(sddc, bucket->cells[i], &ref_count,
-+				&size);
-+		if (replacement == U32_MAX ||
-+			crystal_sddc_index_candidate_worse(replacement_ref,
-+				replacement_size, ref_count, size)) {
-+			replacement = i;
-+			replacement_ref = ref_count;
-+			replacement_size = size;
++		if (!crystal_sddc_index_cell_ref(bucket->cells[way])) {
++			bucket->cells[way] = cell;
++			return;
 +		}
 +	}
-+	/* A busy or otherwise unresolvable cell is protected.  If every way is
-+	 * protected, defer this insertion rather than evicting one blindly. */
-+	if (replacement == U32_MAX || replacement_ref == U32_MAX)
-+		return;
-+	bucket->cells[replacement] = cell;
++	bucket->cells[start] = cell;
 +}
 +
 +static unsigned int crystal_sddc_index_candidates(struct crystal_sddc *sddc,
@@ -9346,7 +9257,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +
 +	atomic_cmpxchg(score, old, clamp(old + (ok ? 3 : -1), -8, 8));
 +	if (ok)
-+		atomic64_inc(&sddc->stats.feedback_hits);
++		atomic64_inc(&sddc->stats->feedback_hits);
 +}
 +
 +static unsigned int crystal_sddc_rank_candidates(struct crystal_sddc *sddc,
@@ -9575,8 +9486,8 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	crystal_sddc_set_obj_size(zram, source->key.index, 0);
 +	crystal_sddc_zram_account_add_locked(zram, source->key.index);
 +	crystal_sddc_zram_ref_account(zram, sddc_owner(sddc, ref), ref->size, true);
-+	atomic64_inc(&sddc->stats.refs);
-+	atomic64_add(ref->size, &sddc->stats.ref_bytes);
++	atomic64_inc(&sddc->stats->refs);
++	atomic64_add(ref->size, &sddc->stats->ref_bytes);
 +	crystal_sddc_slot_unlock(zram, source->key.index);
 +	*reserved = false;
 +	source->ref = ref;
@@ -9659,13 +9570,13 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	if (new_size)
 +		atomic64_add(new_size, &zram->stats.compr_data_size);
 +	crystal_sddc_zram_account_add_locked(zram, target->index);
-+	atomic64_add(saved_size, &sddc->stats.saved_bytes);
-+	atomic64_add(saved_size, &sddc->stats.saved_bytes_total);
++	atomic64_add(saved_size, &sddc->stats->saved_bytes);
++	atomic64_add(saved_size, &sddc->stats->saved_bytes_total);
 +	if (kind == CRYSTAL_SDDC_ALIAS) {
-+		atomic64_inc(&sddc->stats.aliases);
++		atomic64_inc(&sddc->stats->aliases);
 +	} else if (kind == CRYSTAL_SDDC_DELTA) {
-+		atomic64_inc(&sddc->stats.deltas);
-+		atomic64_add(new_size, &sddc->stats.delta_bytes);
++		atomic64_inc(&sddc->stats->deltas);
++		atomic64_add(new_size, &sddc->stats->delta_bytes);
 +	}
 +	*reserved = false;
 +	committed = true;
@@ -9696,7 +9607,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	ref = crystal_sddc_promote_source(sddc, source, &source_reserved,
 +			page_hash);
 +	if (!ref) {
-+		atomic64_inc(&sddc->stats.conversion_failures);
++		atomic64_inc(&sddc->stats->conversion_failures);
 +		goto out;
 +	}
 +	if (crystal_sddc_commit_target(sddc, target, ref,
@@ -9708,11 +9619,11 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		goto out;
 +	}
 +
-+	atomic64_inc(&sddc->stats.conversion_failures);
++	atomic64_inc(&sddc->stats->conversion_failures);
 +	goto out;
 +
 +reservation_failed:
-+	atomic64_inc(&sddc->stats.conversion_failures);
++	atomic64_inc(&sddc->stats->conversion_failures);
 +out:
 +	crystal_sddc_state_abort(sddc, &source->key, &source_reserved);
 +	crystal_sddc_state_abort(sddc, target, &target_reserved);
@@ -9734,7 +9645,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	/* Source promotion uses the pinned ref or slot key, not ref_data. */
 +	if (crystal_sddc_hash_stream_page(sddc, data, target->size,
 +			target->prio, ws->ref_data, &hash)) {
-+		atomic64_inc(&sddc->stats.integrity_hash_failures);
++		atomic64_inc(&sddc->stats->integrity_hash_failures);
 +		return 0;
 +	}
 +	ws->target_hash = hash;
@@ -9840,7 +9751,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +			crystal_read_record(sddc->zram, CR_DELTA_PROOF, start);
 +		if (ret) {
 +			zcomp_stream_put(comp);
-+			atomic64_inc(&sddc->stats.delta_proof_failures);
++			atomic64_inc(&sddc->stats->delta_proof_failures);
 +			goto out;
 +		}
 +		if (staged)
@@ -9857,7 +9768,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	}
 +	zcomp_stream_put(comp);
 +	if (ret) {
-+		atomic64_inc(&sddc->stats.integrity_hash_failures);
++		atomic64_inc(&sddc->stats->integrity_hash_failures);
 +		goto out;
 +	}
 +	if (source->ordinary && source->key.size == PAGE_SIZE)
@@ -9868,19 +9779,19 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	handle = zs_malloc(sddc->zram->mem_pool, wire_size,
 +			GFP_NOIO | __GFP_HIGHMEM | __GFP_MOVABLE | __GFP_CMA);
 +	if (IS_ERR_VALUE(handle)) {
-+		atomic64_inc(&sddc->stats.conversion_failures);
++		atomic64_inc(&sddc->stats->conversion_failures);
 +		goto out;
 +	}
 +	if (!crystal_sddc_zram_memory_limit_ok(sddc->zram)) {
-+		atomic64_inc(&sddc->stats.limit_rejects);
-+		atomic64_inc(&sddc->stats.conversion_failures);
++		atomic64_inc(&sddc->stats->limit_rejects);
++		atomic64_inc(&sddc->stats->conversion_failures);
 +		goto free_handle;
 +	}
 +
 +	ref = crystal_sddc_promote_source(sddc, source, &source_reserved,
 +			source_page_hash);
 +	if (!ref) {
-+		atomic64_inc(&sddc->stats.conversion_failures);
++		atomic64_inc(&sddc->stats->conversion_failures);
 +		goto free_handle;
 +	}
 +	header.magic = cpu_to_le32(CRYSTAL_SDDC_DELTA_MAGIC);
@@ -9899,7 +9810,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	if (crystal_sddc_commit_target(sddc, target, ref,
 +			CRYSTAL_SDDC_DELTA, handle, wire_size, &target_reserved)) {
 +		if (target->size > wire_size)
-+			atomic64_add(target->size - wire_size, &sddc->stats.ref_gain_bytes);
++			atomic64_add(target->size - wire_size, &sddc->stats->ref_gain_bytes);
 +		crystal_sddc_index_promote_candidate(sddc, candidate, source,
 +				ref);
 +		source->ref = NULL;
@@ -9907,11 +9818,11 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		goto out;
 +	}
 +
-+	atomic64_inc(&sddc->stats.conversion_failures);
++	atomic64_inc(&sddc->stats->conversion_failures);
 +	goto free_handle;
 +no_gain:
 +	zcomp_stream_put(comp);
-+	atomic64_inc(&sddc->stats.delta_no_gain);
++	atomic64_inc(&sddc->stats->delta_no_gain);
 +	goto out;
 +free_handle:
 +	zs_free(sddc->zram->mem_pool, handle);
@@ -9921,7 +9832,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	return committed;
 +
 +reservation_failed:
-+	atomic64_inc(&sddc->stats.conversion_failures);
++	atomic64_inc(&sddc->stats->conversion_failures);
 +	goto out;
 +}
 +
@@ -9986,11 +9897,11 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	crystal_sddc_slot_unlock(zram, index);
 +	if (snap.kind != CRYSTAL_SDDC_DELTA || snap.target_size != target->size)
 +		return false;
-+	atomic64_inc(&sddc->stats.dup_tries);
++	atomic64_inc(&sddc->stats->dup_tries);
 +	if (crystal_sddc_flatten(zram, index, &snap, ws->wire, &len) ||
 +	    len != target->size || memcmp(ws->wire, data, len))
 +		return false;
-+	atomic64_inc(&sddc->stats.dup_equal);
++	atomic64_inc(&sddc->stats->dup_equal);
 +	source.ref = crystal_sddc_ref_pin(sddc, &snap.ref);
 +	if (!source.ref)
 +		return false;
@@ -10002,13 +9913,13 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		return false;
 +	}
 +	crystal_sddc_copy_ref(sddc, source.ref, ws->ref_data);
-+	atomic64_inc(&sddc->stats.delta_attempts);
++	atomic64_inc(&sddc->stats->delta_attempts);
 +	hit = crystal_sddc_try_delta_from_source(sddc, target, data, candidate,
 +			&source, ws);
 +	crystal_sddc_ref_put(sddc, source.ref);
 +	if (hit) {
-+		atomic64_inc(&sddc->stats.delta_hits);
-+		atomic64_inc(&sddc->stats.dup_deltas);
++		atomic64_inc(&sddc->stats->delta_hits);
++		atomic64_inc(&sddc->stats->dup_deltas);
 +	}
 +	return hit;
 +}
@@ -10037,18 +9948,13 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +			converted = true;
 +			goto out;
 +		}
-+		spin_lock(&sddc->index_lock);
-+		if (sddc->exact_index[candidates[i].bucket_index].cells[candidates[i].way] ==
-+		    candidates[i].cell)
-+			sddc->exact_index[candidates[i].bucket_index].cells[candidates[i].way] = 0;
-+		spin_unlock(&sddc->index_lock);
 +	}
 +	if (attempts) {
 +		this_cpu_add(sddc->hot->alias_attempts, attempts);
 +		attempts = 0;
 +	}
 +	if (!crystal_sddc_delta_target_eligible(target->size)) {
-+		atomic64_inc(&sddc->stats.delta_small_rejects);
++		atomic64_inc(&sddc->stats->delta_small_rejects);
 +		goto out;
 +	}
 +
@@ -10073,18 +9979,18 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		if (ranked[i].match_bytes < CRYSTAL_SDDC_SIMILARITY_MIN)
 +			continue;
 +		if (failures >= 3 && ranked[i].match_bytes <= 32) {
-+			atomic64_inc(&sddc->stats.fast_fallbacks);
++			atomic64_inc(&sddc->stats->fast_fallbacks);
 +			break;
 +		}
 +		converted = crystal_sddc_try_sample(sddc, target, target_data,
 +				&ranked[i], workspace, &delta_tried);
 +		if (delta_tried) {
-+			atomic64_inc(&sddc->stats.delta_matches);
-+			crystal_sddc_atomic64_update_max(&sddc->stats.delta_match_bytes_max,
++			atomic64_inc(&sddc->stats->delta_matches);
++			crystal_sddc_atomic64_update_max(&sddc->stats->delta_match_bytes_max,
 +						 ranked[i].match_bytes);
-+			atomic64_inc(&sddc->stats.delta_attempts);
++			atomic64_inc(&sddc->stats->delta_attempts);
 +			if (converted)
-+				atomic64_inc(&sddc->stats.delta_hits);
++				atomic64_inc(&sddc->stats->delta_hits);
 +			else
 +				failures++;
 +		}
@@ -10105,12 +10011,12 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	if (WARN_ON_ONCE(index >= sddc->nr_slots))
 +		return false;
 +	if (__test_and_set_bit(index, sddc->observe_pending)) {
-+		atomic64_inc(&sddc->stats.coalesced);
++		atomic64_inc(&sddc->stats->coalesced);
 +		return false;
 +	}
 +
 +	sddc->pending++;
-+	crystal_sddc_atomic64_update_max(&sddc->stats.pending_max,
++	crystal_sddc_atomic64_update_max(&sddc->stats->pending_max,
 +			sddc->pending);
 +	return true;
 +}
@@ -10136,7 +10042,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	unsigned int discarded = sddc->pending;
 +
 +	if (discarded)
-+		atomic64_add(discarded, &sddc->stats.shutdown_discarded);
++		atomic64_add(discarded, &sddc->stats->shutdown_discarded);
 +	bitmap_zero(sddc->observe_pending, (unsigned int)sddc->nr_slots);
 +	sddc->pending = 0;
 +	return discarded;
@@ -10193,7 +10099,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	crystal_sddc_job_key_locked(zram, index, &key);
 +	if (!key.handle) {
 +		crystal_sddc_slot_unlock(zram, index);
-+		atomic64_inc(&sddc->stats.ineligible);
++		atomic64_inc(&sddc->stats->ineligible);
 +		goto out_unlock;
 +	}
 +
@@ -10217,7 +10123,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		if (sig != U32_MAX) {
 +			features->kind[features->count] = BIT(4);
 +			features->hash[features->count++] = sig;
-+			atomic64_inc(code ? &sddc->stats.insn_features : &sddc->stats.data_features);
++			atomic64_inc(code ? &sddc->stats->insn_features : &sddc->stats->data_features);
 +		}
 +	}
 +	converted = crystal_sddc_try_convert(sddc, &key, payload,
@@ -10242,7 +10148,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		still_matches = crystal_sddc_job_matches_locked(sddc, &key, false);
 +		if (!still_matches) {
 +			crystal_sddc_slot_unlock(zram, index);
-+			atomic64_inc(&sddc->stats.stale);
++			atomic64_inc(&sddc->stats->stale);
 +			goto observed;
 +		}
 +		spin_lock(&sddc->index_lock);
@@ -10264,7 +10170,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	}
 +
 +observed:
-+	atomic64_inc(&sddc->stats.observed);
++	atomic64_inc(&sddc->stats->observed);
 +
 +out_unlock:
 +	up_read(&zram->init_lock);
@@ -10298,7 +10204,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	u32 index;
 +	unsigned int budget = CRYSTAL_SDDC_OBSERVE_BUDGET;
 +
-+	atomic64_inc(&sddc->stats.worker_runs);
++	atomic64_inc(&sddc->stats->worker_runs);
 +	workspace = sddc->observe_workspace;
 +	for (;;) {
 +		spin_lock(&sddc->state_lock);
@@ -10362,7 +10268,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	atomic64_sub(obj->size, &from->zram_compressed_size);
 +	atomic64_add(obj->size, &to->zram_compressed_size);
 +	WRITE_ONCE(obj->owner_key, (obj->owner_key & SDDC_COLD) | SDDC_TRANSFERRED | to->key);
-+	atomic64_inc(&sddc->stats.memcg_transfers);
++	atomic64_inc(&sddc->stats->memcg_transfers);
 +}
 +
 +static void sddc_touch(struct crystal_sddc *sddc, struct crystal_sddc_ref *obj, u32 index)
@@ -10472,7 +10378,8 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	}
 +
 +	sddc->hot = alloc_percpu(struct sddc_hot);
-+	if (!sddc->hot)
++	sddc->stats = kzalloc(sizeof(*sddc->stats), GFP_KERNEL);
++	if (!sddc->hot || !sddc->stats)
 +		goto fail;
 +	sddc->observe_pending = bitmap_zalloc((unsigned int)nr_pages,
 +						 GFP_KERNEL | __GFP_NOWARN);
@@ -10529,6 +10436,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	xa_destroy(&sddc->refs);
 +	ida_destroy(&sddc->ref_ids);
 +	free_percpu(sddc->hot);
++	kfree(sddc->stats);
 +	kfree(sddc);
 +	/* SDDC is opportunistic; retain ordinary LZ4KD zram on allocation loss. */
 +	return 0;
@@ -10609,6 +10517,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	xa_destroy(&sddc->refs);
 +	ida_destroy(&sddc->ref_ids);
 +	free_percpu(sddc->hot);
++	kfree(sddc->stats);
 +	kfree(sddc);
 +}
 +
@@ -10617,44 +10526,44 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		enum crystal_sddc_release_reason reason)
 +{
 +	if (kind == CRYSTAL_SDDC_ALIAS)
-+		atomic64_inc(&sddc->stats.released_aliases);
++		atomic64_inc(&sddc->stats->released_aliases);
 +	else if (kind == CRYSTAL_SDDC_DELTA)
-+		atomic64_inc(&sddc->stats.released_deltas);
++		atomic64_inc(&sddc->stats->released_deltas);
 +	else
 +		return;
 +
 +	if (!saved_size)
 +		return;
-+	atomic64_add(saved_size, &sddc->stats.released_saved_bytes);
++	atomic64_add(saved_size, &sddc->stats->released_saved_bytes);
 +	switch (reason) {
 +	case CRYSTAL_SDDC_RELEASE_WRITEBACK:
 +		atomic64_add(saved_size,
-+			     &sddc->stats.released_writeback_saved_bytes);
++			     &sddc->stats->released_writeback_saved_bytes);
 +		break;
 +	case CRYSTAL_SDDC_RELEASE_REWRITE:
 +		atomic64_add(saved_size,
-+			     &sddc->stats.released_rewrite_saved_bytes);
++			     &sddc->stats->released_rewrite_saved_bytes);
 +		break;
 +	case CRYSTAL_SDDC_RELEASE_RECOMPRESS:
 +		atomic64_add(saved_size,
-+			     &sddc->stats.released_recompress_saved_bytes);
++			     &sddc->stats->released_recompress_saved_bytes);
 +		break;
 +	case CRYSTAL_SDDC_RELEASE_DISCARD:
 +		atomic64_add(saved_size,
-+			     &sddc->stats.released_discard_saved_bytes);
++			     &sddc->stats->released_discard_saved_bytes);
 +		break;
 +	case CRYSTAL_SDDC_RELEASE_NOTIFY_FREE:
 +		atomic64_add(saved_size,
-+			     &sddc->stats.released_notify_free_saved_bytes);
++			     &sddc->stats->released_notify_free_saved_bytes);
 +		break;
 +	case CRYSTAL_SDDC_RELEASE_RESET:
 +		atomic64_add(saved_size,
-+			     &sddc->stats.released_reset_saved_bytes);
++			     &sddc->stats->released_reset_saved_bytes);
 +		break;
 +	case CRYSTAL_SDDC_RELEASE_OTHER:
 +	default:
 +		atomic64_add(saved_size,
-+			     &sddc->stats.released_other_saved_bytes);
++			     &sddc->stats->released_other_saved_bytes);
 +		break;
 +	}
 +}
@@ -10686,22 +10595,22 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	crystal_sddc_set_object(slot, 0, 0);
 +	if (object & SDDC_NATIVE) {
 +		if (kind == CRYSTAL_SDDC_DELTA) {
-+			atomic64_dec(&sddc->stats.wb_deltas);
-+			atomic64_sub(size, &sddc->stats.wb_delta_bytes);
++			atomic64_dec(&sddc->stats->wb_deltas);
++			atomic64_sub(size, &sddc->stats->wb_delta_bytes);
 +		} else if (kind == CRYSTAL_SDDC_ALIAS) {
-+			atomic64_dec(&sddc->stats.wb_aliases);
-+			atomic64_sub(size, &sddc->stats.wb_alias_bytes);
++			atomic64_dec(&sddc->stats->wb_aliases);
++			atomic64_sub(size, &sddc->stats->wb_alias_bytes);
 +		}
 +	} else if (kind == CRYSTAL_SDDC_ALIAS || kind == CRYSTAL_SDDC_DELTA) {
 +		if (kind == CRYSTAL_SDDC_ALIAS) {
-+			atomic64_dec(&sddc->stats.aliases);
++			atomic64_dec(&sddc->stats->aliases);
 +		} else {
-+			atomic64_dec(&sddc->stats.deltas);
-+			atomic64_sub(size, &sddc->stats.delta_bytes);
++			atomic64_dec(&sddc->stats->deltas);
++			atomic64_sub(size, &sddc->stats->delta_bytes);
 +		}
 +		if (target > size)
 +			saved = target - size;
-+		atomic64_sub(saved, &sddc->stats.saved_bytes);
++		atomic64_sub(saved, &sddc->stats->saved_bytes);
 +		crystal_sddc_account_release(sddc, kind, saved, reason);
 +	}
 +	if (kind == CRYSTAL_SDDC_REF && ref && !(READ_ONCE(ref->flags) & SDDC_REF_ORPHAN)) {
@@ -11205,7 +11114,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +out:
 +	kunmap_local(dst);
 +	if (ret && ret != -EAGAIN)
-+		atomic64_inc(&sddc->stats.decode_failures);
++		atomic64_inc(&sddc->stats->decode_failures);
 +	if (start)
 +		start = ktime_get_ns();
 +	crystal_sddc_ref_put(sddc, ref);
@@ -11241,18 +11150,18 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	crystal_sddc_slot_unlock(zram, index);
 +	if (ret) {
 +		if (ret != -EAGAIN)
-+			atomic64_inc(&sddc->stats.decode_failures);
++			atomic64_inc(&sddc->stats->decode_failures);
 +		goto out;
 +	}
 +
 +	ret = crystal_sddc_restore(sddc, ref, kind, dst, wire_size, dst, size,
 +				   false);
 +	if (ret)
-+		atomic64_inc(&sddc->stats.decode_failures);
++		atomic64_inc(&sddc->stats->decode_failures);
 +
 +out:
 +	if (ret && ret != -EAGAIN)
-+		atomic64_inc(&sddc->stats.flatten_failures);
++		atomic64_inc(&sddc->stats->flatten_failures);
 +	crystal_sddc_ref_put(sddc, ref);
 +	crystal_sddc_manager_put(sddc);
 +	return ret;
@@ -11378,11 +11287,11 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +			capture->kind, true), capture->target_size);
 +	capture->private = NULL;
 +	if (capture->kind == CRYSTAL_SDDC_DELTA) {
-+		atomic64_inc(&sddc->stats.wb_deltas);
-+		atomic64_add(capture->wire_size, &sddc->stats.wb_delta_bytes);
++		atomic64_inc(&sddc->stats->wb_deltas);
++		atomic64_add(capture->wire_size, &sddc->stats->wb_delta_bytes);
 +	} else {
-+		atomic64_inc(&sddc->stats.wb_aliases);
-+		atomic64_add(capture->wire_size, &sddc->stats.wb_alias_bytes);
++		atomic64_inc(&sddc->stats->wb_aliases);
++		atomic64_add(capture->wire_size, &sddc->stats->wb_alias_bytes);
 +	}
 +}
 +
@@ -11522,7 +11431,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	kunmap_local(dst);
 +out:
 +	if (ret && ret != -EAGAIN)
-+		atomic64_inc(&sddc->stats.decode_failures);
++		atomic64_inc(&sddc->stats->decode_failures);
 +	return ret;
 +}
 +
@@ -11616,9 +11525,9 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		stats->orphan_hits += READ_ONCE(hot->orphan_hits);
 +		stats->indexed += READ_ONCE(hot->indexed);
 +	}
-+	stats->dup_tries = atomic64_read(&sddc->stats.dup_tries);
-+	stats->dup_equal = atomic64_read(&sddc->stats.dup_equal);
-+	stats->dup_deltas = atomic64_read(&sddc->stats.dup_deltas);
++	stats->dup_tries = atomic64_read(&sddc->stats->dup_tries);
++	stats->dup_equal = atomic64_read(&sddc->stats->dup_equal);
++	stats->dup_deltas = atomic64_read(&sddc->stats->dup_deltas);
 +	stats->delta_dups = READ_ONCE(crystal_sddc_delta_dups);
 +	stats->enabled = true;
 +	stats->exact_bits = crystal_sddc_bits(sddc, sddc->exact_index);
@@ -11626,75 +11535,75 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	stats->delta_min = READ_ONCE(crystal_sddc_delta_min);
 +	stats->near_ties = READ_ONCE(crystal_sddc_near_ties);
 +	stats->memcg_ties = READ_ONCE(crystal_sddc_memcg_ties);
-+	stats->queued = atomic64_read(&sddc->stats.queued);
-+	stats->coalesced = atomic64_read(&sddc->stats.coalesced);
-+	stats->dropped = atomic64_read(&sddc->stats.dropped);
-+	stats->ineligible = atomic64_read(&sddc->stats.ineligible);
++	stats->queued = atomic64_read(&sddc->stats->queued);
++	stats->coalesced = atomic64_read(&sddc->stats->coalesced);
++	stats->dropped = atomic64_read(&sddc->stats->dropped);
++	stats->ineligible = atomic64_read(&sddc->stats->ineligible);
 +	stats->shutdown_discarded =
-+		atomic64_read(&sddc->stats.shutdown_discarded);
-+	stats->worker_runs = atomic64_read(&sddc->stats.worker_runs);
-+	stats->observed = atomic64_read(&sddc->stats.observed);
-+	stats->stale = atomic64_read(&sddc->stats.stale);
-+	stats->refs = atomic64_read(&sddc->stats.refs);
-+	stats->ref_bytes = atomic64_read(&sddc->stats.ref_bytes);
-+	stats->wb_deltas = atomic64_read(&sddc->stats.wb_deltas);
-+	stats->wb_delta_bytes = atomic64_read(&sddc->stats.wb_delta_bytes);
-+	stats->wb_aliases = atomic64_read(&sddc->stats.wb_aliases);
-+	stats->wb_alias_bytes = atomic64_read(&sddc->stats.wb_alias_bytes);
-+	stats->aliases = atomic64_read(&sddc->stats.aliases);
-+	stats->deltas = atomic64_read(&sddc->stats.deltas);
-+	stats->delta_bytes = atomic64_read(&sddc->stats.delta_bytes);
-+	stats->delta_attempts = atomic64_read(&sddc->stats.delta_attempts);
++		atomic64_read(&sddc->stats->shutdown_discarded);
++	stats->worker_runs = atomic64_read(&sddc->stats->worker_runs);
++	stats->observed = atomic64_read(&sddc->stats->observed);
++	stats->stale = atomic64_read(&sddc->stats->stale);
++	stats->refs = atomic64_read(&sddc->stats->refs);
++	stats->ref_bytes = atomic64_read(&sddc->stats->ref_bytes);
++	stats->wb_deltas = atomic64_read(&sddc->stats->wb_deltas);
++	stats->wb_delta_bytes = atomic64_read(&sddc->stats->wb_delta_bytes);
++	stats->wb_aliases = atomic64_read(&sddc->stats->wb_aliases);
++	stats->wb_alias_bytes = atomic64_read(&sddc->stats->wb_alias_bytes);
++	stats->aliases = atomic64_read(&sddc->stats->aliases);
++	stats->deltas = atomic64_read(&sddc->stats->deltas);
++	stats->delta_bytes = atomic64_read(&sddc->stats->delta_bytes);
++	stats->delta_attempts = atomic64_read(&sddc->stats->delta_attempts);
 +	stats->cold_refs = atomic64_read(&sddc->cold_refs);
 +	stats->cold_ref_bytes = atomic64_read(&sddc->cold_bytes);
 +	stats->orphan_refs = atomic64_read(&sddc->orphan_refs);
 +	stats->orphan_ref_bytes = atomic64_read(&sddc->orphan_bytes);
-+	stats->memcg_transfers = atomic64_read(&sddc->stats.memcg_transfers);
-+	stats->insn_features = atomic64_read(&sddc->stats.insn_features);
-+	stats->data_features = atomic64_read(&sddc->stats.data_features);
-+	stats->feedback_hits = atomic64_read(&sddc->stats.feedback_hits);
-+	stats->fast_fallbacks = atomic64_read(&sddc->stats.fast_fallbacks);
-+	stats->ref_gain_bytes = atomic64_read(&sddc->stats.ref_gain_bytes);
-+	stats->delta_hits = atomic64_read(&sddc->stats.delta_hits);
-+	stats->delta_matches = atomic64_read(&sddc->stats.delta_matches);
++	stats->memcg_transfers = atomic64_read(&sddc->stats->memcg_transfers);
++	stats->insn_features = atomic64_read(&sddc->stats->insn_features);
++	stats->data_features = atomic64_read(&sddc->stats->data_features);
++	stats->feedback_hits = atomic64_read(&sddc->stats->feedback_hits);
++	stats->fast_fallbacks = atomic64_read(&sddc->stats->fast_fallbacks);
++	stats->ref_gain_bytes = atomic64_read(&sddc->stats->ref_gain_bytes);
++	stats->delta_hits = atomic64_read(&sddc->stats->delta_hits);
++	stats->delta_matches = atomic64_read(&sddc->stats->delta_matches);
 +	stats->delta_small_rejects =
-+		atomic64_read(&sddc->stats.delta_small_rejects);
-+	stats->delta_no_gain = atomic64_read(&sddc->stats.delta_no_gain);
++		atomic64_read(&sddc->stats->delta_small_rejects);
++	stats->delta_no_gain = atomic64_read(&sddc->stats->delta_no_gain);
 +	stats->delta_proof_failures =
-+		atomic64_read(&sddc->stats.delta_proof_failures);
++		atomic64_read(&sddc->stats->delta_proof_failures);
 +	stats->delta_match_bytes_max =
-+		atomic64_read(&sddc->stats.delta_match_bytes_max);
-+	stats->saved_bytes = atomic64_read(&sddc->stats.saved_bytes);
++		atomic64_read(&sddc->stats->delta_match_bytes_max);
++	stats->saved_bytes = atomic64_read(&sddc->stats->saved_bytes);
 +	stats->saved_bytes_total =
-+		atomic64_read(&sddc->stats.saved_bytes_total);
-+	stats->released_aliases = atomic64_read(&sddc->stats.released_aliases);
-+	stats->released_deltas = atomic64_read(&sddc->stats.released_deltas);
++		atomic64_read(&sddc->stats->saved_bytes_total);
++	stats->released_aliases = atomic64_read(&sddc->stats->released_aliases);
++	stats->released_deltas = atomic64_read(&sddc->stats->released_deltas);
 +	stats->released_saved_bytes =
-+		atomic64_read(&sddc->stats.released_saved_bytes);
++		atomic64_read(&sddc->stats->released_saved_bytes);
 +	stats->released_writeback_saved_bytes =
-+		atomic64_read(&sddc->stats.released_writeback_saved_bytes);
++		atomic64_read(&sddc->stats->released_writeback_saved_bytes);
 +	stats->released_rewrite_saved_bytes =
-+		atomic64_read(&sddc->stats.released_rewrite_saved_bytes);
++		atomic64_read(&sddc->stats->released_rewrite_saved_bytes);
 +	stats->released_recompress_saved_bytes =
-+		atomic64_read(&sddc->stats.released_recompress_saved_bytes);
++		atomic64_read(&sddc->stats->released_recompress_saved_bytes);
 +	stats->released_discard_saved_bytes =
-+		atomic64_read(&sddc->stats.released_discard_saved_bytes);
++		atomic64_read(&sddc->stats->released_discard_saved_bytes);
 +	stats->released_notify_free_saved_bytes =
-+		atomic64_read(&sddc->stats.released_notify_free_saved_bytes);
++		atomic64_read(&sddc->stats->released_notify_free_saved_bytes);
 +	stats->released_reset_saved_bytes =
-+		atomic64_read(&sddc->stats.released_reset_saved_bytes);
++		atomic64_read(&sddc->stats->released_reset_saved_bytes);
 +	stats->released_other_saved_bytes =
-+		atomic64_read(&sddc->stats.released_other_saved_bytes);
++		atomic64_read(&sddc->stats->released_other_saved_bytes);
 +	stats->conversion_failures =
-+		atomic64_read(&sddc->stats.conversion_failures);
-+	stats->decode_failures = atomic64_read(&sddc->stats.decode_failures);
-+	stats->flatten_failures = atomic64_read(&sddc->stats.flatten_failures);
-+	stats->integrity_failures = atomic64_read(&sddc->stats.integrity_failures);
-+	stats->integrity_skipped = atomic64_read(&sddc->stats.integrity_skipped);
++		atomic64_read(&sddc->stats->conversion_failures);
++	stats->decode_failures = atomic64_read(&sddc->stats->decode_failures);
++	stats->flatten_failures = atomic64_read(&sddc->stats->flatten_failures);
++	stats->integrity_failures = atomic64_read(&sddc->stats->integrity_failures);
++	stats->integrity_skipped = atomic64_read(&sddc->stats->integrity_skipped);
 +	stats->integrity_hash_failures =
-+		atomic64_read(&sddc->stats.integrity_hash_failures);
-+	stats->limit_rejects = atomic64_read(&sddc->stats.limit_rejects);
-+	stats->pending_max = atomic64_read(&sddc->stats.pending_max);
++		atomic64_read(&sddc->stats->integrity_hash_failures);
++	stats->limit_rejects = atomic64_read(&sddc->stats->limit_rejects);
++	stats->pending_max = atomic64_read(&sddc->stats->pending_max);
 +	spin_lock(&sddc->state_lock);
 +	stats->pending = sddc->pending;
 +	spin_unlock(&sddc->state_lock);
@@ -11724,7 +11633,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		goto put_zram;
 +	index = key->index;
 +	if (index >= sddc->nr_slots) {
-+		atomic64_inc(&sddc->stats.dropped);
++		atomic64_inc(&sddc->stats->dropped);
 +		goto put_manager;
 +	}
 +
@@ -11733,7 +11642,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		goto reject_locked;
 +	if (!crystal_sddc_observe_mark_locked(sddc, index))
 +		goto coalesced_locked;
-+	atomic64_inc(&sddc->stats.queued);
++	atomic64_inc(&sddc->stats->queued);
 +	if (!crystal_sddc_observe_activate_locked(sddc))
 +		goto active_locked;
 +
@@ -11782,7 +11691,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +
 +reject_locked:
 +	spin_unlock(&sddc->state_lock);
-+	atomic64_inc(&sddc->stats.dropped);
++	atomic64_inc(&sddc->stats->dropped);
 +	crystal_sddc_manager_put(sddc);
 +	if (worker_zram_ref)
 +		zram_put(zram);
@@ -11807,6 +11716,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +struct crystal_sddc_test_ctx {
 +	struct zram zram;
 +	struct crystal_sddc sddc;
++	struct crystal_sddc_stats stats;
 +	struct crystal_sddc_ref ref;
 +	struct zram_table_entry table[CRYSTAL_SDDC_TEST_SLOTS];
 +	struct zcomp comp;
@@ -11847,6 +11757,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	spin_lock_init(&ctx->zram.sddc_lock);
 +
 +	ctx->sddc.zram = &ctx->zram;
++	ctx->sddc.stats = &ctx->stats;
 +	ctx->ref.id = 31;
 +	ctx->ref.generation = 0xf0000007U;
 +	ctx->ref.size = CRYSTAL_SDDC_INDEX_MIN_SIZE;
@@ -11907,7 +11818,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		crystal_sddc_observe_mark_locked(&ctx->sddc, 1));
 +	KUNIT_EXPECT_EQ(test, ctx->sddc.pending, 1U);
 +	KUNIT_EXPECT_EQ(test,
-+		atomic64_read(&ctx->sddc.stats.coalesced), (s64)1);
++		atomic64_read(&ctx->sddc.stats->coalesced), (s64)1);
 +
 +	KUNIT_ASSERT_TRUE(test,
 +		crystal_sddc_observe_take_locked(&ctx->sddc, &index));
@@ -11957,7 +11868,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	KUNIT_EXPECT_TRUE(test,
 +		bitmap_empty(ctx->sddc.observe_pending, CRYSTAL_SDDC_TEST_SLOTS));
 +	KUNIT_EXPECT_EQ(test,
-+		atomic64_read(&ctx->sddc.stats.shutdown_discarded), (s64)2);
++		atomic64_read(&ctx->sddc.stats->shutdown_discarded), (s64)2);
 +}
 +
 +static void crystal_sddc_index_quality_test(struct kunit *test)
@@ -12200,9 +12111,9 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	crystal_sddc_test_install_state(ctx, CRYSTAL_SDDC_DELTA);
 +	ctx->table[0].handle = 0x4321;
 +	crystal_sddc_set_obj_size(&ctx->zram, 0, 80);
-+	atomic64_set(&ctx->sddc.stats.deltas, 1);
-+	atomic64_set(&ctx->sddc.stats.delta_bytes, 80);
-+	atomic64_set(&ctx->sddc.stats.saved_bytes, 64);
++	atomic64_set(&ctx->sddc.stats->deltas, 1);
++	atomic64_set(&ctx->sddc.stats->delta_bytes, 80);
++	atomic64_set(&ctx->sddc.stats->saved_bytes, 64);
 +
 +	crystal_sddc_slot_lock(&ctx->zram, 0);
 +	kind = crystal_sddc_slot_free_locked(&ctx->zram, 0,
@@ -12210,11 +12121,11 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	crystal_sddc_slot_unlock(&ctx->zram, 0);
 +	KUNIT_EXPECT_EQ(test, kind, CRYSTAL_SDDC_DELTA);
 +	KUNIT_EXPECT_EQ(test, refcount_read(&ctx->ref.refs), 2U);
-+	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.deltas),
++	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats->deltas),
 +			(s64)0);
-+	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.delta_bytes),
++	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats->delta_bytes),
 +			(s64)0);
-+	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.saved_bytes),
++	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats->saved_bytes),
 +			(s64)0);
 +
 +	crystal_sddc_slot_lock(&ctx->zram, 0);
@@ -12223,9 +12134,9 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	crystal_sddc_slot_unlock(&ctx->zram, 0);
 +	KUNIT_EXPECT_EQ(test, kind, CRYSTAL_SDDC_NONE);
 +	KUNIT_EXPECT_EQ(test, refcount_read(&ctx->ref.refs), 2U);
-+	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.delta_bytes),
++	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats->delta_bytes),
 +			(s64)0);
-+	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.saved_bytes),
++	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats->saved_bytes),
 +			(s64)0);
 +	KUNIT_EXPECT_EQ(test, crystal_sddc_target_size(&ctx->table[0]), 0U);
 +}
@@ -12332,8 +12243,8 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +		return;
 +	}
 +	crystal_sddc_test_install_state(ctx, CRYSTAL_SDDC_ALIAS);
-+	atomic64_set(&ctx->sddc.stats.aliases, 1);
-+	atomic64_set(&ctx->sddc.stats.saved_bytes, ctx->ref.size);
++	atomic64_set(&ctx->sddc.stats->aliases, 1);
++	atomic64_set(&ctx->sddc.stats->saved_bytes, ctx->ref.size);
 +	slot->flags |= BIT(ZRAM_UNDER_WB);
 +	crystal_sddc_snapshot_locked(&ctx->zram, 0, &snapshot);
 +	ret = crystal_sddc_native_wb_capture(&ctx->zram, 0, &snapshot, &wire,
@@ -12354,14 +12265,14 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	crystal_sddc_native_wb_release(&capture);
 +	KUNIT_EXPECT_EQ(test, refcount_read(&ctx->ref.refs), 2U);
 +	KUNIT_EXPECT_FALSE(test, crystal_sddc_slot_allocated_locked(&ctx->zram, 0));
-+	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.wb_alias_bytes), (s64)16);
++	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats->wb_alias_bytes), (s64)16);
 +	KUNIT_EXPECT_FALSE(test, crystal_sddc_test_snapshot_matches(ctx, 0, &snapshot));
 +	crystal_sddc_snapshot_locked(&ctx->zram, 0, &snapshot);
 +	KUNIT_ASSERT_TRUE(test, crystal_sddc_native_wb_pin_locked(&ctx->zram, 0,
 +			&snapshot, &pin));
 +	crystal_sddc_slot_free_locked(&ctx->zram, 0, CRYSTAL_SDDC_RELEASE_DISCARD);
-+	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.wb_alias_bytes), (s64)0);
-+	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.saved_bytes), (s64)0);
++	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats->wb_alias_bytes), (s64)0);
++	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats->saved_bytes), (s64)0);
 +	KUNIT_EXPECT_EQ(test, refcount_read(&ctx->ref.refs), 2U);
 +	crystal_sddc_native_wb_put_ref(&pin);
 +	KUNIT_EXPECT_EQ(test, refcount_read(&ctx->ref.refs), 1U);
@@ -12389,7 +12300,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	KUNIT_EXPECT_EQ(test, size, (size_t)123);
 +	KUNIT_EXPECT_EQ(test, atomic_read(&ctx->sddc.active_ops), 0);
 +	KUNIT_EXPECT_EQ(test,
-+			atomic64_read(&ctx->sddc.stats.flatten_failures), (s64)0);
++			atomic64_read(&ctx->sddc.stats->flatten_failures), (s64)0);
 +
 +	crystal_sddc_slot_lock(&ctx->zram, 0);
 +	crystal_sddc_snapshot_locked(&ctx->zram, 0, &snapshot);
@@ -12398,9 +12309,9 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	KUNIT_EXPECT_EQ(test, ret, -EIO);
 +	KUNIT_EXPECT_EQ(test, atomic_read(&ctx->sddc.active_ops), 0);
 +	KUNIT_EXPECT_EQ(test,
-+			atomic64_read(&ctx->sddc.stats.decode_failures), (s64)1);
++			atomic64_read(&ctx->sddc.stats->decode_failures), (s64)1);
 +	KUNIT_EXPECT_EQ(test,
-+			atomic64_read(&ctx->sddc.stats.flatten_failures), (s64)1);
++			atomic64_read(&ctx->sddc.stats->flatten_failures), (s64)1);
 +}
 +
 +static void crystal_sddc_delta_header_test(struct kunit *test)
@@ -12591,7 +12502,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/sddc/crystal_sddc.c b/d
 +	data[PAGE_SIZE - 1] ^= 1;
 +	KUNIT_EXPECT_EQ(test, crystal_sddc_check_page_hash(&ctx->sddc, 0, 1,
 +		&ctx->ref, CRYSTAL_SDDC_DELTA, 0, 0, 0, hash, data, "test"), -EIO);
-+	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats.integrity_failures), 1LL);
++	KUNIT_EXPECT_EQ(test, atomic64_read(&ctx->sddc.stats->integrity_failures), 1LL);
 +}
 +
 +static struct kunit_case crystal_sddc_state_test_cases[] = {
@@ -16690,7 +16601,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zcomp.h b/drivers/cryst
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
 --- a/drivers/crystalfrostwork/crystal_hybridswap/zms.c
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/zms.c
-@@ -0,0 +1,5046 @@
+@@ -0,0 +1,5049 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Zsmalloc-inspired volatile backing storage for Crystal zram writeback.
@@ -18513,7 +18424,8 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +
 +	if (!ZMS_PAIR || !zms || !zms->shrink || !READ_ONCE(zms->cached))
 +		return 0;
-+	atomic64_inc(&zms->reclaim_assists);
++	if (IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS))
++		atomic64_inc(&zms->reclaim_assists);
 +	freed = zp_shrink_scan(zms->shrink, &sc);
 +	if (freed == SHRINK_STOP)
 +		return 0;
@@ -18807,7 +18719,8 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +					mask &= ~BIT(i);
 +					valid |= BIT(i);
 +					atomic64_inc(&zms->trimmed);
-+					atomic64_inc(&zms->zero_fill_pages);
++					if (IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS))
++		atomic64_inc(&zms->zero_fill_pages);
 +				}
 +			}
 +		}
@@ -20938,7 +20851,8 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/zms.c b/drivers/crystal
 +	if (ZMS_PAIR) {
 +		for (i = 0; i < nr; i++) {
 +			if (items[i].ret == -ENOSPC)
-+				atomic64_inc(&zms->nospc_items);
++				if (IS_ENABLED(CONFIG_CRYSTAL_HYBRIDSWAP_DIAGNOSTICS))
++		atomic64_inc(&zms->nospc_items);
 +			if (items[i].ret && items[i].handle)
 +				zp_release_id(zms, items[i].handle);
 +		}

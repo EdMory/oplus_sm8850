@@ -446,8 +446,8 @@ jobs:
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/le9uo-1.15.patch
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/kcompressd-0.5.patch
-          patch -p1 -F 3 < le9uo-1.15.patch
-          patch -p1 -F 3 < kcompressd-0.5.patch
+          patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < le9uo-1.15.patch
+          patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < kcompressd-0.5.patch
           #LE9UO编入内核后默认启用
           #匿名页硬下限。低于该比例时，le9uo 保护匿名页，范围0%-100%，为了适配16GB RAM设备，默认为1%
           echo "CONFIG_ANON_MIN_RATIO=1" >> ./arch/arm64/configs/gki_defconfig
@@ -463,7 +463,7 @@ jobs:
           echo "正在应用PMICWD修复补丁(移除 ktime_get() 内 WARN_ON(timekeeping_suspended), 消除 suspend 期 PMICWD 刷屏 WARN)…"
           cd kernel_workspace/common
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/pmicwd_fix.patch
-          patch -p1 -F 3 < pmicwd_fix.patch || true
+          patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < pmicwd_fix.patch || true
           echo "PMICWD 修复补丁应用完成"
 
       - name: 添加SUSFS 配置项

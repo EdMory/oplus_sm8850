@@ -7531,7 +7531,7 @@ index 3caa54319..4c8403884 100644
  		set_cpu_active(cpu, true);
  		sched_update_numa(cpu, true);
 diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
-index 66f23b059..6f8a5becc 100644
+index 66f23b059..7b7209e01 100644
 --- a/kernel/sched/cpufreq_schedutil.c
 +++ b/kernel/sched/cpufreq_schedutil.c
 @@ -61,6 +61,29 @@ static DEFINE_PER_CPU(struct sugov_cpu, sugov_cpu);
@@ -7573,17 +7573,26 @@ index 66f23b059..6f8a5becc 100644
   * each time an increase has not been requested (!iowait_boost_pending).
   *
   * A CPU which also appears to have been idle for at least one tick has also
-@@ -375,6 +398,9 @@ static bool sugov_hold_freq(struct sugov_cpu *sg_cpu)
+@@ -358,6 +381,8 @@ static unsigned long sugov_iowait_apply(struct sugov_cpu *sg_cpu, u64 time,
+ }
+ 
+ #ifdef CONFIG_NO_HZ_COMMON
++extern unsigned long tick_nohz_active;
++
+ static bool sugov_hold_freq(struct sugov_cpu *sg_cpu)
+ {
+ 	unsigned long idle_calls;
+@@ -375,6 +400,9 @@ static bool sugov_hold_freq(struct sugov_cpu *sg_cpu)
  	if (uclamp_rq_is_capped(cpu_rq(sg_cpu->cpu)))
  		return false;
  
-+	if (!tick_nohz_is_active())
++	if (!READ_ONCE(tick_nohz_active))
 +		return false;
 +
  	/*
  	 * Maintain the frequency if the CPU has not been idle recently, as
  	 * reduction is likely to be premature.
-@@ -607,7 +633,7 @@ rate_limit_us_store(struct gov_attr_set *attr_set, const char *buf, size_t count
+@@ -607,7 +635,7 @@ rate_limit_us_store(struct gov_attr_set *attr_set, const char *buf, size_t count
  	tunables->rate_limit_us = rate_limit_us;
  
  	list_for_each_entry(sg_policy, &attr_set->policy_list, tunables_hook)
@@ -7592,7 +7601,7 @@ index 66f23b059..6f8a5becc 100644
  
  	return count;
  }
-@@ -866,7 +892,7 @@ static int sugov_start(struct cpufreq_policy *policy)
+@@ -866,7 +894,7 @@ static int sugov_start(struct cpufreq_policy *policy)
  	void (*uu)(struct update_util_data *data, u64 time, unsigned int flags);
  	unsigned int cpu;
  
@@ -7601,7 +7610,7 @@ index 66f23b059..6f8a5becc 100644
  	sg_policy->last_freq_update_time	= 0;
  	sg_policy->next_freq			= 0;
  	sg_policy->work_in_progress		= false;
-@@ -888,8 +914,19 @@ static int sugov_start(struct cpufreq_policy *policy)
+@@ -888,8 +916,19 @@ static int sugov_start(struct cpufreq_policy *policy)
  		memset(sg_cpu, 0, sizeof(*sg_cpu));
  		sg_cpu->cpu = cpu;
  		sg_cpu->sg_policy = sg_policy;

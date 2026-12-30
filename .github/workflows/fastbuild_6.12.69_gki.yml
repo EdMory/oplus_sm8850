@@ -447,15 +447,15 @@ jobs:
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/le9uo-1.15.patch
           wget https://github.com/$GITHUB_REPOSITORY/raw/refs/heads/$GITHUB_REF_NAME/other_patch/kcompressd-0.5.patch
           patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < le9uo-1.15.patch
-          patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < kcompressd-0.5.patch
-          #LE9UO编入内核后默认启用
+          patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < kcompressd-0.5.patch     
           #匿名页硬下限。低于该比例时，le9uo 保护匿名页，范围0%-100%，为了适配16GB RAM设备，默认为1%
           echo "CONFIG_ANON_MIN_RATIO=1" >> ./arch/arm64/configs/gki_defconfig
           #干净文件页硬下限。提高它会保留更多文件缓存，也可能让系统更早触发 OOM，范围0%-100%，默认为4%
           echo "CONFIG_CLEAN_MIN_RATIO=4" >> ./arch/arm64/configs/gki_defconfig
           #干净文件页软阈值。低于该比例时优先回收可换出的匿名页，回收压力最高时可放宽。通常应设为大于或等于 CLEAN_MIN_RATIO，范围0-100，默认为15
-          echo "CONFIG_CLEAN_LOW_RATIO=15" >> ./arch/arm64/configs/gki_defconfig
-          #在设备上可以通过sysctl -w vm.kcompressd=24 指令修改队列深度，范围0-256，默认为24
+          #按照实机测试，设置为0时，整体表现最佳
+          echo "CONFIG_CLEAN_LOW_RATIO=0" >> ./arch/arm64/configs/gki_defconfig
+          #在设备上可以通过sysctl -w vm.kcompressd=64 指令修改队列深度，范围0-256，默认为64
           echo "LE9UO 与 Kcompressd 补丁应用完成"
           
       - name: 应用 PMICWD 修复补丁

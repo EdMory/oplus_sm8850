@@ -14,10 +14,10 @@ Link: https://android.googlesource.com/kernel/common/+log/refs/heads/android16-6
 Link: https://lore.kernel.org/all/20241219153253.3da9e8aa@fangorn/
 Link: https://lore.kernel.org/all/20260608143242.2869392-1-usama.arif@linux.dev/
 Link: https://lore.kernel.org/all/20260701235955.36126-2-baohua@kernel.org/
+Link: https://android.googlesource.com/kernel/common/+log/refs/heads/android17-6.18-lts
+Link: https://android.googlesource.com/kernel/common/+log/refs/heads/android18-7.3-lts
 Link: https://lkml.iu.edu/hypermail/linux/kernel/2608.1/08031.html
-Link: https://lkml.iu.edu/hypermail/linux/kernel/2611.2/03822.html
-Link: https://lkml.iu.edu/hypermail/linux/kernel/2608.1/08031.html
-Link: https://lkml.iu.edu/hypermail/linux/kernel/2611.2/03822.html
+Link: https://lkml.iu.edu/hypermail/linux/kernel/2611.2/00354.html
 ---
 Target: cctv18/android_gki_kernel_common, android16-6.12-2026-03 (6.12.69)
 Base: 58ee67741556c83c523f48518284c4a6b1ef31d6
@@ -448,7 +448,11 @@ Source commits in ACK history (some adapted or folded into later fixes):
   0e71899ed9f3  ext4: fix shrinker scan budget accounting in ext4_es_scan()
   7333307b26db  ext4: avoid buffer/folio lock inversion in __ext4_get_inode_loc()
 
-Additional KABI-safe MGLRU backports (adapted to 6.12.69 mm/vmscan.c, preserving vendor hooks):
+Additional KABI-safe backports from ACK 6.18/7.3 and upstream LKML (adapted to 6.12.69, preserving vendor hooks & KABI):
+  273c5686044d       BACKPORT: mm: remove '!root_reclaim' checking in should_abort_scan()
+  5d5bc3fd4380       UPSTREAM: block: Keep RPM_ACTIVE in blk_pre_runtime_resume() when already active
+  e5da7368c41a       FROMGIT: mm: workingset: compare shadow nodes node-wide without kmem accounting
+  df6215848fee       ANDROID: mm: do not allow file-backed pages from CMA
   lkml:2611.2/03822  mm/vmscan: respect can_reclaim_anon_pages() in MGLRU get_swappiness()
   lkml:2608.1/08034  mm/mglru: improve readability of isolate_folios()
   lkml:2608.1/08039  mm/mglru: improve scan_folios() exhaustion detection
@@ -466,31 +470,70 @@ Additional KABI-safe MGLRU backports (adapted to 6.12.69 mm/vmscan.c, preserving
   lkml:2608.1/08043  mm/mglru: run aging when pages are severely imbalanced across gens
   lkml:2608.1/08113  mm/mglru: dynamically scale aging threshold in lru_gen_imbalanced()
   lkml:2608.1/08056  mm/mglru: reduce folios pulled from the oldest gen in inc_min_seq()
+  lkml:2611.3/04424  mm/mglru: skip redundant bitmap store in lru_gen_use_mm()
+  lkml:2612.1/20754  mm/mglru: skip tier lookup for already promoted folios
+  lkml:2612.1/13054  mm/mglru: reset the Bloom filter under mm_list->lock to avoid a memory leak
+  lkml:2611.2/00099  mm/mglru: use a smaller batch in fill/drain_evictable()
+  lkml:2611.1/23447  sched/pelt: Skip redundant decay and divisions when sched_avg is zero
+  lkml:2611.1/03121  sched/fair: Skip sched-domain traversal when wake affine is disabled
+  lkml:2612.2/02230  sched/fair: Ignore marginal capacity gaps in asym idle selection
+  lkml:2612.3/03800  sched/fair: add CAS_PREFER_MAX_CAP to pick highest-capacity idle core
+  lkml:2611.1/00641  cpufreq: schedutil: Skip busy-CPU hold when NOHZ is inactive
+  lkml:2612.2/04157  cpufreq: Do not mark the highest non-boost frequency inefficient
+  lkml:2612.2/17629  mm/memory: mark print_bad_pte() __cold noinline out of vm_normal_page()
+  lkml:2611.2/23023  mm/rmap: flush the TLB once per mapping in page_vma_mkclean_one()
+  lkml:2611.1/03240  mm/migrate: don't batch the TLB flush when there is nothing to batch
+  lkml:2612.2/11424  mm: migrate: avoid blocking on folio_lock() for writeback in MIGRATE_SYNC_LIGHT
+  lkml:2611.1/03614  mm/filemap: let sequential faults restart mmap readahead
+  lkml:2609.2/02377  mm/readahead: use large folios in page_cache_ra_unbounded()
+  lkml:2611.1/03237  mm/gup: batch PTE-mapped large folios in gup_fast_pte_range()
+  lkml:2612.1/03915  mm/mincore: batch page-cache lookups for page-table holes
+  lkml:2611.2/22203  zsmalloc: free a zspage's pages in one batch
+  lkml:2610.2/01135  mm/zsmalloc: defer object free to per-cpu batches and a drain worker
+  lkml:2611.2/00354  arm64: speed up __arch_copy_from_user() for large copies (2 patches)
+  lkml:2612.1/12654  arm64: mm: Batch TLB invalidations for PTE fixmap mappings (2 patches)
+  lkml:2611.1/22896  rcu/nocb: Keep lazy timer intact on second lazy callback
+  lkml:2609.2/02525  bpf: local_storage: avoid redundant IRQ save on bucket locks
 
-Additional KABI-safe MGLRU backports (adapted to 6.12.69 mm/vmscan.c, preserving vendor hooks):
-  lkml:2611.2/03822  mm/vmscan: respect can_reclaim_anon_pages() in MGLRU get_swappiness()
-  lkml:2608.1/08034  mm/mglru: improve readability of isolate_folios()
-  lkml:2608.1/08039  mm/mglru: improve scan_folios() exhaustion detection
-  lkml:2608.1/08032  mm/mglru: retry the same type once if isolation fails due to races
-  lkml:2608.1/08068  mm/mglru: boost swappiness responsiveness in get_type_to_scan()
-  lkml:2608.1/08038  mm/mglru: batch update lrugen->nr_pages in inc_min_seq()
-  lkml:2608.1/08040  mm/mglru: batch update lrugen->protected in inc_min_seq()
-  lkml:2608.1/08041  mm/mglru: enhance cold/hot inversion handling in inc_min_seq()
-  lkml:2608.1/08045  mm/mglru: exclude folios promoted by aging from protected in inc_min_seq()
-  lkml:2608.1/08042  mm/mglru: move folios from oldest gen to second-oldest gen from head to tail
-  lkml:2608.1/08069  mm/mglru: batch move folios to the second-oldest gen's LRU
-  lkml:2608.1/08044  mm/mglru: skip gentle reclaim at DEF_PRIORITY for extreme swappiness
-  lkml:2608.1/08202  mm/mglru: run aging if the preferred type has no reclaimable gens
-  lkml:2608.1/08050  mm/mglru: remove redundant gens <= MIN_NR_GENS check in should_run_aging()
-  lkml:2608.1/08043  mm/mglru: run aging when pages are severely imbalanced across gens
-  lkml:2608.1/08113  mm/mglru: dynamically scale aging threshold in lru_gen_imbalanced()
-  lkml:2608.1/08056  mm/mglru: reduce folios pulled from the oldest gen in inc_min_seq()
-
+diff --git a/arch/arm64/include/asm/fixmap.h b/arch/arm64/include/asm/fixmap.h
+index 87e307804..2e1eef997 100644
+--- a/arch/arm64/include/asm/fixmap.h
++++ b/arch/arm64/include/asm/fixmap.h
+@@ -84,7 +84,10 @@ enum fixed_addresses {
+ 	 * Used for kernel page table creation, so unmapped memory may be used
+ 	 * for tables.
+ 	 */
+-	FIX_PTE,
++#define NR_PTE_SLOTS		64
++	FIX_PTE_END,
++	FIX_PTE = FIX_PTE_END,
++	FIX_PTE_BEGIN = FIX_PTE_END + NR_PTE_SLOTS - 1,
+ 	FIX_PMD,
+ 	FIX_PUD,
+ 	FIX_P4D,
+@@ -108,6 +111,7 @@ void __init early_fixmap_init(void);
+ #define __late_clear_fixmap(idx) __set_fixmap((idx), 0, FIXMAP_PAGE_CLEAR)
+ 
+ extern void __set_fixmap(enum fixed_addresses idx, phys_addr_t phys, pgprot_t prot);
++void clear_fixmap_nosync(enum fixed_addresses idx);
+ 
+ #include <asm-generic/fixmap.h>
+ 
 diff --git a/arch/arm64/include/asm/pgtable.h b/arch/arm64/include/asm/pgtable.h
-index 96954268c..43fd3d645 100644
+index 96954268c..3cf1b3c49 100644
 --- a/arch/arm64/include/asm/pgtable.h
 +++ b/arch/arm64/include/asm/pgtable.h
-@@ -1540,6 +1540,9 @@ extern void ptep_modify_prot_commit(struct vm_area_struct *vma,
+@@ -786,9 +786,6 @@ static inline unsigned long pmd_page_vaddr(pmd_t pmd)
+ /* Find an entry in the third-level page table. */
+ #define pte_offset_phys(dir,addr)	(pmd_page_paddr(READ_ONCE(*(dir))) + pte_index(addr) * sizeof(pte_t))
+ 
+-#define pte_set_fixmap(addr)		((pte_t *)set_fixmap_offset(FIX_PTE, addr))
+-#define pte_set_fixmap_offset(pmd, addr)	pte_set_fixmap(pte_offset_phys(pmd, addr))
+-#define pte_clear_fixmap()		clear_fixmap(FIX_PTE)
+ 
+ #define pmd_page(pmd)			phys_to_page(__pmd_to_phys(pmd))
+ 
+@@ -1540,6 +1537,9 @@ extern void ptep_modify_prot_commit(struct vm_area_struct *vma,
   * The contpte APIs are used to transparently manage the contiguous bit in ptes
   * where it is possible and makes sense to do so. The PTE_CONT bit is considered
   * a private implementation detail of the public ptep API (see below).
@@ -500,6 +543,206 @@ index 96954268c..43fd3d645 100644
   */
  extern void __contpte_try_fold(struct mm_struct *mm, unsigned long addr,
  				pte_t *ptep, pte_t pte);
+diff --git a/arch/arm64/lib/Makefile b/arch/arm64/lib/Makefile
+index 13e6a2829..cc2536512 100644
+--- a/arch/arm64/lib/Makefile
++++ b/arch/arm64/lib/Makefile
+@@ -1,6 +1,6 @@
+ # SPDX-License-Identifier: GPL-2.0
+ lib-y		:= clear_user.o delay.o copy_from_user.o		\
+-		   copy_to_user.o copy_page.o				\
++		   copy_from_user_opt.o copy_to_user.o copy_page.o	\
+ 		   clear_page.o csum.o insn.o memchr.o memcpy.o		\
+ 		   memset.o memcmp.o strcmp.o strncmp.o strlen.o	\
+ 		   strnlen.o strchr.o strrchr.o tishift.o
+diff --git a/arch/arm64/lib/copy_from_user.S b/arch/arm64/lib/copy_from_user.S
+index 34e317907..d4f4b76a2 100644
+--- a/arch/arm64/lib/copy_from_user.S
++++ b/arch/arm64/lib/copy_from_user.S
+@@ -57,6 +57,12 @@ srcin	.req	x15
+ SYM_FUNC_START(__arch_copy_from_user)
+ 	add	end, x0, x2
+ 	mov	srcin, x1
++	/*
++	 * Use the privileged LDP/STP path for large copies.  Below 4096
++	 * bytes the PAN toggle costs more than it saves.
++	 */
++	cmp	x2, #4096
++	b.hs	9002f
+ #include "copy_template.S"
+ 	mov	x0, #0				// Nothing to copy
+ 	ret
+@@ -69,5 +75,7 @@ USER(9998f, ldtrb tmp1w, [srcin])
+ 	strb	tmp1w, [dst], #1
+ 9998:	sub	x0, end, dst			// bytes not copied
+ 	ret
++
++9002:	b	__arch_copy_from_user_opt
+ SYM_FUNC_END(__arch_copy_from_user)
+ EXPORT_SYMBOL(__arch_copy_from_user)
+diff --git a/arch/arm64/lib/copy_from_user_opt.S b/arch/arm64/lib/copy_from_user_opt.S
+new file mode 100644
+index 000000000..07ffc9929
+--- /dev/null
++++ b/arch/arm64/lib/copy_from_user_opt.S
+@@ -0,0 +1,104 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Copyright (C) 2026 Huawei Ltd.
++ */
++
++#include <linux/linkage.h>
++
++#include <asm/asm-uaccess.h>
++#include <asm/assembler.h>
++#include <asm/cache.h>
++
++#define COPY_TEMPLATE_PAIRS
++
++	.macro ldrb1 reg, ptr, val
++	user_ldst 9998f, ldtrb, \reg, \ptr, \val
++	.endm
++
++	.macro strb1 reg, ptr, val
++	strb \reg, [\ptr], \val
++	.endm
++
++	.macro ldrh1 reg, ptr, val
++	user_ldst 9997f, ldtrh, \reg, \ptr, \val
++	.endm
++
++	.macro strh1 reg, ptr, val
++	strh \reg, [\ptr], \val
++	.endm
++
++	.macro ldr1 reg, ptr, val
++	user_ldst 9997f, ldtr, \reg, \ptr, \val
++	.endm
++
++	.macro str1 reg, ptr, val
++	str \reg, [\ptr], \val
++	.endm
++
++	.macro ldp1 reg1, reg2, ptr, val
++	user_ldp 9997f, \reg1, \reg2, \ptr, \val
++	.endm
++
++	.macro stp1 reg1, reg2, ptr, val
++	stp \reg1, \reg2, [\ptr], \val
++	.endm
++
++	.macro ldp2 reg1, reg2, ptr, val, fixup
++8888:	ldp \reg1, \reg2, [\ptr, \val]
++	_asm_extable_uaccess 8888b, \fixup
++	.endm
++
++	.macro stp2 reg1, reg2, ptr, val
++	stp \reg1, \reg2, [\ptr, \val]
++	.endm
++
++end	.req	x5
++srcin	.req	x15
++SYM_FUNC_START(__arch_copy_from_user_opt)
++	add	end, x0, x2
++	mov	srcin, x1
++
++#ifdef CONFIG_KASAN_HW_TAGS
++	/*
++	 * KASAN enables tag checking for EL1 accesses (SCTLR_EL1.TCF)
++	 * while the user's TCF0 mode may have checking disabled.
++	 * Suppress it for the copy, as uaccess_enable_privileged() does.
++	 */
++	ALTERNATIVE("nop", __stringify(SET_PSTATE_TCO(1)), ARM64_MTE)
++#endif
++	/*
++	 * PSTATE.PAN blocks EL1 access to user memory, so clear it for
++	 * the privileged LDP/STP below and restore it on exit.
++	 */
++	ALTERNATIVE("nop", __stringify(SET_PSTATE_PAN(0)), ARM64_HAS_PAN)
++
++#include "copy_template.S"
++
++	mov	x0, #0				// Nothing to copy
++
++.L__arch_copy_from_user_opt_exit:
++#ifdef CONFIG_KASAN_HW_TAGS
++	ALTERNATIVE("nop", __stringify(SET_PSTATE_TCO(0)), ARM64_MTE)
++#endif
++	ALTERNATIVE("nop", __stringify(SET_PSTATE_PAN(1)), ARM64_HAS_PAN)
++	ret
++
++	// Exception fixups
++.Lcopy_opt_fixup64:
++	add	dst, dst, #16
++.Lcopy_opt_fixup48:
++	add	dst, dst, #16
++.Lcopy_opt_fixup32:
++	add	dst, dst, #16
++.Lcopy_opt_fixup16:
++	add	dst, dst, #16
++	b	9998f
++
++9997:	cmp	dst, dstin
++	b.ne	9998f
++	// Before being absolutely sure we couldn't copy anything, try harder
++USER(9998f, ldtrb tmp1w, [srcin])
++	strb	tmp1w, [dst], #1
++9998:	sub	x0, end, dst			// bytes not copied
++	b	.L__arch_copy_from_user_opt_exit
++SYM_FUNC_END(__arch_copy_from_user_opt)
+diff --git a/arch/arm64/lib/copy_template.S b/arch/arm64/lib/copy_template.S
+index 488df234c..39f1cf448 100644
+--- a/arch/arm64/lib/copy_template.S
++++ b/arch/arm64/lib/copy_template.S
+@@ -151,6 +151,40 @@ D_h	.req	x14
+ 	*/
+ 	.p2align	L1_CACHE_SHIFT
+ .Lcpy_body_large:
++#ifdef COPY_TEMPLATE_PAIRS
++	/* pre-get 64 bytes data. */
++	ldp2	A_l, A_h, src, #0, 9997f
++	ldp2	B_l, B_h, src, #16, 9997f
++	ldp2	C_l, C_h, src, #32, 9997f
++	ldp2	D_l, D_h, src, #48, 9997f
++	add	src, src, #64
++1:
++	/*
++	* interlace the load of next 64 bytes data block with store of the last
++	* loaded 64 bytes data.
++	*
++	* The loads can fault on user memory.  Since dst is not advanced
++	* per access, each fault is fixed up to account for the 16-byte
++	* blocks already stored.
++	*/
++	stp2	A_l, A_h, dst, #0
++	ldp2	A_l, A_h, src, #0, .Lcopy_opt_fixup16
++	stp2	B_l, B_h, dst, #16
++	ldp2	B_l, B_h, src, #16, .Lcopy_opt_fixup32
++	stp2	C_l, C_h, dst, #32
++	ldp2	C_l, C_h, src, #32, .Lcopy_opt_fixup48
++	stp2	D_l, D_h, dst, #48
++	ldp2	D_l, D_h, src, #48, .Lcopy_opt_fixup64
++	add	dst, dst, #64
++	add	src, src, #64
++	subs	count, count, #64
++	b.ge	1b
++	stp2	A_l, A_h, dst, #0
++	stp2	B_l, B_h, dst, #16
++	stp2	C_l, C_h, dst, #32
++	stp2	D_l, D_h, dst, #48
++	add	dst, dst, #64
++#else
+ 	/* pre-get 64 bytes data. */
+ 	ldp1	A_l, A_h, src, #16
+ 	ldp1	B_l, B_h, src, #16
+@@ -175,6 +209,7 @@ D_h	.req	x14
+ 	stp1	B_l, B_h, dst, #16
+ 	stp1	C_l, C_h, dst, #16
+ 	stp1	D_l, D_h, dst, #16
++#endif
+ 
+ 	tst	count, #0x3f
+ 	b.ne	.Ltail63
 diff --git a/arch/arm64/mm/contpte.c b/arch/arm64/mm/contpte.c
 index 0eec7a549..9c930a83e 100644
 --- a/arch/arm64/mm/contpte.c
@@ -586,11 +829,79 @@ index 0eec7a549..9c930a83e 100644
  	/*
  	 * We can fix up access/dirty bits without having to unfold the contig
  	 * range. But if the write bit is changing, we must unfold.
+diff --git a/arch/arm64/mm/fixmap.c b/arch/arm64/mm/fixmap.c
+index de1e09d98..1083e35c5 100644
+--- a/arch/arm64/mm/fixmap.c
++++ b/arch/arm64/mm/fixmap.c
+@@ -131,6 +131,17 @@ void __set_fixmap(enum fixed_addresses idx,
+ 	}
+ }
+ 
++void clear_fixmap_nosync(enum fixed_addresses idx)
++{
++	unsigned long addr = __fix_to_virt(idx);
++	pte_t *ptep;
++
++	BUG_ON(idx <= FIX_HOLE || idx >= __end_of_fixed_addresses);
++
++	ptep = fixmap_pte(addr);
++	__pte_clear(&init_mm, addr, ptep);
++}
++
+ void *__init fixmap_remap_fdt(phys_addr_t dt_phys, int *size, pgprot_t prot)
+ {
+ 	const u64 dt_virt_base = __fix_to_virt(FIX_FDT);
 diff --git a/arch/arm64/mm/mmu.c b/arch/arm64/mm/mmu.c
-index b6577d6c9..c90f047ab 100644
+index b6577d6c9..687b62f71 100644
 --- a/arch/arm64/mm/mmu.c
 +++ b/arch/arm64/mm/mmu.c
-@@ -869,10 +869,14 @@ static void unmap_hotplug_pte_range(pmd_t *pmdp, unsigned long addr,
+@@ -69,6 +69,36 @@ EXPORT_SYMBOL(empty_zero_page);
+ static DEFINE_SPINLOCK(swapper_pgdir_lock);
+ static DEFINE_MUTEX(fixmap_lock);
+ 
++static int pte_slot_next = FIX_PTE_BEGIN;
++
++static void flush_pte_fixmap_slots(void)
++{
++	unsigned long start = __fix_to_virt(FIX_PTE_BEGIN);
++	unsigned long end = __fix_to_virt(pte_slot_next);
++
++	if (pte_slot_next == FIX_PTE_BEGIN)
++		return;
++
++	flush_tlb_kernel_range(start, end);
++	pte_slot_next = FIX_PTE_BEGIN;
++}
++
++static inline pte_t *pte_set_fixmap(unsigned long addr)
++{
++	return (pte_t *)set_fixmap_offset(pte_slot_next, addr);
++}
++
++#define pte_set_fixmap_offset(pmd, addr)	pte_set_fixmap(pte_offset_phys(pmd, addr))
++
++static inline void pte_clear_fixmap(void)
++{
++	clear_fixmap_nosync(pte_slot_next);
++	if (--pte_slot_next < FIX_PTE_END)
++		flush_pte_fixmap_slots();
++	else
++		dsb(ishst);
++}
++
+ void noinstr set_swapper_pgd(pgd_t *pgdp, pgd_t pgd)
+ {
+ 	pgd_t *fixmap_pgdp;
+@@ -450,6 +480,8 @@ static void __create_pgd_mapping_locked(pgd_t *pgdir, phys_addr_t phys,
+ 			       flags);
+ 		phys += next - addr;
+ 	} while (pgdp++, addr = next, addr != end);
++
++	flush_pte_fixmap_slots();
+ }
+ 
+ static void __create_pgd_mapping(pgd_t *pgdir, phys_addr_t phys,
+@@ -869,10 +901,14 @@ static void unmap_hotplug_pte_range(pmd_t *pmdp, unsigned long addr,
  
  		WARN_ON(!pte_present(pte));
  		__pte_clear(&init_mm, addr, ptep);
@@ -607,7 +918,7 @@ index b6577d6c9..c90f047ab 100644
  	} while (addr += PAGE_SIZE, addr < end);
  }
  
-@@ -893,15 +897,20 @@ static void unmap_hotplug_pmd_range(pud_t *pudp, unsigned long addr,
+@@ -893,15 +929,20 @@ static void unmap_hotplug_pmd_range(pud_t *pudp, unsigned long addr,
  		WARN_ON(!pmd_present(pmd));
  		if (pmd_sect(pmd)) {
  			pmd_clear(pmdp);
@@ -635,7 +946,7 @@ index b6577d6c9..c90f047ab 100644
  			continue;
  		}
  		WARN_ON(!pmd_table(pmd));
-@@ -926,15 +935,13 @@ static void unmap_hotplug_pud_range(p4d_t *p4dp, unsigned long addr,
+@@ -926,15 +967,13 @@ static void unmap_hotplug_pud_range(p4d_t *p4dp, unsigned long addr,
  		WARN_ON(!pud_present(pud));
  		if (pud_sect(pud)) {
  			pud_clear(pudp);
@@ -656,7 +967,7 @@ index b6577d6c9..c90f047ab 100644
  			continue;
  		}
  		WARN_ON(!pud_table(pud));
-@@ -964,6 +971,7 @@ static void unmap_hotplug_p4d_range(pgd_t *pgdp, unsigned long addr,
+@@ -964,6 +1003,7 @@ static void unmap_hotplug_p4d_range(pgd_t *pgdp, unsigned long addr,
  static void unmap_hotplug_range(unsigned long addr, unsigned long end,
  				bool free_mapped, struct vmem_altmap *altmap)
  {
@@ -664,7 +975,7 @@ index b6577d6c9..c90f047ab 100644
  	unsigned long next;
  	pgd_t *pgdp, pgd;
  
-@@ -985,6 +993,9 @@ static void unmap_hotplug_range(unsigned long addr, unsigned long end,
+@@ -985,6 +1025,9 @@ static void unmap_hotplug_range(unsigned long addr, unsigned long end,
  		WARN_ON(!pgd_present(pgd));
  		unmap_hotplug_p4d_range(pgdp, addr, next, free_mapped, altmap);
  	} while (addr = next, addr < end);
@@ -1865,6 +2176,51 @@ index f6cd0f0ff..39c4d09d0 100644
  }
  
  int blk_rq_poll(struct request *rq, struct io_comp_batch *iob,
+diff --git a/block/blk-pm.c b/block/blk-pm.c
+index 42e842074..95f8dfc9f 100644
+--- a/block/blk-pm.c
++++ b/block/blk-pm.c
+@@ -142,7 +142,8 @@ EXPORT_SYMBOL(blk_post_runtime_suspend);
+  *
+  * Description:
+  *    Update the queue's runtime status to RESUMING in preparation for the
+- *    runtime resume of the device.
++ *    runtime resume of the device if the queue is runtime suspended, or keep
++ *    RPM_ACTIVE if a previous failed runtime resume already reactivated it.
+  *
+  *    This function should be called near the start of the device's
+  *    runtime_resume callback.
+@@ -153,7 +154,9 @@ void blk_pre_runtime_resume(struct request_queue *q)
+ 		return;
+ 
+ 	spin_lock_irq(&q->queue_lock);
+-	q->rpm_status = RPM_RESUMING;
++	/* Keep RPM_ACTIVE if a prior failed resume reactivated the queue. */
++	if (q->rpm_status == RPM_SUSPENDED)
++		q->rpm_status = RPM_RESUMING;
+ 	spin_unlock_irq(&q->queue_lock);
+ }
+ EXPORT_SYMBOL(blk_pre_runtime_resume);
+@@ -168,8 +171,8 @@ EXPORT_SYMBOL(blk_pre_runtime_resume);
+  *    driver or error handler will need to communicate with the device.
+  *
+  *    This function should be called near the end of the device's
+- *    runtime_resume callback to correct queue runtime PM status and re-enable
+- *    peeking requests from the queue.
++ *    runtime_resume callback to mark the queue runtime active and clear
++ *    pm_only if the queue was resuming.
+  */
+ void blk_post_runtime_resume(struct request_queue *q)
+ {
+@@ -185,7 +188,7 @@ void blk_post_runtime_resume(struct request_queue *q)
+ 	pm_request_autosuspend(q->dev);
+ 	spin_unlock_irq(&q->queue_lock);
+ 
+-	if (old_status != RPM_ACTIVE)
++	if (old_status == RPM_RESUMING)
+ 		blk_clear_pm_only(q);
+ }
+ EXPORT_SYMBOL(blk_post_runtime_resume);
 diff --git a/block/blk-rq-qos.c b/block/blk-rq-qos.c
 index 058f92c4f..0b1245d36 100644
 --- a/block/blk-rq-qos.c
@@ -4572,6 +4928,22 @@ index bf6d50757..d644141bc 100644
  
  	netfs_end_issue_write(wreq);
  
+diff --git a/include/asm-generic/fixmap.h b/include/asm-generic/fixmap.h
+index 29cab7947..264b06d74 100644
+--- a/include/asm-generic/fixmap.h
++++ b/include/asm-generic/fixmap.h
+@@ -74,8 +74,10 @@ static inline unsigned long virt_to_fix(const unsigned long vaddr)
+ #define __set_fixmap_offset(idx, phys, flags)				\
+ ({									\
+ 	unsigned long ________addr;					\
++	if (__builtin_constant_p(idx))					\
++		BUILD_BUG_ON(idx >= __end_of_fixed_addresses);		\
+ 	__set_fixmap(idx, phys, flags);					\
+-	________addr = fix_to_virt(idx) + ((phys) & (PAGE_SIZE - 1));	\
++	________addr = __fix_to_virt(idx) + ((phys) & (PAGE_SIZE - 1));	\
+ 	________addr;							\
+ })
+ 
 diff --git a/include/linux/blkdev.h b/include/linux/blkdev.h
 index 3f2590b24..94529dfce 100644
 --- a/include/linux/blkdev.h
@@ -4657,6 +5029,61 @@ index 3bb0408cb..3aa69ae05 100644
  void cgroup_rstat_updated(struct cgroup *cgrp, int cpu);
  void cgroup_rstat_flush(struct cgroup *cgrp);
  void cgroup_rstat_flush_hold(struct cgroup *cgrp);
+diff --git a/include/linux/cpufreq.h b/include/linux/cpufreq.h
+index 14ee641bc..35462527e 100644
+--- a/include/linux/cpufreq.h
++++ b/include/linux/cpufreq.h
+@@ -1082,28 +1082,42 @@ static inline int cpufreq_table_count_valid_entries(const struct cpufreq_policy
+  *
+  * The &struct cpufreq_policy must use a sorted frequency table
+  *
+- * Return:	%0 on success or a negative errno code
++ * Return:	%0 on success, %-EOPNOTSUPP if the frequency is the highest
++ *		non-boost one, which is never marked inefficient, or %-EINVAL
++ *		otherwise
+  */
+ 
+ static inline int
+ cpufreq_table_set_inefficient(struct cpufreq_policy *policy,
+ 			      unsigned int frequency)
+ {
+-	struct cpufreq_frequency_table *pos;
++	struct cpufreq_frequency_table *pos, *target = NULL;
++	unsigned int max_nonboost = 0;
+ 
+ 	/* Not supported */
+ 	if (policy->freq_table_sorted == CPUFREQ_TABLE_UNSORTED)
+ 		return -EINVAL;
+ 
+ 	cpufreq_for_each_valid_entry(pos, policy->freq_table) {
+-		if (pos->frequency == frequency) {
+-			pos->flags |= CPUFREQ_INEFFICIENT_FREQ;
+-			policy->efficiencies_available = true;
+-			return 0;
+-		}
++		if (!target && pos->frequency == frequency)
++			target = pos;
++
++		if (!(pos->flags & CPUFREQ_BOOST_FREQ) &&
++		    pos->frequency > max_nonboost)
++			max_nonboost = pos->frequency;
+ 	}
+ 
+-	return -EINVAL;
++	if (!target)
++		return -EINVAL;
++
++	if (!(target->flags & CPUFREQ_BOOST_FREQ) &&
++	    target->frequency == max_nonboost)
++		return -EOPNOTSUPP;
++
++	target->flags |= CPUFREQ_INEFFICIENT_FREQ;
++	policy->efficiencies_available = true;
++
++	return 0;
+ }
+ 
+ static inline int parse_perf_domain(int cpu, const char *list_name,
 diff --git a/include/linux/fs.h b/include/linux/fs.h
 index 1f97ec52d..e921e2725 100644
 --- a/include/linux/fs.h
@@ -4734,6 +5161,20 @@ index 8746e0bc4..890290bd2 100644
  #if defined(CONFIG_MEMCG) && defined(CONFIG_ZSWAP)
  bool obj_cgroup_may_zswap(struct obj_cgroup *objcg);
  void obj_cgroup_charge_zswap(struct obj_cgroup *objcg, size_t size);
+diff --git a/include/linux/mm_types.h b/include/linux/mm_types.h
+index 21a3ec058..2d14003ce 100644
+--- a/include/linux/mm_types.h
++++ b/include/linux/mm_types.h
+@@ -1137,7 +1137,8 @@ static inline void lru_gen_use_mm(struct mm_struct *mm)
+ 	 * used since the last time it cleared the bitmap. So it might be worth
+ 	 * walking the page tables of this mm_struct to clear the accessed bit.
+ 	 */
+-	WRITE_ONCE(mm->lru_gen.bitmap, -1);
++	if (READ_ONCE(mm->lru_gen.bitmap) != -1UL)
++		WRITE_ONCE(mm->lru_gen.bitmap, -1UL);
+ }
+ 
+ #else /* !CONFIG_LRU_GEN_WALKS_MMU */
 diff --git a/include/linux/psi.h b/include/linux/psi.h
 index e0745873e..7966e3ac0 100644
 --- a/include/linux/psi.h
@@ -5494,6 +5935,70 @@ index 29da6d383..5c1840267 100644
  	 */
  	return inode_storage_delete(inode, map);
  }
+diff --git a/kernel/bpf/bpf_local_storage.c b/kernel/bpf/bpf_local_storage.c
+index 050c78449..0fee1da76 100644
+--- a/kernel/bpf/bpf_local_storage.c
++++ b/kernel/bpf/bpf_local_storage.c
+@@ -392,6 +392,23 @@ static void bpf_selem_unlink_map(struct bpf_local_storage_elem *selem)
+ 	raw_spin_unlock_irqrestore(&b->lock, flags);
+ }
+ 
++static void bpf_selem_unlink_map_irqoff(struct bpf_local_storage_elem *selem)
++{
++	struct bpf_local_storage_map *smap;
++	struct bpf_local_storage_map_bucket *b;
++
++	lockdep_assert_irqs_disabled();
++	if (unlikely(!selem_linked_to_map_lockless(selem)))
++		return;
++
++	smap = rcu_dereference_check(SDATA(selem)->smap, bpf_rcu_lock_held());
++	b = select_bucket(smap, selem);
++	raw_spin_lock(&b->lock);
++	if (likely(selem_linked_to_map(selem)))
++		hlist_del_init_rcu(&selem->map_node);
++	raw_spin_unlock(&b->lock);
++}
++
+ void bpf_selem_link_map(struct bpf_local_storage_map *smap,
+ 			struct bpf_local_storage_elem *selem)
+ {
+@@ -404,6 +421,18 @@ void bpf_selem_link_map(struct bpf_local_storage_map *smap,
+ 	raw_spin_unlock_irqrestore(&b->lock, flags);
+ }
+ 
++static void bpf_selem_link_map_irqoff(struct bpf_local_storage_map *smap,
++				      struct bpf_local_storage_elem *selem)
++{
++	struct bpf_local_storage_map_bucket *b = select_bucket(smap, selem);
++
++	lockdep_assert_irqs_disabled();
++	raw_spin_lock(&b->lock);
++	RCU_INIT_POINTER(SDATA(selem)->smap, smap);
++	hlist_add_head_rcu(&selem->map_node, &b->list);
++	raw_spin_unlock(&b->lock);
++}
++
+ void bpf_selem_unlink(struct bpf_local_storage_elem *selem, bool reuse_now)
+ {
+ 	/* Always unlink from map before unlinking from local_storage
+@@ -615,14 +644,14 @@ bpf_local_storage_update(void *owner, struct bpf_local_storage_map *smap,
+ 
+ 	alloc_selem = NULL;
+ 	/* First, link the new selem to the map */
+-	bpf_selem_link_map(smap, selem);
++	bpf_selem_link_map_irqoff(smap, selem);
+ 
+ 	/* Second, link (and publish) the new selem to local_storage */
+ 	bpf_selem_link_storage_nolock(local_storage, selem);
+ 
+ 	/* Third, remove old selem, SELEM(old_sdata) */
+ 	if (old_sdata) {
+-		bpf_selem_unlink_map(SELEM(old_sdata));
++		bpf_selem_unlink_map_irqoff(SELEM(old_sdata));
+ 		bpf_selem_unlink_storage_nolock(local_storage, SELEM(old_sdata),
+ 						true, false);
+ 	}
 diff --git a/kernel/bpf/hashtab.c b/kernel/bpf/hashtab.c
 index 26883a997..43eab7d0b 100644
 --- a/kernel/bpf/hashtab.c
@@ -6441,6 +6946,28 @@ index a65f9370e..6573b7888 100644
  	irq_work_run_list(this_cpu_ptr(&lazy_list));
  }
  
+diff --git a/kernel/power/energy_model.c b/kernel/power/energy_model.c
+index b9498dd39..fed36a954 100644
+--- a/kernel/power/energy_model.c
++++ b/kernel/power/energy_model.c
+@@ -471,11 +471,16 @@ em_cpufreq_update_efficiencies(struct device *dev, struct em_perf_state *table)
+ 	}
+ 
+ 	for (i = 0; i < pd->nr_perf_states; i++) {
++		int ret;
++
+ 		if (!(table[i].flags & EM_PERF_STATE_INEFFICIENT))
+ 			continue;
+ 
+-		if (!cpufreq_table_set_inefficient(policy, table[i].frequency))
++		ret = cpufreq_table_set_inefficient(policy, table[i].frequency);
++		if (!ret)
+ 			found++;
++		else if (ret == -EOPNOTSUPP)
++			table[i].flags &= ~EM_PERF_STATE_INEFFICIENT;
+ 	}
+ 
+ 	cpufreq_cpu_put(policy);
 diff --git a/kernel/rcu/tree.c b/kernel/rcu/tree.c
 index 7b073b8b5..c281866fb 100644
 --- a/kernel/rcu/tree.c
@@ -6546,7 +7073,7 @@ index 6814d96fd..e0c1e1993 100644
  			break;
  		}
 diff --git a/kernel/rcu/tree_nocb.h b/kernel/rcu/tree_nocb.h
-index a1a5942d7..3d184bbd1 100644
+index a1a5942d7..c3146b4f5 100644
 --- a/kernel/rcu/tree_nocb.h
 +++ b/kernel/rcu/tree_nocb.h
 @@ -192,7 +192,7 @@ static void rcu_init_one_nocb(struct rcu_node *rnp)
@@ -6591,7 +7118,24 @@ index a1a5942d7..3d184bbd1 100644
  }
  
  #ifdef CONFIG_RCU_LAZY
-@@ -518,10 +518,8 @@ static bool rcu_nocb_try_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
+@@ -275,10 +275,12 @@ static void wake_nocb_gp_defer(struct rcu_data *rdp, int waketype,
+ 	 * Bypass wakeup overrides previous deferments. In case of
+ 	 * callback storms, no need to wake up too early.
+ 	 */
+-	if (waketype == RCU_NOCB_WAKE_LAZY &&
+-	    rdp_gp->nocb_defer_wakeup == RCU_NOCB_WAKE_NOT) {
+-		mod_timer(&rdp_gp->nocb_timer, jiffies + rcu_get_jiffies_lazy_flush());
+-		WRITE_ONCE(rdp_gp->nocb_defer_wakeup, waketype);
++	if (waketype == RCU_NOCB_WAKE_LAZY) {
++		if (rdp_gp->nocb_defer_wakeup == RCU_NOCB_WAKE_NOT) {
++			mod_timer(&rdp_gp->nocb_timer,
++				  jiffies + rcu_get_jiffies_lazy_flush());
++			WRITE_ONCE(rdp_gp->nocb_defer_wakeup, waketype);
++		}
+ 	} else if (waketype == RCU_NOCB_WAKE_BYPASS) {
+ 		mod_timer(&rdp_gp->nocb_timer, jiffies + 2);
+ 		WRITE_ONCE(rdp_gp->nocb_defer_wakeup, waketype);
+@@ -518,10 +520,8 @@ static bool rcu_nocb_try_bypass(struct rcu_data *rdp, struct rcu_head *rhp,
  }
  
  /*
@@ -6604,7 +7148,7 @@ index a1a5942d7..3d184bbd1 100644
   */
  static void __call_rcu_nocb_wake(struct rcu_data *rdp, bool was_alldone,
  				 unsigned long flags)
-@@ -533,7 +531,6 @@ static void __call_rcu_nocb_wake(struct rcu_data *rdp, bool was_alldone,
+@@ -533,7 +533,6 @@ static void __call_rcu_nocb_wake(struct rcu_data *rdp, bool was_alldone,
  	long lazy_len;
  	long len;
  	struct task_struct *t;
@@ -6612,7 +7156,7 @@ index a1a5942d7..3d184bbd1 100644
  
  	// If we are being polled or there is no kthread, just leave.
  	t = READ_ONCE(rdp->nocb_gp_kthread);
-@@ -549,28 +546,22 @@ static void __call_rcu_nocb_wake(struct rcu_data *rdp, bool was_alldone,
+@@ -549,28 +548,22 @@ static void __call_rcu_nocb_wake(struct rcu_data *rdp, bool was_alldone,
  	lazy_len = READ_ONCE(rdp->lazy_len);
  	if (was_alldone) {
  		rdp->qlen_last_fqs_check = len;
@@ -6646,7 +7190,7 @@ index a1a5942d7..3d184bbd1 100644
  	} else if (len > rdp->qlen_last_fqs_check + qhimark) {
  		/* ... or if many callbacks queued. */
  		rdp->qlen_last_fqs_check = len;
-@@ -581,21 +572,10 @@ static void __call_rcu_nocb_wake(struct rcu_data *rdp, bool was_alldone,
+@@ -581,21 +574,10 @@ static void __call_rcu_nocb_wake(struct rcu_data *rdp, bool was_alldone,
  			rcu_advance_cbs_nowake(rdp->mynode, rdp);
  			rdp->nocb_gp_adv_time = j;
  		}
@@ -6671,7 +7215,7 @@ index a1a5942d7..3d184bbd1 100644
  }
  
  static void call_rcu_nocb(struct rcu_data *rdp, struct rcu_head *head,
-@@ -972,7 +952,6 @@ static bool do_nocb_deferred_wakeup_common(struct rcu_data *rdp_gp,
+@@ -972,7 +954,6 @@ static bool do_nocb_deferred_wakeup_common(struct rcu_data *rdp_gp,
  					   unsigned long flags)
  	__releases(rdp_gp->nocb_gp_lock)
  {
@@ -6679,7 +7223,7 @@ index a1a5942d7..3d184bbd1 100644
  	int ret;
  
  	if (!rcu_nocb_need_deferred_wakeup(rdp_gp, level)) {
-@@ -980,8 +959,7 @@ static bool do_nocb_deferred_wakeup_common(struct rcu_data *rdp_gp,
+@@ -980,8 +961,7 @@ static bool do_nocb_deferred_wakeup_common(struct rcu_data *rdp_gp,
  		return false;
  	}
  
@@ -6689,7 +7233,7 @@ index a1a5942d7..3d184bbd1 100644
  	trace_rcu_nocb_wake(rcu_state.name, rdp->cpu, TPS("DeferredWake"));
  
  	return ret;
-@@ -997,7 +975,6 @@ static void do_nocb_deferred_wakeup_timer(struct timer_list *t)
+@@ -997,7 +977,6 @@ static void do_nocb_deferred_wakeup_timer(struct timer_list *t)
  	trace_rcu_nocb_wake(rcu_state.name, rdp->cpu, TPS("Timer"));
  
  	raw_spin_lock_irqsave(&rdp->nocb_gp_lock, flags);
@@ -6697,7 +7241,7 @@ index a1a5942d7..3d184bbd1 100644
  	do_nocb_deferred_wakeup_common(rdp, rdp, RCU_NOCB_WAKE_BYPASS, flags);
  }
  
-@@ -1278,10 +1255,9 @@ lazy_rcu_shrink_scan(struct shrinker *shrink, struct shrink_control *sc)
+@@ -1278,10 +1257,9 @@ lazy_rcu_shrink_scan(struct shrinker *shrink, struct shrink_control *sc)
  		}
  		rcu_nocb_try_flush_bypass(rdp, jiffies);
  		rcu_nocb_unlock_irqrestore(rdp, flags);
@@ -6710,7 +7254,7 @@ index a1a5942d7..3d184bbd1 100644
  			break;
  	}
  
-@@ -1562,6 +1538,7 @@ static void show_rcu_nocb_state(struct rcu_data *rdp)
+@@ -1562,6 +1540,7 @@ static void show_rcu_nocb_state(struct rcu_data *rdp)
  	struct rcu_segcblist *rsclp = &rdp->cblist;
  	bool waslocked;
  	bool wassleep;
@@ -6718,7 +7262,7 @@ index a1a5942d7..3d184bbd1 100644
  
  	if (rdp->nocb_gp_rdp == rdp)
  		show_rcu_nocb_gp_state(rdp);
-@@ -1573,6 +1550,7 @@ static void show_rcu_nocb_state(struct rcu_data *rdp)
+@@ -1573,6 +1552,7 @@ static void show_rcu_nocb_state(struct rcu_data *rdp)
  
  	sprintf(bufw, "%ld", rsclp->gp_seq[RCU_WAIT_TAIL]);
  	sprintf(bufr, "%ld", rsclp->gp_seq[RCU_NEXT_READY_TAIL]);
@@ -6726,7 +7270,7 @@ index a1a5942d7..3d184bbd1 100644
  	pr_info("   CB %d^%d->%d %c%c%c%c%c F%ld L%ld C%d %c%c%s%c%s%c%c q%ld %c CPU %d%s\n",
  		rdp->cpu, rdp->nocb_gp_rdp->cpu,
  		nocb_next_rdp ? nocb_next_rdp->cpu : -1,
-@@ -1581,8 +1559,8 @@ static void show_rcu_nocb_state(struct rcu_data *rdp)
+@@ -1581,8 +1561,8 @@ static void show_rcu_nocb_state(struct rcu_data *rdp)
  		"lL"[raw_spin_is_locked(&rdp->nocb_lock)],
  		"sS"[!!rdp->nocb_cb_sleep],
  		".W"[swait_active(&rdp->nocb_cb_wq)],
@@ -6737,7 +7281,7 @@ index a1a5942d7..3d184bbd1 100644
  		rdp->nocb_nobypass_count,
  		".D"[rcu_segcblist_ready_cbs(rsclp)],
  		".W"[!rcu_segcblist_segempty(rsclp, RCU_WAIT_TAIL)],
-@@ -1650,7 +1628,7 @@ static void rcu_init_one_nocb(struct rcu_node *rnp)
+@@ -1650,7 +1630,7 @@ static void rcu_init_one_nocb(struct rcu_node *rnp)
  {
  }
  
@@ -6987,7 +7531,7 @@ index 3caa54319..4c8403884 100644
  		set_cpu_active(cpu, true);
  		sched_update_numa(cpu, true);
 diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
-index 66f23b059..8e8898e8b 100644
+index 66f23b059..6f8a5becc 100644
 --- a/kernel/sched/cpufreq_schedutil.c
 +++ b/kernel/sched/cpufreq_schedutil.c
 @@ -61,6 +61,29 @@ static DEFINE_PER_CPU(struct sugov_cpu, sugov_cpu);
@@ -7029,7 +7573,17 @@ index 66f23b059..8e8898e8b 100644
   * each time an increase has not been requested (!iowait_boost_pending).
   *
   * A CPU which also appears to have been idle for at least one tick has also
-@@ -607,7 +630,7 @@ rate_limit_us_store(struct gov_attr_set *attr_set, const char *buf, size_t count
+@@ -375,6 +398,9 @@ static bool sugov_hold_freq(struct sugov_cpu *sg_cpu)
+ 	if (uclamp_rq_is_capped(cpu_rq(sg_cpu->cpu)))
+ 		return false;
+ 
++	if (!tick_nohz_is_active())
++		return false;
++
+ 	/*
+ 	 * Maintain the frequency if the CPU has not been idle recently, as
+ 	 * reduction is likely to be premature.
+@@ -607,7 +633,7 @@ rate_limit_us_store(struct gov_attr_set *attr_set, const char *buf, size_t count
  	tunables->rate_limit_us = rate_limit_us;
  
  	list_for_each_entry(sg_policy, &attr_set->policy_list, tunables_hook)
@@ -7038,7 +7592,7 @@ index 66f23b059..8e8898e8b 100644
  
  	return count;
  }
-@@ -866,7 +889,7 @@ static int sugov_start(struct cpufreq_policy *policy)
+@@ -866,7 +892,7 @@ static int sugov_start(struct cpufreq_policy *policy)
  	void (*uu)(struct update_util_data *data, u64 time, unsigned int flags);
  	unsigned int cpu;
  
@@ -7047,7 +7601,7 @@ index 66f23b059..8e8898e8b 100644
  	sg_policy->last_freq_update_time	= 0;
  	sg_policy->next_freq			= 0;
  	sg_policy->work_in_progress		= false;
-@@ -888,8 +911,19 @@ static int sugov_start(struct cpufreq_policy *policy)
+@@ -888,8 +914,19 @@ static int sugov_start(struct cpufreq_policy *policy)
  		memset(sg_cpu, 0, sizeof(*sg_cpu));
  		sg_cpu->cpu = cpu;
  		sg_cpu->sg_policy = sg_policy;
@@ -7982,7 +8536,7 @@ index 57ba00910..4e0e59046 100644
  BTF_ID_FLAGS(func, scx_bpf_error_bstr, KF_TRUSTED_ARGS)
  BTF_ID_FLAGS(func, scx_bpf_dump_bstr, KF_TRUSTED_ARGS)
 diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index 372360161..9932ef9a4 100644
+index 372360161..051073a45 100644
 --- a/kernel/sched/fair.c
 +++ b/kernel/sched/fair.c
 @@ -4505,7 +4505,8 @@ static inline void
@@ -8004,7 +8558,104 @@ index 372360161..9932ef9a4 100644
  	delta_sum = (long)new_sum - (long)se->avg.runnable_sum;
  	se->avg.runnable_sum = new_sum;
  
-@@ -8250,25 +8251,32 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target)
+@@ -8013,6 +8014,19 @@ static int select_idle_cpu(struct task_struct *p, struct sched_domain *sd, bool
+  * the task fits. If no CPU is big enough, but there are idle ones, try to
+  * maximize capacity.
+  */
++static inline int asym_idle_fits_cpu(struct task_struct *p, unsigned long util,
++				     unsigned long util_min,
++				     unsigned long util_max, int cpu)
++{
++	int fits = util_fits_cpu(util, util_min, util_max, cpu);
++
++	if (fits <= 0 && p->max_allowed_capacity &&
++	    !capacity_greater(p->max_allowed_capacity, capacity_of(cpu)))
++		fits = 1;
++
++	return fits;
++}
++
+ static int
+ select_idle_capacity(struct task_struct *p, struct sched_domain *sd, int target)
+ {
+@@ -8034,11 +8048,14 @@ select_idle_capacity(struct task_struct *p, struct sched_domain *sd, int target)
+ 		if (!available_idle_cpu(cpu) && !sched_idle_cpu(cpu))
+ 			continue;
+ 
+-		fits = util_fits_cpu(task_util, util_min, util_max, cpu);
++		fits = asym_idle_fits_cpu(p, task_util, util_min, util_max, cpu);
+ 
+ 		/* This CPU fits with all requirements */
+-		if (fits > 0)
+-			return cpu;
++		if (fits > 0) {
++			if (!sched_feat(CAS_PREFER_MAX_CAP))
++				return cpu;
++			fits = -2;
++		}
+ 		/*
+ 		 * Only the min performance hint (i.e. uclamp_min) doesn't fit.
+ 		 * Look for the CPU with best capacity.
+@@ -8061,7 +8078,8 @@ select_idle_capacity(struct task_struct *p, struct sched_domain *sd, int target)
+ 	return best_cpu;
+ }
+ 
+-static inline bool asym_fits_cpu(unsigned long util,
++static inline bool asym_fits_cpu(struct task_struct *p,
++				 unsigned long util,
+ 				 unsigned long util_min,
+ 				 unsigned long util_max,
+ 				 int cpu)
+@@ -8069,9 +8087,10 @@ static inline bool asym_fits_cpu(unsigned long util,
+ 	if (sched_asym_cpucap_active())
+ 		/*
+ 		 * Return true only if the cpu fully fits the task requirements
+-		 * which include the utilization and the performance hints.
++		 * which include the utilization and the performance hints, or
++		 * if no CPU the task can run on is meaningfully bigger.
+ 		 */
+-		return (util_fits_cpu(util, util_min, util_max, cpu) > 0);
++		return (asym_idle_fits_cpu(p, util, util_min, util_max, cpu) > 0);
+ 
+ 	return true;
+ }
+@@ -8103,7 +8122,7 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target)
+ 	lockdep_assert_irqs_disabled();
+ 
+ 	if ((available_idle_cpu(target) || sched_idle_cpu(target)) &&
+-	    asym_fits_cpu(task_util, util_min, util_max, target))
++	    asym_fits_cpu(p, task_util, util_min, util_max, target))
+ 		return target;
+ 
+ 	/*
+@@ -8111,7 +8130,7 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target)
+ 	 */
+ 	if (prev != target && cpus_share_cache(prev, target) &&
+ 	    (available_idle_cpu(prev) || sched_idle_cpu(prev)) &&
+-	    asym_fits_cpu(task_util, util_min, util_max, prev)) {
++	    asym_fits_cpu(p, task_util, util_min, util_max, prev)) {
+ 
+ 		if (!static_branch_unlikely(&sched_cluster_active) ||
+ 		    cpus_share_resources(prev, target))
+@@ -8132,7 +8151,7 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target)
+ 	    in_task() &&
+ 	    prev == smp_processor_id() &&
+ 	    this_rq()->nr_running <= 1 &&
+-	    asym_fits_cpu(task_util, util_min, util_max, prev)) {
++	    asym_fits_cpu(p, task_util, util_min, util_max, prev)) {
+ 		return prev;
+ 	}
+ 
+@@ -8144,7 +8163,7 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target)
+ 	    cpus_share_cache(recent_used_cpu, target) &&
+ 	    (available_idle_cpu(recent_used_cpu) || sched_idle_cpu(recent_used_cpu)) &&
+ 	    cpumask_test_cpu(recent_used_cpu, p->cpus_ptr) &&
+-	    asym_fits_cpu(task_util, util_min, util_max, recent_used_cpu)) {
++	    asym_fits_cpu(p, task_util, util_min, util_max, recent_used_cpu)) {
+ 
+ 		if (!static_branch_unlikely(&sched_cluster_active) ||
+ 		    cpus_share_resources(recent_used_cpu, target))
+@@ -8250,25 +8269,32 @@ static int select_idle_sibling(struct task_struct *p, int prev, int target)
  static unsigned long
  cpu_util(int cpu, struct task_struct *p, int dst_cpu, int boost)
  {
@@ -8045,7 +8696,20 @@ index 372360161..9932ef9a4 100644
  
  	if (sched_feat(UTIL_EST)) {
  		unsigned long util_est;
-@@ -9533,6 +9541,7 @@ struct lb_env {
+@@ -8879,6 +8905,12 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int wake_flags)
+ 		}
+ 
+ 		want_affine = !wake_wide(p) && cpumask_test_cpu(cpu, p->cpus_ptr);
++		if (!want_affine) {
++			rcu_read_lock();
++			new_cpu = select_idle_sibling(p, prev_cpu, new_cpu);
++			rcu_read_unlock();
++			return new_cpu;
++		}
+ 	}
+ 
+ 	rcu_read_lock();
+@@ -9533,6 +9565,7 @@ struct lb_env {
  
  	int			dst_cpu;
  	struct rq		*dst_rq;
@@ -8053,7 +8717,16 @@ index 372360161..9932ef9a4 100644
  
  	struct cpumask		*dst_grpmask;
  	int			new_dst_cpu;
-@@ -10792,14 +10801,31 @@ static bool update_sd_pick_busiest(struct lb_env *env,
+@@ -10137,6 +10170,8 @@ static bool __update_blocked_fair(struct rq *rq, bool *done)
+ 
+ 			if (cfs_rq == &rq->cfs)
+ 				decayed = true;
++		} else if (cfs_rq->tg_load_avg_contrib) {
++			update_tg_load_avg(cfs_rq);
+ 		}
+ 
+ 		/* Propagate pending load changes to the parent, if any: */
+@@ -10792,14 +10827,31 @@ static bool update_sd_pick_busiest(struct lb_env *env,
  	 * We can use max_capacity here as reduction in capacity on some
  	 * CPUs in the group should either be possible to resolve
  	 * internally or be covered by avg_load imbalance (eventually).
@@ -8086,7 +8759,7 @@ index 372360161..9932ef9a4 100644
  	if (sgs->group_type > busiest->group_type)
  		return true;
  
-@@ -10901,17 +10927,6 @@ static bool update_sd_pick_busiest(struct lb_env *env,
+@@ -10901,17 +10953,6 @@ static bool update_sd_pick_busiest(struct lb_env *env,
  		break;
  	}
  
@@ -8104,7 +8777,7 @@ index 372360161..9932ef9a4 100644
  	return true;
  }
  
-@@ -11010,7 +11025,7 @@ static inline void update_sg_wakeup_stats(struct sched_domain *sd,
+@@ -11010,7 +11051,7 @@ static inline void update_sg_wakeup_stats(struct sched_domain *sd,
  	if (sd->flags & SD_ASYM_CPUCAPACITY)
  		sgs->group_misfit_task_load = 1;
  
@@ -8113,7 +8786,7 @@ index 372360161..9932ef9a4 100644
  		struct rq *rq = cpu_rq(i);
  		misfit_reason_t reason;
  		unsigned int local;
-@@ -11370,6 +11385,8 @@ static inline void update_sd_lb_stats(struct lb_env *env, struct sd_lb_stats *sd
+@@ -11370,6 +11411,8 @@ static inline void update_sd_lb_stats(struct lb_env *env, struct sd_lb_stats *sd
  	unsigned long sum_util = 0;
  	bool sg_overloaded = 0, sg_overutilized = 0;
  
@@ -8122,6 +8795,21 @@ index 372360161..9932ef9a4 100644
  	do {
  		struct sg_lb_stats *sgs = &tmp_sgs;
  		int local_group;
+diff --git a/kernel/sched/features.h b/kernel/sched/features.h
+index 050d75030..1ab707296 100644
+--- a/kernel/sched/features.h
++++ b/kernel/sched/features.h
+@@ -122,3 +122,10 @@ SCHED_FEAT(WA_BIAS, true)
+ SCHED_FEAT(UTIL_EST, true)
+ 
+ SCHED_FEAT(LATENCY_WARN, false)
++
++/*
++ * On asymmetric-capacity (SD_ASYM_CPUCAPACITY) domains, select_idle_capacity()
++ * stops at the first idle CPU that fits the task. When enabled, continue
++ * scanning and pick the highest-capacity idle CPU among all perfect fits.
++ */
++SCHED_FEAT(CAS_PREFER_MAX_CAP, false)
 diff --git a/kernel/sched/idle.c b/kernel/sched/idle.c
 index 624ef809f..1f0f0d9a5 100644
 --- a/kernel/sched/idle.c
@@ -8221,7 +8909,7 @@ index 624ef809f..1f0f0d9a5 100644
  	}
  
 diff --git a/kernel/sched/pelt.c b/kernel/sched/pelt.c
-index 3cf78dc9e..84135467c 100644
+index 3cf78dc9e..818efa251 100644
 --- a/kernel/sched/pelt.c
 +++ b/kernel/sched/pelt.c
 @@ -98,7 +98,7 @@ static u32 __accumulate_pelt_segments(u64 periods, u32 d1, u32 d3)
@@ -8245,6 +8933,56 @@ index 3cf78dc9e..84135467c 100644
  	if (running)
  		sa->util_sum += contrib << SCHED_CAPACITY_SHIFT;
  
+@@ -214,8 +214,18 @@ ___update_load_sum(u64 now, struct sched_avg *sa,
+ 	 *
+ 	 * Also see the comment in accumulate_sum().
+ 	 */
+-	if (!load)
++	if (!load) {
++		/*
++		 * Skip decay and divisions when sums are already zero; check
++		 * load_avg for newly forked tasks (init_entity_runnable_average).
++		 */
++		if (unlikely(!(sa->load_sum | sa->runnable_sum | sa->util_sum |
++			       sa->load_avg))) {
++			sa->period_contrib = (delta + sa->period_contrib) % 1024;
++			return 0;
++		}
+ 		runnable = running = 0;
++	}
+ 
+ 	trace_android_rvh_update_load_sum(&force_update);
+ 
+@@ -465,8 +475,10 @@ int update_irq_load_avg(struct rq *rq, u64 running)
+ 	 * clock_task. Instead we directly scale the running time to
+ 	 * reflect the real amount of computation
+ 	 */
+-	running = cap_scale(running, arch_scale_freq_capacity(cpu_of(rq)));
+-	running = cap_scale(running, arch_scale_cpu_capacity(cpu_of(rq)));
++	if (running) {
++		running = cap_scale(running, arch_scale_freq_capacity(cpu_of(rq)));
++		running = cap_scale(running, arch_scale_cpu_capacity(cpu_of(rq)));
++	}
+ 
+ 	/*
+ 	 * We know the time that has been used by interrupt since last update
+@@ -483,10 +495,12 @@ int update_irq_load_avg(struct rq *rq, u64 running)
+ 				0,
+ 				0,
+ 				0);
+-	ret += ___update_load_sum(rq->clock, &rq->avg_irq,
+-				1,
+-				1,
+-				1);
++	if (running) {
++		ret += ___update_load_sum(rq->clock, &rq->avg_irq,
++					1,
++					1,
++					1);
++	}
+ 
+ 	if (ret) {
+ 		___update_load_avg(&rq->avg_irq, 1);
 diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
 index 5912d818e..9e7a7e475 100644
 --- a/kernel/sched/psi.c
@@ -9472,8 +10210,56 @@ index f913e673e..1b5c30425 100644
  		spin_lock_irq(&cgwb_lock);
  
  		wb_put(wb);
+diff --git a/mm/compaction.c b/mm/compaction.c
+index 2f89476a5..828858625 100644
+--- a/mm/compaction.c
++++ b/mm/compaction.c
+@@ -1253,6 +1253,8 @@ isolate_migratepages_block(struct compact_control *cc, unsigned long low_pfn,
+ 		cc->nr_migratepages += folio_nr_pages(folio);
+ 		nr_isolated += folio_nr_pages(folio);
+ 		nr_scanned += folio_nr_pages(folio) - 1;
++		if (!folio_test_anon(folio))
++			cc->nr_migrate_file_pages += folio_nr_pages(folio);
+ 
+ 		/*
+ 		 * Avoid isolating too much unless this block is being
+@@ -1292,6 +1294,7 @@ isolate_migratepages_block(struct compact_control *cc, unsigned long low_pfn,
+ 			}
+ 			putback_movable_pages(&cc->migratepages);
+ 			cc->nr_migratepages = 0;
++			cc->nr_migrate_file_pages = 0;
+ 			nr_isolated = 0;
+ 		}
+ 
+@@ -1447,6 +1450,10 @@ static bool suitable_migration_target(struct compact_control *cc,
+ 	if (cc->ignore_block_suitable)
+ 		return true;
+ 
++	/* Allow file pages to migrate only into MIGRATE_MOVABLE blocks */
++	if (cc->nr_migrate_file_pages)
++		return get_pageblock_migratetype(page) == MIGRATE_MOVABLE;
++
+ 	/* If the block is MIGRATE_MOVABLE or MIGRATE_CMA, allow migration */
+ 	if (is_migrate_movable(get_pageblock_migratetype(page)))
+ 		return true;
+@@ -2648,6 +2655,7 @@ compact_zone(struct compact_control *cc, struct capture_control *capc)
+ 			ret = COMPACT_CONTENDED;
+ 			putback_movable_pages(&cc->migratepages);
+ 			cc->nr_migratepages = 0;
++			cc->nr_migrate_file_pages = 0;
+ 			goto out;
+ 		case ISOLATE_NONE:
+ 			if (update_cached) {
+@@ -2681,6 +2689,7 @@ compact_zone(struct compact_control *cc, struct capture_control *capc)
+ 
+ 		/* All pages were either migrated or will be released */
+ 		cc->nr_migratepages = 0;
++		cc->nr_migrate_file_pages = 0;
+ 		if (err) {
+ 			putback_movable_pages(&cc->migratepages);
+ 			/*
 diff --git a/mm/filemap.c b/mm/filemap.c
-index 9a7e8f1fc..8e90ddc28 100644
+index 9a7e8f1fc..6036c546f 100644
 --- a/mm/filemap.c
 +++ b/mm/filemap.c
 @@ -140,15 +140,6 @@ EXPORT_SYMBOL_GPL(_trace_android_rvh_mapping_shrinkable);
@@ -9588,7 +10374,38 @@ index 9a7e8f1fc..8e90ddc28 100644
  
  	return wait->flags & WQ_FLAG_WOKEN ? 0 : -EINTR;
  }
-@@ -3878,6 +3878,14 @@ vm_fault_t filemap_map_pages(struct vm_fault *vmf,
+@@ -3352,8 +3352,29 @@ static struct file *do_sync_mmap_readahead(struct vm_fault *vmf)
+ 	 * Do we miss much more than hit in this file? If so,
+ 	 * stop bothering with read-ahead. It will only hurt.
+ 	 */
+-	if (mmap_miss > MMAP_LOTSAMISS)
++	if (mmap_miss > MMAP_LOTSAMISS) {
++		struct folio *prev = NULL;
++
++		/*
++		 * Nothing is read ahead now, so mmap_miss stays high
++		 * forever.  If the previous page is cached, this may be
++		 * a sequential read: read the next page as well and
++		 * mark it, so that async readahead, which does not
++		 * check mmap_miss, restarts when the mark is hit.
++		 */
++		if (!(vm_flags & VM_EXEC) && vmf->pgoff)
++			prev = xa_load(&mapping->i_pages, vmf->pgoff - 1);
++		if (prev && !xa_is_value(prev)) {
++			fpin = maybe_unlock_mmap_for_io(vmf, fpin);
++			ra->start = vmf->pgoff;
++			ra->size = 2;
++			ra->async_size = 1;
++			ra_mmap_miss->order = 0;
++			ractl._index = ra->start;
++			page_cache_ra_order(&ractl, ra);
++		}
+ 		return fpin;
++	}
+ 
+ 	if (vm_flags & VM_EXEC) {
+ 		/*
+@@ -3878,6 +3899,14 @@ vm_fault_t filemap_map_pages(struct vm_fault *vmf,
  	pgoff_t orig_start_pgoff = start_pgoff;
  	bool can_map_large;
  
@@ -9603,7 +10420,7 @@ index 9a7e8f1fc..8e90ddc28 100644
  	rcu_read_lock();
  	folio = next_uptodate_folio(&xas, mapping, end_pgoff);
  	if (!folio)
-@@ -3885,9 +3893,6 @@ vm_fault_t filemap_map_pages(struct vm_fault *vmf,
+@@ -3885,9 +3914,6 @@ vm_fault_t filemap_map_pages(struct vm_fault *vmf,
  	first_pgoff = xas.xa_index;
  	orig_start_pgoff = xas.xa_index;
  
@@ -9613,7 +10430,7 @@ index 9a7e8f1fc..8e90ddc28 100644
  	/*
  	 * Do not allow to map with PTEs beyond i_size and with PMD
  	 * across i_size to preserve SIGBUS semantics.
-@@ -3915,6 +3920,13 @@ vm_fault_t filemap_map_pages(struct vm_fault *vmf,
+@@ -3915,6 +3941,13 @@ vm_fault_t filemap_map_pages(struct vm_fault *vmf,
  	do {
  		unsigned long end;
  
@@ -9627,6 +10444,97 @@ index 9a7e8f1fc..8e90ddc28 100644
  		addr += (xas.xa_index - last_pgoff) << PAGE_SHIFT;
  		vmf->pte += xas.xa_index - last_pgoff;
  		last_pgoff = xas.xa_index;
+diff --git a/mm/gup.c b/mm/gup.c
+index 6fd2804f0..eda261f8c 100644
+--- a/mm/gup.c
++++ b/mm/gup.c
+@@ -2941,6 +2941,33 @@ static void __maybe_unused gup_fast_undo_dev_pagemap(int *nr, int nr_start,
+  * also check pmd here to make sure pmd doesn't change (corresponds to
+  * pmdp_collapse_flush() in the THP collapse code path).
+  */
++static unsigned long gup_unshared_pages(struct vm_area_struct *vma,
++		unsigned int flags, struct folio *folio,
++		struct page *page, unsigned long nr_pages)
++{
++	unsigned long i;
++
++	if ((flags & (FOLL_WRITE | FOLL_PIN)) != FOLL_PIN)
++		return nr_pages;
++
++	if (!folio_test_anon(folio)) {
++		if (!(flags & FOLL_LONGTERM))
++			return nr_pages;
++		if (!vma || is_cow_mapping(vma->vm_flags))
++			return 0;
++		return nr_pages;
++	}
++
++	if (IS_ENABLED(CONFIG_HAVE_GUP_FAST))
++		smp_rmb();
++
++	for (i = 0; i < nr_pages; i++) {
++		if (!PageAnonExclusive(page + i))
++			break;
++	}
++	return i;
++}
++
+ static int gup_fast_pte_range(pmd_t pmd, pmd_t *pmdp, unsigned long addr,
+ 		unsigned long end, unsigned int flags, struct page **pages,
+ 		int *nr)
+@@ -2989,8 +3016,10 @@ static int gup_fast_pte_range(pmd_t pmd, pmd_t *pmdp, unsigned long addr,
+ 		if (!folio)
+ 			goto pte_unmap;
+ 
+-		if (unlikely(pmd_val(pmd) != pmd_val(*pmdp)) ||
+-		    unlikely(pte_val(pte) != pte_val(ptep_get(ptep)))) {
++		unsigned long nr_batch = 1, i;
++
++		if (unlikely(pmd_val(pmd) != pmd_val(pmdp_get_lockless(pmdp))) ||
++		    unlikely(pte_val(pte) != pte_val(ptep_get_lockless(ptep)))) {
+ 			gup_put_folio(folio, 1, flags);
+ 			goto pte_unmap;
+ 		}
+@@ -3000,9 +3029,19 @@ static int gup_fast_pte_range(pmd_t pmd, pmd_t *pmdp, unsigned long addr,
+ 			goto pte_unmap;
+ 		}
+ 
+-		if (!pte_write(pte) && gup_must_unshare(NULL, flags, page)) {
+-			gup_put_folio(folio, 1, flags);
+-			goto pte_unmap;
++		if (folio_test_large(folio) && !pte_devmap(pte))
++			nr_batch = folio_pte_batch(folio, addr, ptep, pte,
++						   (end - addr) >> PAGE_SHIFT,
++						   FPB_LOCKLESS | FPB_RESPECT_WRITE |
++						   FPB_IGNORE_DIRTY | FPB_IGNORE_SOFT_DIRTY,
++						   NULL, NULL, NULL);
++
++		if (!pte_write(pte)) {
++			nr_batch = gup_unshared_pages(NULL, flags, folio, page, nr_batch);
++			if (!nr_batch) {
++				gup_put_folio(folio, 1, flags);
++				goto pte_unmap;
++			}
+ 		}
+ 
+ 		/*
+@@ -3018,9 +3057,14 @@ static int gup_fast_pte_range(pmd_t pmd, pmd_t *pmdp, unsigned long addr,
+ 				goto pte_unmap;
+ 			}
+ 		}
++		if (nr_batch > 1 && try_grab_folio(folio, nr_batch - 1, flags))
++			nr_batch = 1;
+ 		folio_set_referenced(folio);
+-		pages[*nr] = page;
+-		(*nr)++;
++		for (i = 0; i < nr_batch; i++)
++			pages[*nr + i] = page + i;
++		*nr += nr_batch;
++		ptep += nr_batch - 1;
++		addr += (nr_batch - 1) * PAGE_SIZE;
+ 	} while (ptep++, addr += PAGE_SIZE, addr != end);
+ 
+ 	ret = 1;
 diff --git a/mm/huge_memory.c b/mm/huge_memory.c
 index cfcb24921..617ca36cc 100644
 --- a/mm/huge_memory.c
@@ -9678,10 +10586,43 @@ index cfcb24921..617ca36cc 100644
  	} else {
  		spin_unlock(&ds_queue->split_queue_lock);
 diff --git a/mm/internal.h b/mm/internal.h
-index edbcd44ed..171605cba 100644
+index edbcd44ed..0efe0287b 100644
 --- a/mm/internal.h
 +++ b/mm/internal.h
-@@ -403,7 +403,6 @@ unsigned find_lock_entries(struct address_space *mapping, pgoff_t *start,
+@@ -165,13 +165,22 @@ typedef int __bitwise fpb_t;
+ /* Compare PTEs after pte_clear_soft_dirty(), ignoring the soft-dirty bit. */
+ #define FPB_IGNORE_SOFT_DIRTY		((__force fpb_t)BIT(1))
+ 
++/* Read PTEs with ptep_get_lockless() for lockless callers such as GUP-fast. */
++#define FPB_LOCKLESS			((__force fpb_t)BIT(2))
++
++/* Preserve the writable bit when comparing PTEs. */
++#define FPB_RESPECT_WRITE		((__force fpb_t)BIT(3))
++
+ static inline pte_t __pte_batch_clear_ignored(pte_t pte, fpb_t flags)
+ {
+ 	if (flags & FPB_IGNORE_DIRTY)
+ 		pte = pte_mkclean(pte);
+ 	if (likely(flags & FPB_IGNORE_SOFT_DIRTY))
+ 		pte = pte_clear_soft_dirty(pte);
+-	return pte_wrprotect(pte_mkold(pte));
++	pte = pte_mkold(pte);
++	if (!(flags & FPB_RESPECT_WRITE))
++		pte = pte_wrprotect(pte);
++	return pte;
+ }
+ 
+ /**
+@@ -229,7 +238,7 @@ static inline int folio_pte_batch(struct folio *folio, unsigned long addr,
+ 	ptep = start_ptep + nr;
+ 
+ 	while (nr < max_nr) {
+-		pte = ptep_get(ptep);
++		pte = (flags & FPB_LOCKLESS) ? ptep_get_lockless(ptep) : ptep_get(ptep);
+ 		if (any_writable)
+ 			writable = !!pte_write(pte);
+ 		if (any_young)
+@@ -403,7 +412,6 @@ unsigned find_lock_entries(struct address_space *mapping, pgoff_t *start,
  		pgoff_t end, struct folio_batch *fbatch, pgoff_t *indices);
  unsigned find_get_entries(struct address_space *mapping, pgoff_t *start,
  		pgoff_t end, struct folio_batch *fbatch, pgoff_t *indices);
@@ -9689,7 +10630,15 @@ index edbcd44ed..171605cba 100644
  int truncate_inode_folio(struct address_space *mapping, struct folio *folio);
  bool truncate_inode_partial_folio(struct folio *folio, loff_t start,
  		loff_t end);
-@@ -1155,12 +1154,11 @@ unsigned int reclaim_clean_pages_from_list(struct zone *zone,
+@@ -802,6 +810,7 @@ struct compact_control {
+ 					 * ensure forward progress.
+ 					 */
+ 	bool alloc_contig;		/* alloc_contig_range allocation */
++	unsigned int nr_migrate_file_pages;	/* Number of file pages to migrate */
+ };
+ 
+ /*
+@@ -1155,12 +1164,11 @@ unsigned int reclaim_clean_pages_from_list(struct zone *zone,
  #define ALLOC_OOM		ALLOC_NO_WATERMARKS
  #endif
  
@@ -9706,7 +10655,7 @@ index edbcd44ed..171605cba 100644
  				       */
  #define ALLOC_CPUSET		 0x40 /* check for correct cpuset */
  #define ALLOC_CMA		 0x80 /* allow allocations from CMA areas */
-@@ -1173,7 +1171,10 @@ unsigned int reclaim_clean_pages_from_list(struct zone *zone,
+@@ -1173,7 +1181,10 @@ unsigned int reclaim_clean_pages_from_list(struct zone *zone,
  #define ALLOC_KSWAPD		0x800 /* allow waking of kswapd, __GFP_KSWAPD_RECLAIM set */
  
  /* Flags that allow allocations below the min watermark. */
@@ -9718,7 +10667,7 @@ index edbcd44ed..171605cba 100644
  
  enum ttu_flags;
  struct tlbflush_unmap_batch;
-@@ -1477,6 +1478,12 @@ static inline void shrinker_debugfs_remove(struct dentry *debugfs_entry,
+@@ -1477,6 +1488,12 @@ static inline void shrinker_debugfs_remove(struct dentry *debugfs_entry,
  /* Only track the nodes of mappings with shadow entries */
  void workingset_update_node(struct xa_node *node);
  extern struct list_lru shadow_nodes;
@@ -10038,9 +10987,18 @@ index 4cf940da6..d6d2d9fcc 100644
  			gfp_t gfp)
  {
 diff --git a/mm/memory.c b/mm/memory.c
-index f1e027581..379380cf4 100644
+index f1e027581..f2604286b 100644
 --- a/mm/memory.c
 +++ b/mm/memory.c
+@@ -500,7 +500,7 @@ static inline void add_mm_rss_vec(struct mm_struct *mm, int *rss)
+  *
+  * The calling function must still handle the error.
+  */
+-static void print_bad_pte(struct vm_area_struct *vma, unsigned long addr,
++static __cold noinline void print_bad_pte(struct vm_area_struct *vma, unsigned long addr,
+ 			  pte_t pte, struct page *page)
+ {
+ 	pgd_t *pgd = pgd_offset(vma->vm_mm, addr);
 @@ -1595,6 +1595,113 @@ static inline int zap_present_ptes(struct mmu_gather *tlb,
  	return 1;
  }
@@ -10303,10 +11261,48 @@ index f1e027581..379380cf4 100644
  	if (!folio_trylock(folio))
  		return false;
 diff --git a/mm/migrate.c b/mm/migrate.c
-index 68cce62bd..709458be3 100644
+index 68cce62bd..4fff70e73 100644
 --- a/mm/migrate.c
 +++ b/mm/migrate.c
-@@ -1363,6 +1363,8 @@ static int migrate_folio_move(free_folio_t put_new_folio, unsigned long private,
+@@ -1197,7 +1197,8 @@ static void migrate_folio_done(struct folio *src,
+ static int migrate_folio_unmap(new_folio_t get_new_folio,
+ 		free_folio_t put_new_folio, unsigned long private,
+ 		struct folio *src, struct folio **dstp, enum migrate_mode mode,
+-		enum migrate_reason reason, struct list_head *ret)
++		enum migrate_reason reason, bool single_folio,
++		struct list_head *ret)
+ {
+ 	struct folio *dst;
+ 	int rc = -EAGAIN;
+@@ -1249,8 +1250,14 @@ static int migrate_folio_unmap(new_folio_t get_new_folio,
+ 		 * inserting a page into the page table), but it's not
+ 		 * worth waiting for I/O.
+ 		 */
+-		if (mode == MIGRATE_SYNC_LIGHT && !folio_test_uptodate(src))
+-			goto out;
++		if (mode == MIGRATE_SYNC_LIGHT) {
++			if (!folio_test_uptodate(src))
++				goto out;
++			if (folio_test_writeback(src)) {
++				rc = -EBUSY;
++				goto out;
++			}
++		}
+ 
+ 		folio_lock(src);
+ 	}
+@@ -1330,7 +1337,9 @@ static int migrate_folio_unmap(new_folio_t get_new_folio,
+ 		/* Establish migration ptes */
+ 		VM_BUG_ON_FOLIO(folio_test_anon(src) &&
+ 			       !folio_test_ksm(src) && !anon_vma, src);
+-		try_to_migrate(src, mode == MIGRATE_ASYNC ? TTU_BATCH_FLUSH : 0);
++		try_to_migrate(src, (mode == MIGRATE_ASYNC &&
++				     (!single_folio || folio_mapcount(src) > 1)) ?
++				     TTU_BATCH_FLUSH : 0);
+ 		old_page_state |= PAGE_WAS_MAPPED;
+ 	}
+ 
+@@ -1363,6 +1372,8 @@ static int migrate_folio_move(free_folio_t put_new_folio, unsigned long private,
  	int rc;
  	int old_page_state = 0;
  	struct anon_vma *anon_vma = NULL;
@@ -10315,7 +11311,7 @@ index 68cce62bd..709458be3 100644
  	bool is_lru = !__folio_test_movable(src);
  	struct list_head *prev;
  
-@@ -1370,6 +1372,12 @@ static int migrate_folio_move(free_folio_t put_new_folio, unsigned long private,
+@@ -1370,6 +1381,12 @@ static int migrate_folio_move(free_folio_t put_new_folio, unsigned long private,
  	prev = dst->lru.prev;
  	list_del(&dst->lru);
  
@@ -10328,7 +11324,7 @@ index 68cce62bd..709458be3 100644
  	rc = move_to_new_folio(dst, src, mode);
  	if (rc)
  		goto out;
-@@ -1393,6 +1401,15 @@ static int migrate_folio_move(free_folio_t put_new_folio, unsigned long private,
+@@ -1393,6 +1410,15 @@ static int migrate_folio_move(free_folio_t put_new_folio, unsigned long private,
  	if (old_page_state & PAGE_WAS_MAPPED)
  		remove_migration_ptes(src, dst, 0);
  
@@ -10344,7 +11340,21 @@ index 68cce62bd..709458be3 100644
  out_unlock_both:
  	folio_unlock(dst);
  	set_page_owner_migrate_reason(&dst->page, reason);
-@@ -1749,7 +1766,7 @@ static int migrate_pages_batch(struct list_head *from,
+@@ -1732,11 +1758,12 @@ static int migrate_pages_batch(struct list_head *from,
+ 	LIST_HEAD(unmap_folios);
+ 	LIST_HEAD(dst_folios);
+ 	bool nosplit = (reason == MR_NUMA_MISPLACED);
++	bool single_folio = list_is_singular(from);
+ 	bool migrate_break;
+ 	int nr_left;
+ 
+ 	VM_WARN_ON_ONCE(mode != MIGRATE_ASYNC &&
+-			!list_empty(from) && !list_is_singular(from));
++			!list_empty(from) && !single_folio);
+ 
+ 	for (pass = 0; pass < nr_pass && retry; pass++) {
+ 		retry = 0;
+@@ -1749,7 +1776,7 @@ static int migrate_pages_batch(struct list_head *from,
  			is_thp = is_large && folio_test_pmd_mappable(folio);
  			nr_pages = folio_nr_pages(folio);
  
@@ -10353,6 +11363,120 @@ index 68cce62bd..709458be3 100644
  
  			/*
  			 * The rare folio on the deferred split list should
+@@ -1811,7 +1838,7 @@ static int migrate_pages_batch(struct list_head *from,
+ 
+ 			rc = migrate_folio_unmap(get_new_folio, put_new_folio,
+ 					private, folio, &dst, mode, reason,
+-					ret_folios);
++					single_folio, ret_folios);
+ 			/*
+ 			 * The rules are:
+ 			 *	Success: folio will be freed
+diff --git a/mm/mincore.c b/mm/mincore.c
+index 7f0606cfb..e6d5a10e0 100644
+--- a/mm/mincore.c
++++ b/mm/mincore.c
+@@ -9,6 +9,7 @@
+  * The mincore() system call.
+  */
+ #include <linux/pagemap.h>
++#include <linux/pagevec.h>
+ #include <linux/gfp.h>
+ #include <linux/pagewalk.h>
+ #include <linux/mman.h>
+@@ -21,6 +22,7 @@
+ #include <linux/page_size_compat.h>
+ 
+ #include <linux/uaccess.h>
++#include "internal.h"
+ #include "swap.h"
+ 
+ static int mincore_hugetlb(pte_t *pte, unsigned long hmask, unsigned long addr,
+@@ -89,12 +91,82 @@ static int __mincore_unmapped_range(unsigned long addr, unsigned long end,
+ 	return nr;
+ }
+ 
++/* Only used for page-table holes; single-page PTE lookups stay scalar. */
++static noinline_for_stack unsigned long
++mincore_file_range(struct address_space *mapping, pgoff_t first,
++		   unsigned long nr, unsigned char *vec)
++{
++	struct folio_batch fbatch;
++	pgoff_t indices[PAGEVEC_SIZE];
++	pgoff_t index = first, last = first + nr - 1;
++
++	memset(vec, 0, nr);
++	folio_batch_init(&fbatch);
++	while (index <= last) {
++		pgoff_t batch_start = index;
++		unsigned int i;
++		unsigned long done = nr;
++
++		if (!find_get_entries(mapping, &index, last, &fbatch, indices))
++			break;
++		for (i = 0; i < folio_batch_count(&fbatch); i++) {
++			struct folio *folio = fbatch.folios[i];
++			unsigned long offset = indices[i] - first;
++			unsigned long pages, count;
++			unsigned char present;
++
++			if (xa_is_value(folio)) {
++				if (!shmem_mapping(mapping))
++					continue;
++				vec[offset] = mincore_page(mapping, indices[i]);
++				/* A gap may belong to a multi-index swap entry. */
++				if (i + 1 < folio_batch_count(&fbatch)) {
++					if (indices[i + 1] == indices[i] + 1)
++						continue;
++				} else if (index == indices[i] + 1) {
++					continue;
++				}
++				done = offset + 1;
++				break;
++			}
++			pages = folio_nr_pages(folio);
++			count = min(nr - offset, pages - (indices[i] & (pages - 1)));
++			present = folio_test_uptodate(folio);
++			if (count == 1)
++				vec[offset] = present;
++			else
++				memset(vec + offset, present, count);
++		}
++		folio_batch_remove_exceptionals(&fbatch);
++		folios_put(&fbatch);
++		/* Swap entries can cover multiple indices: retain scalar lookup. */
++		if (done != nr)
++			return done;
++		/* A folio ending at ULONG_MAX wraps the next index to zero. */
++		if (index <= batch_start)
++			break;
++	}
++	return nr;
++}
++
+ static int mincore_unmapped_range(unsigned long addr, unsigned long end,
+ 				   __always_unused int depth,
+ 				   struct mm_walk *walk)
+ {
+-	walk->private += __mincore_unmapped_range(addr, end,
+-						  walk->vma, walk->private);
++	struct vm_area_struct *vma = walk->vma;
++	unsigned long nr = (end - addr) >> PAGE_SHIFT;
++
++	if (vma->vm_file && nr > 1) {
++		unsigned long done;
++
++		done = mincore_file_range(vma->vm_file->f_mapping,
++					  linear_page_index(vma, addr), nr, walk->private);
++		walk->private += done;
++		addr += done << PAGE_SHIFT;
++	}
++	if (addr < end)
++		walk->private += __mincore_unmapped_range(addr, end,
++							  vma, walk->private);
+ 	return 0;
+ }
+ 
 diff --git a/mm/mmap.c b/mm/mmap.c
 index 04196a8c6..542b8f148 100644
 --- a/mm/mmap.c
@@ -10710,6 +11834,271 @@ index 7f0beef33..11d5bb505 100644
  	is_atomic = !gfpflags_allow_blocking(gfp);
  	do_warn = !(gfp & __GFP_NOWARN);
  
+diff --git a/mm/readahead.c b/mm/readahead.c
+index 2d01241c8..ed7ab2d30 100644
+--- a/mm/readahead.c
++++ b/mm/readahead.c
+@@ -235,25 +235,78 @@ static struct folio *ractl_alloc_folio(struct readahead_control *ractl,
+  * Context: File is referenced by caller.  Mutexes may be held by caller.
+  * May sleep, but will not reenter filesystem to reclaim memory.
+  */
++static inline int ra_alloc_folio(struct readahead_control *ractl, pgoff_t index,
++		pgoff_t mark, unsigned int order, gfp_t gfp)
++{
++	int err;
++	struct folio *folio = ractl_alloc_folio(ractl, gfp, order);
++
++	if (!folio)
++		return -ENOMEM;
++	mark = round_down(mark, 1UL << order);
++	if (index == mark)
++		folio_set_readahead(folio);
++	trace_android_vh_readahead_add_folio(folio, ractl->mapping);
++	err = filemap_add_folio(ractl->mapping, folio, index, gfp);
++	if (err) {
++		folio_put(folio);
++		return err;
++	}
++
++	ractl->_nr_pages += 1UL << order;
++	ractl->_workingset |= folio_test_workingset(folio);
++#ifdef CONFIG_ANDROID_VENDOR_OEM_DATA
++	trace_android_vh_page_cache_ra_unbounded(ractl->mapping, folio,
++			&ractl->android_oem_data1);
++#endif
++	return 0;
++}
++
++static unsigned long ra_absent_pages(struct address_space *mapping,
++				     pgoff_t index, unsigned long max,
++				     struct folio **present)
++{
++	XA_STATE(xas, &mapping->i_pages, index);
++	unsigned long absent = max;
++	void *entry;
++
++	*present = NULL;
++	rcu_read_lock();
++	xas_for_each(&xas, entry, index + max - 1) {
++		if (xas_retry(&xas, entry))
++			continue;
++		if (!xa_is_value(entry)) {
++			absent = xas.xa_index - index;
++			if (!absent)
++				*present = entry;
++			break;
++		}
++	}
++	rcu_read_unlock();
++	return absent;
++}
++
++static unsigned int ra_unbounded_order(pgoff_t index, unsigned long absent,
++				       unsigned int min_order,
++				       unsigned int max_order)
++{
++	unsigned int order = min_t(unsigned int, max_order, ilog2(absent));
++
++	if (index)
++		order = min_t(unsigned int, order, __ffs(index));
++	return max(order, min_order);
++}
++
+ void page_cache_ra_unbounded(struct readahead_control *ractl,
+ 		unsigned long nr_to_read, unsigned long lookahead_size)
+ {
+ 	struct address_space *mapping = ractl->mapping;
+-	unsigned long ra_folio_index, index = readahead_index(ractl);
++	unsigned long index = readahead_index(ractl);
+ 	gfp_t gfp_mask = readahead_gfp_mask(mapping);
+-	unsigned long mark, i = 0;
++	unsigned long mark = ULONG_MAX, i = 0;
+ 	unsigned int min_nrpages = mapping_min_folio_nrpages(mapping);
+-
+-	/*
+-	 * Partway through the readahead operation, we will have added
+-	 * locked pages to the page cache, but will not yet have submitted
+-	 * them for I/O.  Adding another page may need to allocate memory,
+-	 * which can trigger memory reclaim.  Telling the VM we're in
+-	 * the middle of a filesystem operation will cause it to not
+-	 * touch file-backed pages, preventing a deadlock.  Most (all?)
+-	 * filesystems already specify __GFP_NOFS in their mapping's
+-	 * gfp_mask, but let's be explicit here.
+-	 */
++	unsigned int min_order = mapping_min_folio_order(mapping);
++	unsigned int max_order = mapping_max_folio_order(mapping);
+ 	unsigned int nofs = memalloc_nofs_save();
+ 
+ 	trace_page_cache_ra_unbounded(mapping->host, index, nr_to_read,
+@@ -261,34 +314,20 @@ void page_cache_ra_unbounded(struct readahead_control *ractl,
+ 	filemap_invalidate_lock_shared(mapping);
+ 	index = mapping_align_index(mapping, index);
+ 
+-	/*
+-	 * As iterator `i` is aligned to min_nrpages, round_up the
+-	 * difference between nr_to_read and lookahead_size to mark the
+-	 * index that only has lookahead or "async_region" to set the
+-	 * readahead flag.
+-	 */
+-	ra_folio_index = round_up(readahead_index(ractl) + nr_to_read - lookahead_size,
+-				  min_nrpages);
+-	mark = ra_folio_index - index;
++	if (lookahead_size <= nr_to_read)
++		mark = round_up(readahead_index(ractl) + nr_to_read -
++				lookahead_size, min_nrpages);
+ 	nr_to_read += readahead_index(ractl) - index;
+ 	ractl->_index = index;
+ 
+-	/*
+-	 * Preallocate as many pages as we will need.
+-	 */
+ 	while (i < nr_to_read) {
+-		struct folio *folio = xa_load(&mapping->i_pages, index + i);
++		struct folio *folio;
++		unsigned long absent = ra_absent_pages(mapping, index + i,
++						       nr_to_read - i, &folio);
++		unsigned int order;
+ 		int ret;
+ 
+-		if (folio && !xa_is_value(folio)) {
+-			/*
+-			 * Page already present?  Kick off the current batch
+-			 * of contiguous pages before continuing with the
+-			 * next batch.  This page may be the one we would
+-			 * have intended to mark as Readahead, but we don't
+-			 * have a stable reference to this page, and it's
+-			 * not worth getting one just for that.
+-			 */
++		if (!absent) {
+ 			read_pages(ractl);
+ 			ractl->_index += min_nrpages;
+ 			i = ractl->_index + ractl->_nr_pages - index;
+@@ -299,40 +338,25 @@ void page_cache_ra_unbounded(struct readahead_control *ractl,
+ 			continue;
+ 		}
+ 
+-		trace_android_vh_io_statistics(mapping, index + i, 1, true, false);
+-		folio = ractl_alloc_folio(ractl, gfp_mask,
+-					mapping_min_folio_order(mapping));
+-		if (!folio)
++		order = ra_unbounded_order(index + i, absent, min_order,
++					   max_order);
++		trace_android_vh_io_statistics(mapping, index + i, 1UL << order, true, false);
++		ret = ra_alloc_folio(ractl, index + i, mark, order,
++				     order > min_order ?
++				     gfp_mask & ~__GFP_RECLAIM : gfp_mask);
++		if (ret == -ENOMEM && order > min_order) {
++			max_order = min_order;
++			order = min_order;
++			ret = ra_alloc_folio(ractl, index + i, mark, order,
++					     gfp_mask);
++		}
++		if (ret == -ENOMEM)
+ 			break;
+-
+-		trace_android_vh_readahead_add_folio(folio, mapping);
+-
+-		ret = filemap_add_folio(mapping, folio, index + i, gfp_mask);
+-		if (ret < 0) {
+-			folio_put(folio);
+-			if (ret == -ENOMEM)
+-				break;
+-			read_pages(ractl);
+-			ractl->_index += min_nrpages;
+-			i = ractl->_index + ractl->_nr_pages - index;
++		if (ret == -EEXIST)
+ 			continue;
+-		}
+-		if (i == mark)
+-			folio_set_readahead(folio);
+-		ractl->_workingset |= folio_test_workingset(folio);
+-		ractl->_nr_pages += min_nrpages;
+-		i += min_nrpages;
+-#ifdef CONFIG_ANDROID_VENDOR_OEM_DATA
+-		trace_android_vh_page_cache_ra_unbounded(mapping, folio,
+-				&ractl->android_oem_data1);
+-#endif
++		i += 1UL << order;
+ 	}
+ 
+-	/*
+-	 * Now start the IO.  We ignore I/O errors - if the folio is not
+-	 * uptodate then the caller will launch read_folio again, and
+-	 * will then handle the error.
+-	 */
+ 	read_pages(ractl);
+ 	filemap_invalidate_unlock_shared(mapping);
+ 	memalloc_nofs_restore(nofs);
+@@ -476,28 +500,6 @@ static unsigned long get_next_ra_size(struct file_ra_state *ra,
+  * it approaches max_readhead.
+  */
+ 
+-static inline int ra_alloc_folio(struct readahead_control *ractl, pgoff_t index,
+-		pgoff_t mark, unsigned int order, gfp_t gfp)
+-{
+-	int err;
+-	struct folio *folio = ractl_alloc_folio(ractl, gfp, order);
+-
+-	if (!folio)
+-		return -ENOMEM;
+-	mark = round_down(mark, 1UL << order);
+-	if (index == mark)
+-		folio_set_readahead(folio);
+-	trace_android_vh_readahead_add_folio(folio, ractl->mapping);
+-	err = filemap_add_folio(ractl->mapping, folio, index, gfp);
+-	if (err) {
+-		folio_put(folio);
+-		return err;
+-	}
+-
+-	ractl->_nr_pages += 1UL << order;
+-	ractl->_workingset |= folio_test_workingset(folio);
+-	return 0;
+-}
+ 
+ void page_cache_ra_order(struct readahead_control *ractl,
+ 		struct file_ra_state *ra)
+diff --git a/mm/rmap.c b/mm/rmap.c
+index 5560ae231..2032e88e0 100644
+--- a/mm/rmap.c
++++ b/mm/rmap.c
+@@ -984,6 +984,7 @@ static int page_vma_mkclean_one(struct page_vma_mapped_walk *pvmw)
+ 	struct vm_area_struct *vma = pvmw->vma;
+ 	struct mmu_notifier_range range;
+ 	unsigned long address = pvmw->address;
++	unsigned long flush_start = ULONG_MAX, flush_end = 0;
+ 
+ 	/*
+ 	 * We have to assume the worse case ie pmd for invalidation. Note that
+@@ -1005,10 +1006,11 @@ static int page_vma_mkclean_one(struct page_vma_mapped_walk *pvmw)
+ 				continue;
+ 
+ 			flush_cache_page(vma, address, pte_pfn(entry));
+-			entry = ptep_clear_flush(vma, address, pte);
+-			entry = pte_wrprotect(entry);
+-			entry = pte_mkclean(entry);
+-			set_pte_at(vma->vm_mm, address, pte, entry);
++			entry = ptep_modify_prot_start(vma, address, pte);
++			ptep_modify_prot_commit(vma, address, pte, entry,
++						pte_mkclean(pte_wrprotect(entry)));
++			flush_start = min(flush_start, address);
++			flush_end = max(flush_end, address + PAGE_SIZE);
+ 			ret = 1;
+ 		} else {
+ #ifdef CONFIG_TRANSPARENT_HUGEPAGE
+@@ -1035,6 +1037,12 @@ static int page_vma_mkclean_one(struct page_vma_mapped_walk *pvmw)
+ 			cleaned++;
+ 	}
+ 
++	/*
++	 * Flush the write-protected PTEs once rather than one by one, before
++	 * the caller writes the folio back, as change_protection() does.
++	 */
++	if (flush_end)
++		flush_tlb_range(vma, flush_start, flush_end);
+ 	mmu_notifier_invalidate_range_end(&range);
+ 
+ 	return cleaned;
 diff --git a/mm/shmem.c b/mm/shmem.c
 index 956f7ba33..e87bc6714 100644
 --- a/mm/shmem.c
@@ -11214,7 +12603,7 @@ index 95bf14f39..e6d0b8cc2 100644
  
  	kasan_release_vmalloc(start, end, start, end, KASAN_VMALLOC_TLB_FLUSH);
 diff --git a/mm/vmscan.c b/mm/vmscan.c
-index 33275e025..b91b233ec 100644
+index 33275e025..4820b4ccf 100644
 --- a/mm/vmscan.c
 +++ b/mm/vmscan.c
 @@ -206,8 +206,19 @@ struct scan_control {
@@ -11390,9 +12779,17 @@ index 33275e025..b91b233ec 100644
  }
  
  void lru_gen_add_mm(struct mm_struct *mm)
-@@ -3222,7 +3269,7 @@ static bool iterate_mm_list(struct lru_gen_mm_walk *walk, struct mm_struct **ite
+@@ -3216,13 +3263,13 @@ static bool iterate_mm_list(struct lru_gen_mm_walk *walk, struct mm_struct **ite
+ 	if (*iter || last)
+ 		reset_mm_stats(walk, last);
+ 
+-	spin_unlock(&mm_list->lock);
+-
+ 	if (mm && first)
  		reset_bloom_filter(mm_state, walk->seq + 1);
  
++	spin_unlock(&mm_list->lock);
++
  	if (*iter)
 -		mmput_async(*iter);
 +		mmdrop(*iter);
@@ -11675,7 +13072,7 @@ index 33275e025..b91b233ec 100644
  
  	arch_leave_lazy_mmu_mode();
  	mem_cgroup_unlock_pages();
-@@ -4561,8 +4675,6 @@ void lru_gen_soft_reclaim(struct mem_cgroup *memcg, int nid)
+@@ -4561,28 +4675,19 @@ void lru_gen_soft_reclaim(struct mem_cgroup *memcg, int nid)
  static bool sort_folio(struct lruvec *lruvec, struct folio *folio, struct scan_control *sc,
  		       int tier_idx)
  {
@@ -11684,7 +13081,13 @@ index 33275e025..b91b233ec 100644
  	int gen = folio_lru_gen(folio);
  	int type = folio_is_file_lru(folio);
  	int zone = folio_zonenum(folio);
-@@ -4574,15 +4686,9 @@ static bool sort_folio(struct lruvec *lruvec, struct folio *folio, struct scan_c
+ 	int delta = folio_nr_pages(folio);
+-	int refs = folio_lru_refs(folio);
+-	bool workingset = folio_test_workingset(folio);
+-	int tier = lru_tier_from_refs(refs, workingset);
++	int refs, tier;
++	bool workingset;
+ 	struct lru_gen_folio *lrugen = &lruvec->lrugen;
  
  	VM_WARN_ON_ONCE_FOLIO(gen >= MAX_NR_GENS, folio);
  
@@ -11703,7 +13106,19 @@ index 33275e025..b91b233ec 100644
  
  	/* promoted */
  	if (gen != lru_gen_from_seq(lrugen->min_seq[type])) {
-@@ -4612,21 +4718,6 @@ static bool sort_folio(struct lruvec *lruvec, struct folio *folio, struct scan_c
+@@ -4590,6 +4695,11 @@ static bool sort_folio(struct lruvec *lruvec, struct folio *folio, struct scan_c
+ 		return true;
+ 	}
+ 
++	/* Already-promoted folios do not need the tier decision. */
++	refs = folio_lru_refs(folio);
++	workingset = folio_test_workingset(folio);
++	tier = lru_tier_from_refs(refs, workingset);
++
+ 	/* protected */
+ 	if (tier > tier_idx || refs + workingset == BIT(LRU_REFS_WIDTH) + 1) {
+ 		gen = folio_inc_gen(lruvec, folio, false);
+@@ -4612,21 +4722,6 @@ static bool sort_folio(struct lruvec *lruvec, struct folio *folio, struct scan_c
  		return true;
  	}
  
@@ -11725,7 +13140,7 @@ index 33275e025..b91b233ec 100644
  	return false;
  }
  
-@@ -4636,7 +4727,7 @@ bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct scan_contr
+@@ -4636,7 +4731,7 @@ bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct scan_contr
  
  	/* swap constrained */
  	if (!(sc->gfp_mask & __GFP_IO) &&
@@ -11734,7 +13149,7 @@ index 33275e025..b91b233ec 100644
  	     (folio_test_anon(folio) && !folio_test_swapcache(folio))))
  		return false;
  
-@@ -4654,9 +4745,6 @@ bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct scan_contr
+@@ -4654,9 +4749,6 @@ bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct scan_contr
  	if (!folio_test_referenced(folio))
  		set_mask_bits(&folio->flags, LRU_REFS_MASK, 0);
  
@@ -11744,7 +13159,7 @@ index 33275e025..b91b233ec 100644
  	success = lru_gen_del_folio(lruvec, folio, true);
  	VM_WARN_ON_ONCE_FOLIO(!success, folio);
  
-@@ -4665,7 +4753,8 @@ bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct scan_contr
+@@ -4665,7 +4757,8 @@ bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct scan_contr
  EXPORT_SYMBOL_GPL(isolate_folio);
  
  static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
@@ -11754,7 +13169,7 @@ index 33275e025..b91b233ec 100644
  {
  	int i;
  	int gen;
-@@ -4677,11 +4766,15 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
+@@ -4677,11 +4770,15 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
  	int remaining = MAX_LRU_BATCH;
  	struct lru_gen_folio *lrugen = &lruvec->lrugen;
  	struct mem_cgroup *memcg = lruvec_memcg(lruvec);
@@ -11771,7 +13186,7 @@ index 33275e025..b91b233ec 100644
  
  	gen = lru_gen_from_seq(lrugen->min_seq[type]);
  
-@@ -4712,8 +4805,10 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
+@@ -4712,8 +4809,10 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
  				skipped_zone += delta;
  			}
  
@@ -11783,7 +13198,7 @@ index 33275e025..b91b233ec 100644
  		}
  
  		if (skipped_zone) {
-@@ -4722,8 +4817,10 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
+@@ -4722,8 +4821,10 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
  			skipped += skipped_zone;
  		}
  
@@ -11795,7 +13210,7 @@ index 33275e025..b91b233ec 100644
  	}
  
  	item = PGSCAN_KSWAPD + reclaimer_offset();
-@@ -4739,11 +4836,16 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
+@@ -4739,11 +4840,16 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
  				type ? LRU_INACTIVE_FILE : LRU_INACTIVE_ANON);
  	if (type == LRU_GEN_FILE)
  		sc->nr.file_taken += isolated;
@@ -11815,7 +13230,7 @@ index 33275e025..b91b233ec 100644
  }
  
  static int get_tier_idx(struct lruvec *lruvec, int type)
-@@ -4768,19 +4870,43 @@ static int get_tier_idx(struct lruvec *lruvec, int type)
+@@ -4768,19 +4874,43 @@ static int get_tier_idx(struct lruvec *lruvec, int type)
  
  static int get_type_to_scan(struct lruvec *lruvec, int swappiness)
  {
@@ -11862,7 +13277,7 @@ index 33275e025..b91b233ec 100644
  
  	return positive_ctrl_err(&sp, &pv);
  }
-@@ -4794,12 +4920,19 @@ static int isolate_folios(struct lruvec *lruvec, struct scan_control *sc, int sw
+@@ -4794,12 +4924,19 @@ static int isolate_folios(struct lruvec *lruvec, struct scan_control *sc, int sw
  	for_each_evictable_type(i, swappiness) {
  		int scanned;
  		int tier = get_tier_idx(lruvec, type);
@@ -11884,7 +13299,7 @@ index 33275e025..b91b233ec 100644
  
  		type = !type;
  	}
-@@ -4807,6 +4940,22 @@ static int isolate_folios(struct lruvec *lruvec, struct scan_control *sc, int sw
+@@ -4807,6 +4944,22 @@ static int isolate_folios(struct lruvec *lruvec, struct scan_control *sc, int sw
  	return 0;
  }
  
@@ -11907,7 +13322,7 @@ index 33275e025..b91b233ec 100644
  static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swappiness)
  {
  	int type;
-@@ -4820,6 +4969,7 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
+@@ -4820,6 +4973,7 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
  	struct reclaim_stat stat;
  	struct lru_gen_mm_walk *walk;
  	bool skip_retry = false;
@@ -11915,7 +13330,7 @@ index 33275e025..b91b233ec 100644
  	struct lru_gen_folio *lrugen = &lruvec->lrugen;
  	struct mem_cgroup *memcg = lruvec_memcg(lruvec);
  	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
-@@ -4838,8 +4988,11 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
+@@ -4838,8 +4992,11 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
  	if (list_empty(&list))
  		return scanned;
  retry:
@@ -11928,7 +13343,7 @@ index 33275e025..b91b233ec 100644
  	sc->nr_reclaimed += reclaimed;
  	trace_mm_vmscan_lru_shrink_inactive(pgdat->node_id,
  			scanned, reclaimed, &stat, sc->priority,
-@@ -4853,11 +5006,9 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
+@@ -4853,11 +5010,9 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
  		if (bypass)
  			continue;
  
@@ -11942,7 +13357,7 @@ index 33275e025..b91b233ec 100644
  
  		/* retry folios that may have missed folio_rotate_reclaimable() */
  		if (!skip_retry && !folio_test_active(folio) && !folio_mapped(folio) &&
-@@ -4873,7 +5024,7 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
+@@ -4873,7 +5028,7 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
  
  	spin_lock_irq(&lruvec->lru_lock);
  
@@ -11951,7 +13366,7 @@ index 33275e025..b91b233ec 100644
  
  	walk = current->reclaim_state->mm_walk;
  	if (walk && walk->batched) {
-@@ -4902,33 +5053,92 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
+@@ -4902,33 +5057,92 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
  	return scanned;
  }
  
@@ -12055,7 +13470,7 @@ index 33275e025..b91b233ec 100644
  }
  
  /*
-@@ -4948,15 +5158,16 @@ static long get_nr_to_scan(struct lruvec *lruvec, struct scan_control *sc, int s
+@@ -4948,15 +5162,16 @@ static long get_nr_to_scan(struct lruvec *lruvec, struct scan_control *sc, int s
  	if (mem_cgroup_below_min(sc->target_mem_cgroup, memcg))
  		return -1;
  
@@ -12079,7 +13494,17 @@ index 33275e025..b91b233ec 100644
  
  	trace_android_vh_mglru_aging_bypass(lruvec, max_seq,
  		swappiness, &bypass, &young);
-@@ -5035,13 +5246,6 @@ static bool try_to_shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
+@@ -4979,9 +5194,6 @@ static bool should_abort_scan(struct lruvec *lruvec, struct scan_control *sc)
+ 	trace_android_vh_mglru_should_abort_scan_ex(&sc->android_vendor_data1,
+ 						    &bypass);
+ #endif
+-	/* don't abort memcg reclaim to ensure fairness */
+-	if (!root_reclaim(sc) && !bypass)
+-		return false;
+ 
+ 	if (unlikely(sc->proactive && signal_pending(current)))
+ 		return true;
+@@ -5035,13 +5247,6 @@ static bool try_to_shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
  		cond_resched();
  	}
  
@@ -12093,7 +13518,7 @@ index 33275e025..b91b233ec 100644
  	/* whether this lruvec should be rotated */
  	return nr_to_scan < 0;
  }
-@@ -5054,7 +5258,13 @@ static int shrink_one(struct lruvec *lruvec, struct scan_control *sc)
+@@ -5054,7 +5259,13 @@ static int shrink_one(struct lruvec *lruvec, struct scan_control *sc)
  	struct mem_cgroup *memcg = lruvec_memcg(lruvec);
  	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
  
@@ -12108,7 +13533,7 @@ index 33275e025..b91b233ec 100644
  	if (mem_cgroup_below_min(NULL, memcg))
  		return MEMCG_LRU_YOUNG;
  
-@@ -5079,7 +5289,7 @@ static int shrink_one(struct lruvec *lruvec, struct scan_control *sc)
+@@ -5079,7 +5290,7 @@ static int shrink_one(struct lruvec *lruvec, struct scan_control *sc)
  	if (success && mem_cgroup_online(memcg))
  		return MEMCG_LRU_YOUNG;
  
@@ -12117,7 +13542,7 @@ index 33275e025..b91b233ec 100644
  		return 0;
  
  	/* one retry if offlined or too small */
-@@ -5209,11 +5419,14 @@ static void lru_gen_shrink_node(struct pglist_data *pgdat, struct scan_control *
+@@ -5209,11 +5420,14 @@ static void lru_gen_shrink_node(struct pglist_data *pgdat, struct scan_control *
  	if (current_is_kswapd())
  		sc->nr_reclaimed = 0;
  
@@ -12137,7 +13562,25 @@ index 33275e025..b91b233ec 100644
  	if (current_is_kswapd())
  		sc->nr_reclaimed += reclaimed;
  
-@@ -5965,7 +6178,7 @@ static void shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
+@@ -5255,7 +5469,7 @@ static bool __maybe_unused state_is_valid(struct lruvec *lruvec)
+ static bool fill_evictable(struct lruvec *lruvec)
+ {
+ 	enum lru_list lru;
+-	int remaining = MAX_LRU_BATCH;
++	int remaining = MIN_LRU_BATCH;
+ 
+ 	for_each_evictable_lru(lru) {
+ 		int type = is_file_lru(lru);
+@@ -5286,7 +5500,7 @@ static bool fill_evictable(struct lruvec *lruvec)
+ static bool drain_evictable(struct lruvec *lruvec)
+ {
+ 	int gen, type, zone;
+-	int remaining = MAX_LRU_BATCH;
++	int remaining = MIN_LRU_BATCH;
+ 
+ 	for_each_gen_type_zone(gen, type, zone) {
+ 		struct list_head *head = &lruvec->lrugen.folios[gen][type][zone];
+@@ -5965,7 +6179,7 @@ static void shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
  			}
  		}
  
@@ -12146,6 +13589,301 @@ index 33275e025..b91b233ec 100644
  
  		if (nr_reclaimed < nr_to_reclaim || proportional_reclaim)
  			continue;
+diff --git a/mm/workingset.c b/mm/workingset.c
+index 261357911..3c448bab6 100644
+--- a/mm/workingset.c
++++ b/mm/workingset.c
+@@ -684,7 +684,16 @@ static unsigned long count_shadow_nodes(struct shrinker *shrinker,
+ 	 * PAGE_SIZE / xa_nodes / node_entries * 8 / PAGE_SIZE
+ 	 */
+ #ifdef CONFIG_MEMCG
+-	if (sc->memcg) {
++	/*
++	 * Without kmem accounting the shadow_nodes list_lru is not
++	 * memcg-aware. So the count above covers the whole NUMA node, and the
++	 * shrinker only runs for the root memcg, whose local pages can be a
++	 * small fraction of the node's when most tasks run in child memcgs.
++	 * Compare the shadow node count against the memcg page count only when
++	 * the shadow_nodes list_lru is memcg-aware. Otherwise use the NUMA node
++	 * page count as is done without memcg.
++	 */
++	if (sc->memcg && shadow_nodes.memcg_aware) {
+ 		struct lruvec *lruvec;
+ 		int i;
+ 
+diff --git a/mm/zsmalloc.c b/mm/zsmalloc.c
+index 574fe746a..c67efdd46 100644
+--- a/mm/zsmalloc.c
++++ b/mm/zsmalloc.c
+@@ -63,6 +63,8 @@
+ #include <linux/migrate.h>
+ #include <linux/wait.h>
+ #include <linux/pagemap.h>
++#include <linux/pagevec.h>
++#include <linux/llist.h>
+ #include <linux/fs.h>
+ #include <linux/local_lock.h>
+ #include <trace/hooks/mm.h>
+@@ -219,6 +221,21 @@ struct link_free {
+ 	};
+ };
+ 
++#define ZS_DEFER_BATCH	64
++
++struct zs_defer_batch {
++	struct llist_node node;
++	unsigned int count;
++	unsigned long handles[ZS_DEFER_BATCH];
++};
++
++struct zs_defer_percpu {
++	struct zs_defer_batch *active;
++	struct llist_head pending;
++	struct work_struct drain_work;
++	struct zs_pool *pool;
++};
++
+ struct zs_pool {
+ 	const char *name;
+ 
+@@ -242,6 +259,7 @@ struct zs_pool {
+ 	/* protect page/zspage migration */
+ 	rwlock_t migrate_lock;
+ 	atomic_t compaction_in_progress;
++	struct zs_defer_percpu __percpu *defer;
+ };
+ 
+ struct zspage {
+@@ -838,26 +856,57 @@ static int trylock_zspage(struct zspage *zspage)
+ 	return 0;
+ }
+ 
++static noinline void free_page_chain(struct page *page)
++{
++	struct zone *zone = page_zone(page);
++	struct folio_batch fbatch;
++	int nr = 0;
++
++	static_assert(ZS_MAX_PAGES_PER_ZSPAGE <= PAGEVEC_SIZE);
++
++	folio_batch_init(&fbatch);
++	do {
++		struct page *next = get_next_page(page);
++
++		VM_BUG_ON_PAGE(!PageLocked(page), page);
++		reset_page(page);
++		unlock_page(page);
++
++		if (unlikely(page_zone(page) != zone)) {
++			mod_zone_page_state(zone, NR_ZSPAGES, -nr);
++			zone = page_zone(page);
++			nr = 0;
++		}
++		nr++;
++
++		folio_batch_add(&fbatch, page_folio(page));
++		page = next;
++	} while (page != NULL);
++
++	mod_zone_page_state(zone, NR_ZSPAGES, -nr);
++	folios_put(&fbatch);
++}
++
+ static void __free_zspage(struct zs_pool *pool, struct size_class *class,
+ 				struct zspage *zspage)
+ {
+-	struct page *page, *next;
++	struct page *page;
+ 
+ 	assert_spin_locked(&class->lock);
+ 
+ 	VM_BUG_ON(get_zspage_inuse(zspage));
+ 	VM_BUG_ON(zspage->fullness != ZS_INUSE_RATIO_0);
+ 
+-	next = page = get_first_page(zspage);
+-	do {
++	page = get_first_page(zspage);
++	if (likely(!get_next_page(page))) {
+ 		VM_BUG_ON_PAGE(!PageLocked(page), page);
+-		next = get_next_page(page);
+ 		reset_page(page);
+ 		unlock_page(page);
+ 		dec_zone_page_state(page, NR_ZSPAGES);
+ 		put_page(page);
+-		page = next;
+-	} while (page != NULL);
++	} else {
++		free_page_chain(page);
++	}
+ 
+ 	cache_free_zspage(pool, zspage);
+ 
+@@ -1437,7 +1486,7 @@ static void obj_free(int class_size, unsigned long obj)
+ 	mod_zspage_inuse(zspage, -1);
+ }
+ 
+-void zs_free(struct zs_pool *pool, unsigned long handle)
++static void __zs_free_one(struct zs_pool *pool, unsigned long handle)
+ {
+ 	struct zspage *zspage;
+ 	struct page *f_page;
+@@ -1445,9 +1494,6 @@ void zs_free(struct zs_pool *pool, unsigned long handle)
+ 	struct size_class *class;
+ 	int fullness;
+ 
+-	if (IS_ERR_OR_NULL((void *)handle))
+-		return;
+-
+ 	/*
+ 	 * The pool->migrate_lock protects the race with zpage's migration
+ 	 * so it's safe to get the page from handle.
+@@ -1470,6 +1516,78 @@ void zs_free(struct zs_pool *pool, unsigned long handle)
+ 	spin_unlock(&class->lock);
+ 	cache_free_handle(pool, handle);
+ }
++
++static void zs_defer_drain(struct zs_defer_percpu *defer)
++{
++	struct zs_pool *pool = defer->pool;
++	struct zs_defer_batch *batch, *n;
++	struct llist_node *first;
++
++	first = llist_del_all(&defer->pending);
++	llist_for_each_entry_safe(batch, n, first, node) {
++		unsigned int i;
++
++		for (i = 0; i < batch->count; i++)
++			__zs_free_one(pool, batch->handles[i]);
++		kfree(batch);
++		cond_resched();
++	}
++}
++
++static void zs_defer_drain_work(struct work_struct *work)
++{
++	zs_defer_drain(container_of(work, struct zs_defer_percpu, drain_work));
++}
++
++static bool zs_defer_push(struct zs_pool *pool, unsigned long handle)
++{
++	struct zs_defer_batch *new_batch = NULL, *batch;
++	struct zs_defer_percpu *defer;
++	bool queue = false;
++
++	if (!pool->defer)
++		return false;
++
++	defer = get_cpu_ptr(pool->defer);
++	if (!defer->active) {
++		put_cpu_ptr(pool->defer);
++		new_batch = kmalloc(sizeof(*new_batch), GFP_NOWAIT | __GFP_NOWARN);
++		if (!new_batch)
++			return false;
++		new_batch->count = 0;
++
++		defer = get_cpu_ptr(pool->defer);
++		if (!defer->active) {
++			defer->active = new_batch;
++			new_batch = NULL;
++		}
++	}
++
++	batch = defer->active;
++	batch->handles[batch->count++] = handle;
++	if (batch->count == ZS_DEFER_BATCH) {
++		llist_add(&batch->node, &defer->pending);
++		defer->active = NULL;
++		queue = true;
++	}
++	put_cpu_ptr(pool->defer);
++
++	if (unlikely(new_batch))
++		kfree(new_batch);
++
++	if (queue)
++		schedule_work(&defer->drain_work);
++	return true;
++}
++
++void zs_free(struct zs_pool *pool, unsigned long handle)
++{
++	if (IS_ERR_OR_NULL((void *)handle))
++		return;
++
++	if (!zs_defer_push(pool, handle))
++		__zs_free_one(pool, handle);
++}
+ EXPORT_SYMBOL_GPL(zs_free);
+ 
+ static void zs_object_copy(struct size_class *class, unsigned long dst,
+@@ -2130,6 +2248,48 @@ static int calculate_zspage_chain_size(int class_size)
+  * On success, a pointer to the newly created pool is returned,
+  * otherwise NULL.
+  */
++static void zs_defer_destroy(struct zs_pool *pool)
++{
++	struct zs_defer_percpu __percpu *defer_pcp = pool->defer;
++	int cpu;
++
++	if (!defer_pcp)
++		return;
++
++	pool->defer = NULL;
++	for_each_possible_cpu(cpu) {
++		struct zs_defer_percpu *defer = per_cpu_ptr(defer_pcp, cpu);
++
++		cancel_work_sync(&defer->drain_work);
++		if (defer->active) {
++			llist_add(&defer->active->node, &defer->pending);
++			defer->active = NULL;
++		}
++		zs_defer_drain(defer);
++	}
++	free_percpu(defer_pcp);
++}
++
++static int zs_defer_init(struct zs_pool *pool)
++{
++	int cpu;
++
++	pool->defer = alloc_percpu(struct zs_defer_percpu);
++	if (!pool->defer)
++		return -ENOMEM;
++
++	for_each_possible_cpu(cpu) {
++		struct zs_defer_percpu *defer = per_cpu_ptr(pool->defer, cpu);
++
++		defer->active = NULL;
++		init_llist_head(&defer->pending);
++		defer->pool = pool;
++		INIT_WORK(&defer->drain_work, zs_defer_drain_work);
++	}
++
++	return 0;
++}
++
+ struct zs_pool *zs_create_pool(const char *name)
+ {
+ 	int i;
+@@ -2144,6 +2304,10 @@ struct zs_pool *zs_create_pool(const char *name)
+ 	rwlock_init(&pool->migrate_lock);
+ 	atomic_set(&pool->compaction_in_progress, 0);
+ 
++	if (zs_defer_init(pool))
++		pr_info("deferred free unavailable for <%s>, freeing synchronously\n",
++			name);
++
+ 	pool->name = kstrdup(name, GFP_KERNEL);
+ 	if (!pool->name)
+ 		goto err;
+@@ -2249,6 +2413,7 @@ void zs_destroy_pool(struct zs_pool *pool)
+ 	int i;
+ 
+ 	zs_unregister_shrinker(pool);
++	zs_defer_destroy(pool);
+ 	zs_flush_migration(pool);
+ 	zs_pool_stat_destroy(pool);
+ 
 diff --git a/net/bridge/netfilter/nf_conntrack_bridge.c b/net/bridge/netfilter/nf_conntrack_bridge.c
 index 6482de4d8..10127b758 100644
 --- a/net/bridge/netfilter/nf_conntrack_bridge.c

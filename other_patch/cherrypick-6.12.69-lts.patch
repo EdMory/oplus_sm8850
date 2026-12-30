@@ -16,6 +16,8 @@ Link: https://lore.kernel.org/all/20260608143242.2869392-1-usama.arif@linux.dev/
 Link: https://lore.kernel.org/all/20260701235955.36126-2-baohua@kernel.org/
 Link: https://lkml.iu.edu/hypermail/linux/kernel/2608.1/08031.html
 Link: https://lkml.iu.edu/hypermail/linux/kernel/2611.2/03822.html
+Link: https://lkml.iu.edu/hypermail/linux/kernel/2608.1/08031.html
+Link: https://lkml.iu.edu/hypermail/linux/kernel/2611.2/03822.html
 ---
 Target: cctv18/android_gki_kernel_common, android16-6.12-2026-03 (6.12.69)
 Base: 58ee67741556c83c523f48518284c4a6b1ef31d6
@@ -445,6 +447,25 @@ Source commits in ACK history (some adapted or folded into later fixes):
   79091d89c463  UPSTREAM: watchdog: qcom: do not modify the platform resource in probe
   0e71899ed9f3  ext4: fix shrinker scan budget accounting in ext4_es_scan()
   7333307b26db  ext4: avoid buffer/folio lock inversion in __ext4_get_inode_loc()
+
+Additional KABI-safe MGLRU backports (adapted to 6.12.69 mm/vmscan.c, preserving vendor hooks):
+  lkml:2611.2/03822  mm/vmscan: respect can_reclaim_anon_pages() in MGLRU get_swappiness()
+  lkml:2608.1/08034  mm/mglru: improve readability of isolate_folios()
+  lkml:2608.1/08039  mm/mglru: improve scan_folios() exhaustion detection
+  lkml:2608.1/08032  mm/mglru: retry the same type once if isolation fails due to races
+  lkml:2608.1/08068  mm/mglru: boost swappiness responsiveness in get_type_to_scan()
+  lkml:2608.1/08038  mm/mglru: batch update lrugen->nr_pages in inc_min_seq()
+  lkml:2608.1/08040  mm/mglru: batch update lrugen->protected in inc_min_seq()
+  lkml:2608.1/08041  mm/mglru: enhance cold/hot inversion handling in inc_min_seq()
+  lkml:2608.1/08045  mm/mglru: exclude folios promoted by aging from protected in inc_min_seq()
+  lkml:2608.1/08042  mm/mglru: move folios from oldest gen to second-oldest gen from head to tail
+  lkml:2608.1/08069  mm/mglru: batch move folios to the second-oldest gen's LRU
+  lkml:2608.1/08044  mm/mglru: skip gentle reclaim at DEF_PRIORITY for extreme swappiness
+  lkml:2608.1/08202  mm/mglru: run aging if the preferred type has no reclaimable gens
+  lkml:2608.1/08050  mm/mglru: remove redundant gens <= MIN_NR_GENS check in should_run_aging()
+  lkml:2608.1/08043  mm/mglru: run aging when pages are severely imbalanced across gens
+  lkml:2608.1/08113  mm/mglru: dynamically scale aging threshold in lru_gen_imbalanced()
+  lkml:2608.1/08056  mm/mglru: reduce folios pulled from the oldest gen in inc_min_seq()
 
 Additional KABI-safe MGLRU backports (adapted to 6.12.69 mm/vmscan.c, preserving vendor hooks):
   lkml:2611.2/03822  mm/vmscan: respect can_reclaim_anon_pages() in MGLRU get_swappiness()
@@ -11193,7 +11214,7 @@ index 95bf14f39..e6d0b8cc2 100644
  
  	kasan_release_vmalloc(start, end, start, end, KASAN_VMALLOC_TLB_FLUSH);
 diff --git a/mm/vmscan.c b/mm/vmscan.c
-index 33275e025..ddd465de0 100644
+index 33275e025..b91b233ec 100644
 --- a/mm/vmscan.c
 +++ b/mm/vmscan.c
 @@ -206,8 +206,19 @@ struct scan_control {
@@ -11334,7 +11355,7 @@ index 33275e025..ddd465de0 100644
  
  	__count_vm_events(PGDEACTIVATE, nr_deactivate);
  	__count_memcg_events(lruvec_memcg(lruvec), PGDEACTIVATE, nr_deactivate);
-@@ -2848,6 +2884,18 @@ static struct lruvec *get_lruvec(struct mem_cgroup *memcg, int nid)
+@@ -2848,6 +2884,13 @@ static struct lruvec *get_lruvec(struct mem_cgroup *memcg, int nid)
  	return &pgdat->__lruvec;
  }
  
@@ -11345,15 +11366,10 @@ index 33275e025..ddd465de0 100644
 +	       swappiness >= MAX_SWAPPINESS;
 +}
 +
-+static inline bool is_single_type_reclaim(int swappiness)
-+{
-+	return !swappiness || swappiness > MAX_SWAPPINESS;
-+}
-+
  static int get_swappiness(struct lruvec *lruvec, struct scan_control *sc)
  {
  	int swappiness;
-@@ -2857,6 +2905,9 @@ static int get_swappiness(struct lruvec *lruvec, struct scan_control *sc)
+@@ -2857,6 +2900,9 @@ static int get_swappiness(struct lruvec *lruvec, struct scan_control *sc)
  	if (!sc->may_swap)
  		return 0;
  
@@ -11363,7 +11379,7 @@ index 33275e025..ddd465de0 100644
  	if (!can_demote(pgdat->node_id, sc) &&
  	    mem_cgroup_get_nr_swap_pages(memcg) < MIN_LRU_BATCH)
  		return 0;
-@@ -3021,8 +3072,9 @@ static struct mm_struct *get_next_mm(struct lru_gen_mm_walk *walk)
+@@ -3021,8 +3067,9 @@ static struct mm_struct *get_next_mm(struct lru_gen_mm_walk *walk)
  		return NULL;
  
  	clear_bit(key, &mm->lru_gen.bitmap);
@@ -11374,7 +11390,7 @@ index 33275e025..ddd465de0 100644
  }
  
  void lru_gen_add_mm(struct mm_struct *mm)
-@@ -3222,7 +3274,7 @@ static bool iterate_mm_list(struct lru_gen_mm_walk *walk, struct mm_struct **ite
+@@ -3222,7 +3269,7 @@ static bool iterate_mm_list(struct lru_gen_mm_walk *walk, struct mm_struct **ite
  		reset_bloom_filter(mm_state, walk->seq + 1);
  
  	if (*iter)
@@ -11383,7 +11399,7 @@ index 33275e025..ddd465de0 100644
  
  	*iter = mm;
  
-@@ -3352,15 +3404,20 @@ static bool positive_ctrl_err(struct ctrl_pos *sp, struct ctrl_pos *pv)
+@@ -3352,15 +3399,20 @@ static bool positive_ctrl_err(struct ctrl_pos *sp, struct ctrl_pos *pv)
   ******************************************************************************/
  
  /* promote pages accessed through page tables */
@@ -11407,7 +11423,7 @@ index 33275e025..ddd465de0 100644
  		set_mask_bits(&folio->flags, LRU_REFS_MASK, BIT(PG_referenced));
  		return -1;
  	}
-@@ -3378,20 +3435,22 @@ static int folio_update_gen(struct folio *folio, int gen)
+@@ -3378,20 +3430,22 @@ static int folio_update_gen(struct folio *folio, int gen)
  }
  
  /* protect pages accessed multiple times through file descriptors */
@@ -11435,7 +11451,7 @@ index 33275e025..ddd465de0 100644
  
  		new_gen = (old_gen + 1) % MAX_NR_GENS;
  
-@@ -3402,7 +3461,21 @@ static int folio_inc_gen(struct lruvec *lruvec, struct folio *folio, bool reclai
+@@ -3402,7 +3456,21 @@ static int folio_inc_gen(struct lruvec *lruvec, struct folio *folio, bool reclai
  			new_flags |= BIT(PG_reclaim);
  	} while (!try_cmpxchg(&folio->flags, &old_flags, new_flags));
  
@@ -11458,7 +11474,7 @@ index 33275e025..ddd465de0 100644
  
  	return new_gen;
  }
-@@ -3595,8 +3668,8 @@ static bool suitable_to_scan(int total, int young)
+@@ -3595,8 +3663,8 @@ static bool suitable_to_scan(int total, int young)
  	return young * n >= total;
  }
  
@@ -11469,7 +11485,7 @@ index 33275e025..ddd465de0 100644
  {
  	int old_gen;
  
-@@ -3609,10 +3682,10 @@ static void walk_update_folio(struct lru_gen_mm_walk *walk, struct folio *folio,
+@@ -3609,10 +3677,10 @@ static void walk_update_folio(struct lru_gen_mm_walk *walk, struct folio *folio,
  		folio_mark_dirty(folio);
  
  	if (walk) {
@@ -11482,7 +11498,7 @@ index 33275e025..ddd465de0 100644
  		old_gen = folio_lru_gen(folio);
  		if (old_gen >= 0 && old_gen != new_gen)
  			folio_activate(folio);
-@@ -3674,7 +3747,7 @@ static bool walk_pte_range(pmd_t *pmd, unsigned long start, unsigned long end,
+@@ -3674,7 +3742,7 @@ static bool walk_pte_range(pmd_t *pmd, unsigned long start, unsigned long end,
  			continue;
  
  		if (last != folio) {
@@ -11491,7 +11507,7 @@ index 33275e025..ddd465de0 100644
  
  			last = folio;
  			dirty = false;
-@@ -3687,7 +3760,7 @@ static bool walk_pte_range(pmd_t *pmd, unsigned long start, unsigned long end,
+@@ -3687,7 +3755,7 @@ static bool walk_pte_range(pmd_t *pmd, unsigned long start, unsigned long end,
  		walk->mm_stats[MM_LEAF_YOUNG]++;
  	}
  
@@ -11500,7 +11516,7 @@ index 33275e025..ddd465de0 100644
  	last = NULL;
  
  	if (i < PTRS_PER_PTE && get_next_vma(PMD_MASK, PAGE_SIZE, args, &start, &end))
-@@ -3765,7 +3838,7 @@ static void walk_pmd_range_locked(pud_t *pud, unsigned long addr, struct vm_area
+@@ -3765,7 +3833,7 @@ static void walk_pmd_range_locked(pud_t *pud, unsigned long addr, struct vm_area
  			goto next;
  
  		if (last != folio) {
@@ -11509,7 +11525,7 @@ index 33275e025..ddd465de0 100644
  
  			last = folio;
  			dirty = false;
-@@ -3779,7 +3852,7 @@ static void walk_pmd_range_locked(pud_t *pud, unsigned long addr, struct vm_area
+@@ -3779,7 +3847,7 @@ static void walk_pmd_range_locked(pud_t *pud, unsigned long addr, struct vm_area
  		i = i > MIN_LRU_BATCH ? 0 : find_next_bit(bitmap, MIN_LRU_BATCH, i) + 1;
  	} while (i <= MIN_LRU_BATCH);
  
@@ -11518,7 +11534,7 @@ index 33275e025..ddd465de0 100644
  
  	arch_leave_lazy_mmu_mode();
  	spin_unlock(ptl);
-@@ -3845,7 +3918,7 @@ static void walk_pmd_range(pud_t *pud, unsigned long start, unsigned long end,
+@@ -3845,7 +3913,7 @@ static void walk_pmd_range(pud_t *pud, unsigned long start, unsigned long end,
  
  		walk->mm_stats[MM_NONLEAF_FOUND]++;
  
@@ -11527,7 +11543,7 @@ index 33275e025..ddd465de0 100644
  			continue;
  
  		walk->mm_stats[MM_NONLEAF_ADDED]++;
-@@ -3881,7 +3954,7 @@ static int walk_pud_range(p4d_t *p4d, unsigned long start, unsigned long end,
+@@ -3881,7 +3949,7 @@ static int walk_pud_range(p4d_t *p4d, unsigned long start, unsigned long end,
  		if (!pud_present(val) || WARN_ON_ONCE(pud_leaf(val)))
  			continue;
  
@@ -11536,7 +11552,7 @@ index 33275e025..ddd465de0 100644
  
  		if (need_resched() || walk->batched >= MAX_LRU_BATCH) {
  			end = (addr | ~PUD_MASK) + 1;
-@@ -3980,46 +4053,92 @@ static void clear_mm_walk(void)
+@@ -3980,46 +4048,92 @@ static void clear_mm_walk(void)
  		kfree(walk);
  }
  
@@ -11617,7 +11633,7 @@ index 33275e025..ddd465de0 100644
  			if (!--remaining)
 -				return false;
 +				break;
-+		}
+ 		}
 +		flush_lru_batch(head, &batch_end, target_list);
 +
 +		if (delta) {
@@ -11632,7 +11648,7 @@ index 33275e025..ddd465de0 100644
 +				__update_lru_size(lruvec, lru, zone, -delta);
 +				__update_lru_size(lruvec, lru + LRU_ACTIVE, zone, delta);
 +			}
- 		}
++		}
 +		for (int tier = 0; tier < MAX_NR_TIERS; tier++)
 +			WRITE_ONCE(lrugen->protected[hist][type][tier],
 +				   lrugen->protected[hist][type][tier] + protected[tier]);
@@ -11641,7 +11657,7 @@ index 33275e025..ddd465de0 100644
  	}
  done:
  	reset_ctrl_pos(lruvec, type, true);
-@@ -4397,7 +4516,7 @@ bool lru_gen_look_around(struct page_vma_mapped_walk *pvmw)
+@@ -4397,7 +4511,7 @@ bool lru_gen_look_around(struct page_vma_mapped_walk *pvmw)
  			continue;
  
  		if (last != folio) {
@@ -11650,7 +11666,7 @@ index 33275e025..ddd465de0 100644
  			last = folio;
  			dirty = false;
  		}
-@@ -4408,7 +4527,7 @@ bool lru_gen_look_around(struct page_vma_mapped_walk *pvmw)
+@@ -4408,7 +4522,7 @@ bool lru_gen_look_around(struct page_vma_mapped_walk *pvmw)
  		young++;
  	}
  
@@ -11659,7 +11675,7 @@ index 33275e025..ddd465de0 100644
  
  	arch_leave_lazy_mmu_mode();
  	mem_cgroup_unlock_pages();
-@@ -4561,8 +4680,6 @@ void lru_gen_soft_reclaim(struct mem_cgroup *memcg, int nid)
+@@ -4561,8 +4675,6 @@ void lru_gen_soft_reclaim(struct mem_cgroup *memcg, int nid)
  static bool sort_folio(struct lruvec *lruvec, struct folio *folio, struct scan_control *sc,
  		       int tier_idx)
  {
@@ -11668,7 +11684,7 @@ index 33275e025..ddd465de0 100644
  	int gen = folio_lru_gen(folio);
  	int type = folio_is_file_lru(folio);
  	int zone = folio_zonenum(folio);
-@@ -4574,15 +4691,9 @@ static bool sort_folio(struct lruvec *lruvec, struct folio *folio, struct scan_c
+@@ -4574,15 +4686,9 @@ static bool sort_folio(struct lruvec *lruvec, struct folio *folio, struct scan_c
  
  	VM_WARN_ON_ONCE_FOLIO(gen >= MAX_NR_GENS, folio);
  
@@ -11687,7 +11703,7 @@ index 33275e025..ddd465de0 100644
  
  	/* promoted */
  	if (gen != lru_gen_from_seq(lrugen->min_seq[type])) {
-@@ -4612,21 +4723,6 @@ static bool sort_folio(struct lruvec *lruvec, struct folio *folio, struct scan_c
+@@ -4612,21 +4718,6 @@ static bool sort_folio(struct lruvec *lruvec, struct folio *folio, struct scan_c
  		return true;
  	}
  
@@ -11709,7 +11725,7 @@ index 33275e025..ddd465de0 100644
  	return false;
  }
  
-@@ -4636,7 +4732,7 @@ bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct scan_contr
+@@ -4636,7 +4727,7 @@ bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct scan_contr
  
  	/* swap constrained */
  	if (!(sc->gfp_mask & __GFP_IO) &&
@@ -11718,7 +11734,7 @@ index 33275e025..ddd465de0 100644
  	     (folio_test_anon(folio) && !folio_test_swapcache(folio))))
  		return false;
  
-@@ -4654,9 +4750,6 @@ bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct scan_contr
+@@ -4654,9 +4745,6 @@ bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct scan_contr
  	if (!folio_test_referenced(folio))
  		set_mask_bits(&folio->flags, LRU_REFS_MASK, 0);
  
@@ -11728,7 +11744,7 @@ index 33275e025..ddd465de0 100644
  	success = lru_gen_del_folio(lruvec, folio, true);
  	VM_WARN_ON_ONCE_FOLIO(!success, folio);
  
-@@ -4665,7 +4758,8 @@ bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct scan_contr
+@@ -4665,7 +4753,8 @@ bool isolate_folio(struct lruvec *lruvec, struct folio *folio, struct scan_contr
  EXPORT_SYMBOL_GPL(isolate_folio);
  
  static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
@@ -11738,7 +11754,7 @@ index 33275e025..ddd465de0 100644
  {
  	int i;
  	int gen;
-@@ -4677,11 +4771,15 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
+@@ -4677,11 +4766,15 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
  	int remaining = MAX_LRU_BATCH;
  	struct lru_gen_folio *lrugen = &lruvec->lrugen;
  	struct mem_cgroup *memcg = lruvec_memcg(lruvec);
@@ -11755,7 +11771,7 @@ index 33275e025..ddd465de0 100644
  
  	gen = lru_gen_from_seq(lrugen->min_seq[type]);
  
-@@ -4712,8 +4810,10 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
+@@ -4712,8 +4805,10 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
  				skipped_zone += delta;
  			}
  
@@ -11767,7 +11783,7 @@ index 33275e025..ddd465de0 100644
  		}
  
  		if (skipped_zone) {
-@@ -4722,8 +4822,10 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
+@@ -4722,8 +4817,10 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
  			skipped += skipped_zone;
  		}
  
@@ -11779,7 +11795,7 @@ index 33275e025..ddd465de0 100644
  	}
  
  	item = PGSCAN_KSWAPD + reclaimer_offset();
-@@ -4739,11 +4841,16 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
+@@ -4739,11 +4836,16 @@ static int scan_folios(struct lruvec *lruvec, struct scan_control *sc,
  				type ? LRU_INACTIVE_FILE : LRU_INACTIVE_ANON);
  	if (type == LRU_GEN_FILE)
  		sc->nr.file_taken += isolated;
@@ -11799,7 +11815,7 @@ index 33275e025..ddd465de0 100644
  }
  
  static int get_tier_idx(struct lruvec *lruvec, int type)
-@@ -4768,19 +4875,43 @@ static int get_tier_idx(struct lruvec *lruvec, int type)
+@@ -4768,19 +4870,43 @@ static int get_tier_idx(struct lruvec *lruvec, int type)
  
  static int get_type_to_scan(struct lruvec *lruvec, int swappiness)
  {
@@ -11846,55 +11862,32 @@ index 33275e025..ddd465de0 100644
  
  	return positive_ctrl_err(&sp, &pv);
  }
-@@ -4788,23 +4919,55 @@ static int get_type_to_scan(struct lruvec *lruvec, int swappiness)
- static int isolate_folios(struct lruvec *lruvec, struct scan_control *sc, int swappiness,
- 			  int *type_scanned, struct list_head *list)
- {
--	int i;
-+	bool type_fallback_allowed = !is_single_type_reclaim(swappiness);
- 	int type = get_type_to_scan(lruvec, swappiness);
-+	int total_scanned = 0, scanned, tier, isolated = 0;
-+	bool exhausted, tried = false;
+@@ -4794,12 +4920,19 @@ static int isolate_folios(struct lruvec *lruvec, struct scan_control *sc, int sw
+ 	for_each_evictable_type(i, swappiness) {
+ 		int scanned;
+ 		int tier = get_tier_idx(lruvec, type);
++		int isolated = 0;
++		bool exhausted = false;
  
--	for_each_evictable_type(i, swappiness) {
--		int scanned;
--		int tier = get_tier_idx(lruvec, type);
--
--		*type_scanned = type;
-+retry:
-+	tier = get_tier_idx(lruvec, type);
-+	*type_scanned = type;
-+	scanned = scan_folios(lruvec, sc, type, tier, list, &isolated, &exhausted);
+ 		*type_scanned = type;
  
 -		scanned = scan_folios(lruvec, sc, type, tier, list);
 -		if (scanned)
--			return scanned;
-+	total_scanned += scanned;
-+	if (isolated)
-+		return total_scanned;
++		scanned = scan_folios(lruvec, sc, type, tier, list, &isolated, &exhausted);
++		if (isolated)
+ 			return scanned;
++		if (!exhausted) {
++			scanned += scan_folios(lruvec, sc, type, tier, list, &isolated, &exhausted);
++			if (isolated || !exhausted)
++				return scanned;
++		}
  
-+	/*
-+	 * We are running out of the current reclaim type. Fall back to
-+	 * the other type if allowed.
-+	 */
-+	if (exhausted && type_fallback_allowed) {
  		type = !type;
-+		type_fallback_allowed = false;
-+		goto retry;
-+	}
-+	/*
-+	 * We are not exhausted, but failed to isolate any folios due to
-+	 * races. Give this type one more chance to avoid a larger loop.
-+	 */
-+	if (!exhausted && !tried) {
-+		tried = true;
-+		goto retry;
  	}
+@@ -4807,6 +4940,22 @@ static int isolate_folios(struct lruvec *lruvec, struct scan_control *sc, int sw
+ 	return 0;
+ }
  
--	return 0;
-+	return total_scanned;
-+}
-+
 +static void handle_reclaim_writeback(unsigned long taken, struct pglist_data *pgdat,
 +				     struct scan_control *sc, struct reclaim_stat *stat)
 +{
@@ -11909,10 +11902,12 @@ index 33275e025..ddd465de0 100644
 +	sc->nr.writeback += stat->nr_writeback;
 +	sc->nr.immediate += stat->nr_immediate;
 +	sc->nr.taken += taken;
- }
- 
++}
++
  static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swappiness)
-@@ -4820,6 +4983,7 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
+ {
+ 	int type;
+@@ -4820,6 +4969,7 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
  	struct reclaim_stat stat;
  	struct lru_gen_mm_walk *walk;
  	bool skip_retry = false;
@@ -11920,7 +11915,7 @@ index 33275e025..ddd465de0 100644
  	struct lru_gen_folio *lrugen = &lruvec->lrugen;
  	struct mem_cgroup *memcg = lruvec_memcg(lruvec);
  	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
-@@ -4838,8 +5002,11 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
+@@ -4838,8 +4988,11 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
  	if (list_empty(&list))
  		return scanned;
  retry:
@@ -11933,7 +11928,7 @@ index 33275e025..ddd465de0 100644
  	sc->nr_reclaimed += reclaimed;
  	trace_mm_vmscan_lru_shrink_inactive(pgdat->node_id,
  			scanned, reclaimed, &stat, sc->priority,
-@@ -4853,11 +5020,9 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
+@@ -4853,11 +5006,9 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
  		if (bypass)
  			continue;
  
@@ -11947,7 +11942,7 @@ index 33275e025..ddd465de0 100644
  
  		/* retry folios that may have missed folio_rotate_reclaimable() */
  		if (!skip_retry && !folio_test_active(folio) && !folio_mapped(folio) &&
-@@ -4873,7 +5038,7 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
+@@ -4873,7 +5024,7 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
  
  	spin_lock_irq(&lruvec->lru_lock);
  
@@ -11956,7 +11951,7 @@ index 33275e025..ddd465de0 100644
  
  	walk = current->reclaim_state->mm_walk;
  	if (walk && walk->batched) {
-@@ -4902,33 +5067,92 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
+@@ -4902,33 +5053,92 @@ static int evict_folios(struct lruvec *lruvec, struct scan_control *sc, int swap
  	return scanned;
  }
  
@@ -12060,7 +12055,7 @@ index 33275e025..ddd465de0 100644
  }
  
  /*
-@@ -4948,15 +5172,16 @@ static long get_nr_to_scan(struct lruvec *lruvec, struct scan_control *sc, int s
+@@ -4948,15 +5158,16 @@ static long get_nr_to_scan(struct lruvec *lruvec, struct scan_control *sc, int s
  	if (mem_cgroup_below_min(sc->target_mem_cgroup, memcg))
  		return -1;
  
@@ -12084,7 +12079,7 @@ index 33275e025..ddd465de0 100644
  
  	trace_android_vh_mglru_aging_bypass(lruvec, max_seq,
  		swappiness, &bypass, &young);
-@@ -5035,13 +5260,6 @@ static bool try_to_shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
+@@ -5035,13 +5246,6 @@ static bool try_to_shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
  		cond_resched();
  	}
  
@@ -12098,7 +12093,7 @@ index 33275e025..ddd465de0 100644
  	/* whether this lruvec should be rotated */
  	return nr_to_scan < 0;
  }
-@@ -5054,7 +5272,13 @@ static int shrink_one(struct lruvec *lruvec, struct scan_control *sc)
+@@ -5054,7 +5258,13 @@ static int shrink_one(struct lruvec *lruvec, struct scan_control *sc)
  	struct mem_cgroup *memcg = lruvec_memcg(lruvec);
  	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
  
@@ -12113,7 +12108,7 @@ index 33275e025..ddd465de0 100644
  	if (mem_cgroup_below_min(NULL, memcg))
  		return MEMCG_LRU_YOUNG;
  
-@@ -5079,7 +5303,7 @@ static int shrink_one(struct lruvec *lruvec, struct scan_control *sc)
+@@ -5079,7 +5289,7 @@ static int shrink_one(struct lruvec *lruvec, struct scan_control *sc)
  	if (success && mem_cgroup_online(memcg))
  		return MEMCG_LRU_YOUNG;
  
@@ -12122,7 +12117,7 @@ index 33275e025..ddd465de0 100644
  		return 0;
  
  	/* one retry if offlined or too small */
-@@ -5209,11 +5433,14 @@ static void lru_gen_shrink_node(struct pglist_data *pgdat, struct scan_control *
+@@ -5209,11 +5419,14 @@ static void lru_gen_shrink_node(struct pglist_data *pgdat, struct scan_control *
  	if (current_is_kswapd())
  		sc->nr_reclaimed = 0;
  
@@ -12142,7 +12137,7 @@ index 33275e025..ddd465de0 100644
  	if (current_is_kswapd())
  		sc->nr_reclaimed += reclaimed;
  
-@@ -5965,7 +6192,7 @@ static void shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
+@@ -5965,7 +6178,7 @@ static void shrink_lruvec(struct lruvec *lruvec, struct scan_control *sc)
  			}
  		}
  

@@ -11586,7 +11586,7 @@ index 95bf14f39..e6d0b8cc2 100644
  
  	kasan_release_vmalloc(start, end, start, end, KASAN_VMALLOC_TLB_FLUSH);
 diff --git a/mm/vmscan.c b/mm/vmscan.c
-index 33275e025..c2bc1fa8e 100644
+index 33275e025..7a0d7b02e 100644
 --- a/mm/vmscan.c
 +++ b/mm/vmscan.c
 @@ -206,8 +206,19 @@ struct scan_control {
@@ -11980,7 +11980,7 @@ index 33275e025..c2bc1fa8e 100644
 -static void walk_update_folio(struct lru_gen_mm_walk *walk, struct folio *folio,
 -			      int new_gen, bool dirty)
 +static void walk_update_folio(struct lru_gen_mm_walk *walk, struct vm_area_struct *vma,
-+		struct folio *folio, int new_gen, bool dirty)
++		struct lruvec *lruvec, struct folio *folio, int new_gen, bool dirty)
  {
  	int old_gen;
  
@@ -11989,7 +11989,7 @@ index 33275e025..c2bc1fa8e 100644
  
  	if (walk) {
 -		old_gen = folio_update_gen(folio, new_gen);
-+		old_gen = folio_inc_lru_refs_walk(folio, walk->lruvec, vma->vm_flags, &new_gen);
++		old_gen = folio_inc_lru_refs_walk(folio, lruvec, vma->vm_flags, &new_gen);
  		if (old_gen >= 0 && old_gen != new_gen)
  			update_batch_size(walk, folio, old_gen, new_gen);
 -	} else if (lru_gen_set_refs(folio)) {
@@ -12010,7 +12010,7 @@ index 33275e025..c2bc1fa8e 100644
  
  		if (last != folio) {
 -			walk_update_folio(walk, last, gen, dirty);
-+			walk_update_folio(walk, args->vma, last, gen, dirty);
++			walk_update_folio(walk, args->vma, walk->lruvec, last, gen, dirty);
  
  			last = folio;
  			dirty = false;
@@ -12019,7 +12019,7 @@ index 33275e025..c2bc1fa8e 100644
  	}
  
 -	walk_update_folio(walk, last, gen, dirty);
-+	walk_update_folio(walk, args->vma, last, gen, dirty);
++	walk_update_folio(walk, args->vma, walk->lruvec, last, gen, dirty);
  	last = NULL;
  
  	if (i < PTRS_PER_PTE && get_next_vma(PMD_MASK, PAGE_SIZE, args, &start, &end))
@@ -12028,7 +12028,7 @@ index 33275e025..c2bc1fa8e 100644
  
  		if (last != folio) {
 -			walk_update_folio(walk, last, gen, dirty);
-+			walk_update_folio(walk, vma, last, gen, dirty);
++			walk_update_folio(walk, vma, walk->lruvec, last, gen, dirty);
  
  			last = folio;
  			dirty = false;
@@ -12037,7 +12037,7 @@ index 33275e025..c2bc1fa8e 100644
  	} while (i <= MIN_LRU_BATCH);
  
 -	walk_update_folio(walk, last, gen, dirty);
-+	walk_update_folio(walk, vma, last, gen, dirty);
++	walk_update_folio(walk, vma, walk->lruvec, last, gen, dirty);
  
  	arch_leave_lazy_mmu_mode();
  	spin_unlock(ptl);
@@ -12176,7 +12176,7 @@ index 33275e025..c2bc1fa8e 100644
  
  		if (last != folio) {
 -			walk_update_folio(walk, last, gen, dirty);
-+			walk_update_folio(walk, vma, last, gen, dirty);
++			walk_update_folio(walk, vma, lruvec, last, gen, dirty);
  			last = folio;
  			dirty = false;
  		}
@@ -12185,7 +12185,7 @@ index 33275e025..c2bc1fa8e 100644
  	}
  
 -	walk_update_folio(walk, last, gen, dirty);
-+	walk_update_folio(walk, vma, last, gen, dirty);
++	walk_update_folio(walk, vma, lruvec, last, gen, dirty);
  
  	arch_leave_lazy_mmu_mode();
  	mem_cgroup_unlock_pages();

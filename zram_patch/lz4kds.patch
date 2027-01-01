@@ -4587,7 +4587,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/crystal_hybridswap_inte
 diff --git a/drivers/crystalfrostwork/crystal_hybridswap/memcg.c b/drivers/crystalfrostwork/crystal_hybridswap/memcg.c
 --- a/drivers/crystalfrostwork/crystal_hybridswap/memcg.c
 +++ b/drivers/crystalfrostwork/crystal_hybridswap/memcg.c
-@@ -0,0 +1,2684 @@
+@@ -0,0 +1,2747 @@
 +// SPDX-License-Identifier: GPL-2.0
 +#define pr_fmt(fmt) "crystal_hybridswap: " fmt
 +
@@ -4666,6 +4666,27 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/memcg.c b/drivers/cryst
 +static atomic_t force_shrink_anon_queued;
 +static atomic_t force_shrink_file_queued;
 +static bool force_shrink_anon_hook_registered;
++static bool force_shrink_swappiness_hook_registered;
++static int kswapd_swappiness = -1;
++
++static int kswapd_swappiness_set(const char *val, const struct kernel_param *kp)
++{
++	int v, ret;
++
++	ret = kstrtoint(val, 0, &v);
++	if (ret)
++		return ret;
++	if (v < -1 || v > 200)
++		return -EINVAL;
++	WRITE_ONCE(kswapd_swappiness, v);
++	return 0;
++}
++
++static const struct kernel_param_ops kswapd_swappiness_ops = {
++	.set = kswapd_swappiness_set,
++	.get = param_get_int,
++};
++module_param_cb(kswapd_swappiness, &kswapd_swappiness_ops, &kswapd_swappiness, 0644);
 +
 +static struct crystal_hybridswap_memcg *
 +memcg_find_locked(struct cgroup_subsys_state *css)
@@ -5283,6 +5304,23 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/memcg.c b/drivers/cryst
 +		*scan_type = SCAN_ANON;
 +}
 +
++static void memcg_force_shrink_tune_swappiness(void *data, int *swappiness)
++{
++	int v;
++
++	if (!swappiness)
++		return;
++	if (current->flags & CHS_PF_SHRINK_ANON) {
++		*swappiness = 200;
++		return;
++	}
++	v = READ_ONCE(kswapd_swappiness);
++	if (v < 0 || !*swappiness)
++		return;
++	if (current->flags & PF_KSWAPD)
++		*swappiness = v;
++}
++
 +static void memcg_force_shrink_workfn(struct work_struct *work)
 +{
 +	struct crystal_hybridswap_force_shrink_req *req;
@@ -5309,7 +5347,8 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/memcg.c b/drivers/cryst
 +	}
 +
 +	if (!req->file) {
-+		hook_registered = READ_ONCE(force_shrink_anon_hook_registered);
++		hook_registered = READ_ONCE(force_shrink_anon_hook_registered) ||
++			  READ_ONCE(force_shrink_swappiness_hook_registered);
 +
 +		reclaim_options |= MEMCG_RECLAIM_MAY_SWAP;
 +		if (hook_registered) {
@@ -7173,6 +7212,7 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/memcg.c b/drivers/cryst
 +	atomic_set(&force_shrink_anon_queued, 0);
 +	atomic_set(&force_shrink_file_queued, 0);
 +	WRITE_ONCE(force_shrink_anon_hook_registered, false);
++	WRITE_ONCE(force_shrink_swappiness_hook_registered, false);
 +	memcg_cgroup_attach_hook_registered = false;
 +	memcg_css_offline_hook_registered = false;
 +
@@ -7211,9 +7251,26 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/memcg.c b/drivers/cryst
 +			"force_shrink_anon tune_scan_type hook registered\n");
 +	}
 +
++	ret = register_trace_android_vh_tune_swappiness(
++			memcg_force_shrink_tune_swappiness, NULL);
++	if (ret) {
++		chs_log(CHS_LOG_WARN,
++			"force_shrink_anon tune_swappiness hook unavailable ret=%d\n",
++			ret);
++	} else {
++		WRITE_ONCE(force_shrink_swappiness_hook_registered, true);
++		chs_log(CHS_LOG_INFO,
++			"force_shrink_anon tune_swappiness hook registered\n");
++	}
++
 +	ret = cgroup_add_legacy_cftypes(&memory_cgrp_subsys,
 +					crystal_hybridswap_memcg_files);
 +	if (ret) {
++		if (READ_ONCE(force_shrink_swappiness_hook_registered)) {
++			unregister_trace_android_vh_tune_swappiness(
++					memcg_force_shrink_tune_swappiness, NULL);
++			WRITE_ONCE(force_shrink_swappiness_hook_registered, false);
++		}
 +		if (READ_ONCE(force_shrink_anon_hook_registered)) {
 +			unregister_trace_android_vh_tune_scan_type(
 +					memcg_force_shrink_tune_scan_type, NULL);
@@ -7244,6 +7301,12 @@ diff --git a/drivers/crystalfrostwork/crystal_hybridswap/memcg.c b/drivers/cryst
 +	if (memcg_cftypes_registered) {
 +		cgroup_rm_cftypes(crystal_hybridswap_memcg_files);
 +		memcg_cftypes_registered = false;
++	}
++
++	if (READ_ONCE(force_shrink_swappiness_hook_registered)) {
++		unregister_trace_android_vh_tune_swappiness(
++				memcg_force_shrink_tune_swappiness, NULL);
++		WRITE_ONCE(force_shrink_swappiness_hook_registered, false);
 +	}
 +
 +	if (READ_ONCE(force_shrink_anon_hook_registered)) {

@@ -129,6 +129,11 @@ on:
         required: true
         type: boolean
         default: 'true'
+      pstore_screen_enable:
+        description: '是否启用 pstore-screen（内核崩溃时在支持的屏幕上显示日志，显示成功后等待手动重启）'
+        required: true
+        type: boolean
+        default: false
       ccache_update:
         description: '更新ccache缓存(将本次编译生成的ccache缓存覆盖至仓库缓存)'
         required: true
@@ -796,6 +801,21 @@ jobs:
           patch -p1 -F 0 < cherrypick-6.12.69-lts.patch
           echo "性能优化补丁集应用完成"
 
+      - name: 集成 pstore-screen 崩溃日志屏显
+        if: inputs.pstore_screen_enable
+        run: |
+          cd kernel_workspace/common
+          wget -O pstore-screen.patch "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/other_patch/pstore-screen-6.12.69-gki.patch"
+          patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < pstore-screen.patch
+          echo "CONFIG_FB=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "CONFIG_FB_SIMPLE=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "CONFIG_PSTORE_SCREEN=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "CONFIG_PSTORE_SCREEN_DISPLAY=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "CONFIG_PSTORE_SCREEN_LOG_CAPTURE=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "CONFIG_PSTORE_SCREEN_PSTORE_MIRROR=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "CONFIG_PSTORE_SCREEN_PANIC=y" >> ./arch/arm64/configs/gki_defconfig
+          echo "CONFIG_LOG_BUF_SHIFT=19" >> ./arch/arm64/configs/gki_defconfig
+
       - name: 设置内核版本后缀
         run: |
           cd kernel_workspace/common
@@ -1044,6 +1064,7 @@ jobs:
           echo "Cambyses ${{ github.event.inputs.cambyses_enable }}" >> ./ak3.log
           echo "OPTPROBE ${{ github.event.inputs.optprobe_enable }}" >> ./ak3.log
           echo "Perf-Patch ${{ github.event.inputs.perf_patch_enable }}" >> ./ak3.log
+          echo "pstore-screen: ${{ inputs.pstore_screen_enable }}" >> ./ak3.log
           zip -z ../$AK3_NAME < ./ak3.log
 
       - name: 上传 Ccache 调试日志
@@ -1134,6 +1155,7 @@ jobs:
           - Cambyses 调度器支持：${{ github.event.inputs.cambyses_enable }}
           - OPTPROBE 优化：${{ github.event.inputs.optprobe_enable }}
           - 性能优化补丁集：${{ github.event.inputs.perf_patch_enable }}
+          - pstore-screen 崩溃日志屏显：${{ inputs.pstore_screen_enable }}
           - BakaSU管理器下载：[BakaSU_CI](https://github.com/cctv18/ReSukiSU_CI/releases)
           
           ### ⏫️ 更新内容：

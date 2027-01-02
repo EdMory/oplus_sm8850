@@ -805,8 +805,8 @@ jobs:
         if: inputs.pstore_screen_enable
         run: |
           cd kernel_workspace/common
-          wget -O pstore-screen.patch "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/other_patch/pstore-screen-6.12.69-gki.patch"
-          patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < pstore-screen.patch
+          wget https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/other_patch/pstore-screen-6.12.69-gki.patch
+          patch -p1 -F 0 --batch --forward --no-backup-if-mismatch < pstore-screen-6.12.69-gki.patch
           echo "CONFIG_FB=y" >> ./arch/arm64/configs/gki_defconfig
           echo "CONFIG_FB_SIMPLE=y" >> ./arch/arm64/configs/gki_defconfig
           echo "CONFIG_PSTORE_SCREEN=y" >> ./arch/arm64/configs/gki_defconfig
@@ -815,6 +815,7 @@ jobs:
           echo "CONFIG_PSTORE_SCREEN_PSTORE_MIRROR=y" >> ./arch/arm64/configs/gki_defconfig
           echo "CONFIG_PSTORE_SCREEN_PANIC=y" >> ./arch/arm64/configs/gki_defconfig
           echo "CONFIG_LOG_BUF_SHIFT=19" >> ./arch/arm64/configs/gki_defconfig
+          echo "崩溃日志屏显集成完成"
 
       - name: 设置内核版本后缀
         run: |
